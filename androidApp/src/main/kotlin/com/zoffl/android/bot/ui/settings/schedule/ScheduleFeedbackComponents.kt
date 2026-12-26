@@ -1,6 +1,6 @@
 package com.zoffl.android.bot.ui.settings.schedule
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,27 +17,25 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.ui.components.AppOutlinedButton
 import com.zoffl.android.bot.ui.components.LoadingButtonContent
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 @Composable
 fun ScheduleConfirmDialog(
@@ -107,7 +105,7 @@ fun SchedulePermissionBanner(onOpenSettings: () -> Unit) {
                 )
                 Text(
                     stringResource(R.string.schedule_permission_title),
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                    style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
                     stringResource(R.string.schedule_permission_body),
@@ -117,7 +115,6 @@ fun SchedulePermissionBanner(onOpenSettings: () -> Unit) {
             }
             Button(
                 onClick = onOpenSettings,
-                shape = RoundedCornerShape(28.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
             ) {
                 Text(stringResource(R.string.schedule_permission_action))
@@ -162,22 +159,24 @@ fun ScheduleUnavailableBanner(retrying: Boolean, onRetry: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ScheduleEmptyCard(
     title: String,
     body: String,
     icon: ImageVector = ImageVector.vectorResource(R.drawable.ic_schedule),
 ) {
-    val badgeColor = MaterialTheme.colorScheme.surfaceContainerHigh
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawPath(scallopedBadgePath(size.width, size.height), color = badgeColor)
-            }
+        Box(
+            modifier = Modifier
+                .size(112.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialShapes.Cookie9Sided.toShape()),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
                 icon,
                 contentDescription = null,
@@ -187,7 +186,7 @@ fun ScheduleEmptyCard(
         }
         Text(
             title,
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+            style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
         )
         Text(
@@ -197,24 +196,6 @@ fun ScheduleEmptyCard(
             textAlign = TextAlign.Center,
         )
     }
-}
-
-private fun scallopedBadgePath(width: Float, height: Float): Path {
-    val cx = width / 2f
-    val cy = height / 2f
-    val baseRadius = minOf(width, height) * 0.455f
-    val amplitude = minOf(width, height) * 0.045f
-    val steps = 120
-    val path = Path()
-    for (i in 0..steps) {
-        val angle = 2.0 * PI * i / steps
-        val r = baseRadius + amplitude * cos(8.0 * angle).toFloat()
-        val x = cx + r * cos(angle).toFloat()
-        val y = cy + r * sin(angle).toFloat()
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-    path.close()
-    return path
 }
 
 @Composable

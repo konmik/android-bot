@@ -166,16 +166,13 @@ private fun toLastRunItem(run: TaskRun): ScheduleLastRunItem = ScheduleLastRunIt
     summary = scheduleRunSummaryOf(run.status),
 )
 
-fun collectRecentRuns(tasks: Collection<ScheduledTask>): List<ScheduleHistoryRunItem> {
-    val items = ArrayList<ScheduleHistoryRunItem>()
-    for (task in tasks) {
-        val title = scheduleTaskTitleOf(task)
-        for (run in listOfNotNull(task.lastRun) + task.priorRuns) {
-            items.add(toHistoryRunItem(title, run))
+fun collectRecentRuns(tasks: Collection<ScheduledTask>): List<ScheduleHistoryRunItem> =
+    tasks
+        .flatMap { task ->
+            val title = scheduleTaskTitleOf(task)
+            (listOfNotNull(task.lastRun) + task.priorRuns).map { run -> toHistoryRunItem(title, run) }
         }
-    }
-    return items.sortedWith(compareByDescending<ScheduleHistoryRunItem> { it.dueAt ?: Instant.MIN }.thenBy { it.id })
-}
+        .sortedWith(compareByDescending<ScheduleHistoryRunItem> { it.dueAt ?: Instant.MIN }.thenBy { it.id })
 
 private fun toHistoryRunItem(taskTitle: UiText, run: TaskRun): ScheduleHistoryRunItem =
     ScheduleHistoryRunItem(

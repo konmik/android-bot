@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -89,13 +89,13 @@ fun scheduleStatusLabel(status: ScheduleTaskStatus): String = stringResource(
 fun formatScheduleInstantText(instant: Instant): String {
     val now = remember { Instant.now() }
     val zone = remember { ZoneId.systemDefault() }
-    val locale = remember { Locale.getDefault() }
+    val locale = LocalLocale.current.platformLocale
     return formatScheduleInstant(instant, now, zone, locale).asString()
 }
 
 @Composable
 fun formatCadenceText(cadence: ScheduleCadence): String {
-    val locale = remember { Locale.getDefault() }
+    val locale = LocalLocale.current.platformLocale
     return when (cadence) {
         is ScheduleCadence.OneTime -> cadence.runAt?.let {
             stringResource(R.string.schedule_cadence_one_time_at, formatScheduleInstantText(it))
@@ -238,7 +238,7 @@ private fun ScheduleTaskCardHeader(
             ScheduleStatusPill(item.status)
         }
         Box(
-            modifier = Modifier.width(28.dp).height(36.dp).background(capsuleColor, CircleShape),
+            modifier = Modifier.size(width = 28.dp, height = 36.dp).background(capsuleColor, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(

@@ -51,24 +51,18 @@ private fun readyScheduleState(
     permissions: AppPermissionState,
 ): ScheduleScreenState.Ready {
     val allTasks = schedules.tasks.values
-    val running = ArrayList<ScheduleTaskItem>()
-    val upcoming = ArrayList<ScheduleTaskItem>()
-    var pastCount = 0
-    for (task in allTasks) {
-        if (task.status == "running") {
-            running.add(toScheduleTaskItem(task, projects))
-        } else if (isActiveScheduleTask(task)) {
-            upcoming.add(toScheduleTaskItem(task, projects))
-        } else {
-            pastCount++
-        }
-    }
+    val running = allTasks.filter { it.status == "running" }.map { toScheduleTaskItem(it, projects) }
+    val upcoming = allTasks
+        .filter { it.status != "running" && isActiveScheduleTask(it) }
+        .map { toScheduleTaskItem(it, projects) }
+    val pastCount = allTasks.count { !isActiveScheduleTask(it) }
+    val recentRunCount = allTasks.sumOf { it.priorRuns.size + if (it.lastRun != null) 1 else 0 }
     return ScheduleScreenState.Ready(
         running = sortRunningTasks(running),
         upcoming = sortUpcomingTasks(upcoming),
         history = ScheduleHistorySummary(
             pastTaskCount = pastCount,
-            recentRunCount = collectRecentRuns(allTasks).size,
+            recentRunCount = recentRunCount,
         ),
         exactAlarmsMissing = AppPermission.ExactAlarms in permissions.missing,
     )
