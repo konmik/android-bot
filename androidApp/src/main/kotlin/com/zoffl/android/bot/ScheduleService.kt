@@ -7,7 +7,6 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import android.util.Log
 import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.analytics.ScheduleAppEvent
 import com.zoffl.android.bot.gateway.device.DeviceActions
@@ -31,6 +30,7 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -130,7 +130,7 @@ class ScheduleService(
         try {
             captureResult("Scheduled task failed.") {
                 executeTriggeredTask(work, trigger)
-            }.handleFailure { Log.w("ScheduleService", it) }
+            }.handleFailure { log { it } }
         } finally {
             finishWorkTracking(work)
         }
@@ -151,7 +151,7 @@ class ScheduleService(
 
     private suspend fun claimTask(trigger: ScheduleTrigger): ScheduledTask? =
         schedules.claim(trigger.id, trigger.generation, trigger.due).getOrElse {
-            Log.w("ScheduleService", it)
+            log { it }
             null
         }
 
@@ -207,19 +207,19 @@ class ScheduleService(
     private suspend fun recordTaskFailure(task: ScheduledTask, logMessage: String, status: String, error: String) {
         captureResult(logMessage) {
             finishTask(task, status, error = error)
-        }.handleFailure { Log.w("ScheduleService", it) }
+        }.handleFailure { log { it } }
     }
 
     private suspend fun finishTask(task: ScheduledTask, status: String, output: String? = null, error: String? = null) {
         when (val finished = schedules.finish(task, status, output, error)) {
             is Result.Success -> analytics.log(ScheduleAppEvent.ScheduledTaskFinished(task.action, status))
-            is Result.Failure -> Log.w("ScheduleService", finished.error)
+            is Result.Failure -> log { finished.error }
         }
     }
 
     private fun releaseWakeLock(ticket: WakeLockTicket) {
         captureResult("Could not release wake lock.") { wakeLock.release(ticket) }
-            .handleFailure { Log.w("ScheduleService", it) }
+            .handleFailure { log { it } }
     }
 
     suspend fun execute(task: ScheduledTask): Result<Pair<String, String?>, String> = when (val action = task.action) {
@@ -262,7 +262,7 @@ class ScheduleService(
                 } finally {
                     withContext(NonCancellable) {
                         captureResult("Could not unregister device control.") { deviceControl.unregister(owner) }
-                            .handleFailure { Log.w("ScheduleService", it) }
+                            .handleFailure { log { it } }
                     }
                 }
             }

@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.stateful.settings
 
-import android.util.Log
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.settings.ModelRef
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
@@ -18,6 +17,7 @@ import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.map
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
@@ -259,7 +259,7 @@ class ProviderSessionCoordinator(
         synchronized(loadLock) { activeLoad?.job }?.cancel()
         scope.launch {
             try {
-                host.close().handleFailure { Log.w("ProviderCoordinator", it) }
+                host.close().handleFailure { log { it } }
                 operations.withLock {
                     disconnectLocked("Provider settings are closed.")
                 }

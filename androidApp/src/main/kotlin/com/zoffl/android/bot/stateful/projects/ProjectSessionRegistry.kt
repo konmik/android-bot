@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.stateful.projects
 
-import android.util.Log
 import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt
@@ -11,6 +10,7 @@ import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -109,7 +109,7 @@ class ProjectSessionRegistry(
     fun releaseAllForBackup(reservation: SessionBackupReservation) {
         val reserved = synchronized(stateLock) { backupReservations.remove(reservation.id) }.orEmpty()
         reserved.forEach { session ->
-            captureResult("Release session backup.") { session.releaseBackup() }.handleFailure { Log.w("ProjectRegistry", it) }
+            captureResult("Release session backup.") { session.releaseBackup() }.handleFailure { log { it } }
         }
     }
 

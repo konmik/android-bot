@@ -5,7 +5,6 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Process
 import android.system.Os
-import android.util.Log
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceResult
 import com.zoffl.android.bot.gateway.device.IncomingDeviceRequest
@@ -18,6 +17,7 @@ import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -104,7 +104,7 @@ class DeviceSocketServer(
     }
 
     private fun closeBoundSocket(socket: LocalSocket) {
-        captureResult("Could not close bound socket.") { socket.close() }.handleFailure { Log.w("DeviceSocketServer", it) }
+        captureResult("Could not close bound socket.") { socket.close() }.handleFailure { log { it } }
     }
 
     private fun bindLocked(): Result<Unit, String> {
@@ -156,7 +156,7 @@ class DeviceSocketServer(
     }
 
     private fun closeServerSocket(server: LocalServerSocket) {
-        captureResult("Could not close server socket.") { server.close() }.handleFailure { Log.w("DeviceSocketServer", it) }
+        captureResult("Could not close server socket.") { server.close() }.handleFailure { log { it } }
     }
 
     private suspend fun accept(server: LocalServerSocket) {
@@ -299,14 +299,14 @@ class DeviceSocketServer(
         error.message ?: "Invalid request."
 
     private fun closeSocket(socket: LocalSocket) {
-        captureResult("Could not close device socket.") { socket.close() }.handleFailure { Log.w("DeviceSocketServer", it) }
+        captureResult("Could not close device socket.") { socket.close() }.handleFailure { log { it } }
     }
 
     private fun writeResponse(socket: LocalSocket, payload: String) =
         captureResult("Could not write device response.") {
             socket.outputStream.write((payload + "\n").toByteArray())
             socket.outputStream.flush()
-        }.handleFailure { Log.w("DeviceSocketServer", it) }
+        }.handleFailure { log { it } }
 
     private suspend fun readRequest(input: InputStream): Result<String, DeviceError> {
         val bytes = ByteArrayOutputStream()

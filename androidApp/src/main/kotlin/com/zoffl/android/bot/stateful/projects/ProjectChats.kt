@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.stateful.projects
 
-import android.util.Log
 import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.projects.StoredProject
 import com.zoffl.android.bot.gateway.projects.StoredProjectsSnapshot
@@ -17,6 +16,7 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -240,7 +240,7 @@ class ProjectChats(
     }
 
     private fun logRestorationFailure(result: Result<Unit, String>) {
-        if (result is Result.Failure) Log.w("ProjectChats", result.error)
+        if (result is Result.Failure) log { result.error }
     }
 
     private suspend fun beginDelete(folder: String): Result<Project, String> {

@@ -8,7 +8,6 @@ import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.HiddenDisplayController
@@ -24,6 +23,7 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import java.io.BufferedReader
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
@@ -261,7 +261,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.android.bot.
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        Log.w("HiddenAppServer", error.message ?: "Hidden protocol failed.")
+        log { error.message ?: "Hidden protocol failed." }
         1
     }
 
@@ -371,7 +371,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.android.bot.
         pendingCommands.values.forEach { it.cancel() }
         pendingCommands.clear()
         owners.clear()
-        captureResult("Recover input.") { input.recoverInput().handleFailure { Log.w("HiddenAppServer", "${it.code}: ${it.message}") } }
+        captureResult("Recover input.") { input.recoverInput().handleFailure { log { "${it.code}: ${it.message}" } } }
         transport.closeCallback()
     }
 

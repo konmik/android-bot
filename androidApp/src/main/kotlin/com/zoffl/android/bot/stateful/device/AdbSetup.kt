@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.stateful.device
 
-import android.util.Log
 import com.zoffl.android.bot.gateway.device.AdbAuthorization
 import com.zoffl.android.bot.gateway.device.AdbDiscovery
 import com.zoffl.android.bot.gateway.device.AdbEndpoint
@@ -13,6 +12,7 @@ import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
@@ -69,7 +69,7 @@ class AndroidAdbSetup(
                 }.distinctUntilChanged().collectLatest { generation ->
                     if (generation != null) runAutoDiscovery(generation)
                 }
-            }.handleFailure { Log.w("AndroidAdbSetup", it) }
+            }.handleFailure { log { it } }
         }
     }
 

@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.stateful.device
 
-import android.util.Log
 import com.zoffl.android.bot.gateway.device.AdbAuthorization
 import com.zoffl.android.bot.gateway.device.AdbTransport
 import com.zoffl.android.bot.gateway.device.AdbTransportEvent

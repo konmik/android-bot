@@ -4,13 +4,13 @@ import android.app.ForegroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import com.zoffl.android.bot.gateway.runtime.AgentInstaller
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -29,7 +29,7 @@ class SystemEventReceiver(
                     Intent().setClassName(context, "com.zoffl.android.bot.ScheduleService").putExtras(intent),
                 )
             } catch (error: ForegroundServiceStartNotAllowedException) {
-                Log.w("SystemEventReceiver", "Could not start schedule service.", error)
+                log(throwable = error) { "Could not start schedule service." }
             }
             return
         }
@@ -40,9 +40,9 @@ class SystemEventReceiver(
             try {
                 captureResult("Could not process system broadcast.") {
                     if (action == Intent.ACTION_TIMEZONE_CHANGED) {
-                        installer.refreshTimezones().handleFailure { Log.w("SystemEventReceiver", it) }
+                        installer.refreshTimezones().handleFailure { log { it } }
                     }
-                    schedules.restore().handleFailure { Log.w("SystemEventReceiver", it) }
+                    schedules.restore().handleFailure { log { it } }
                     if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
                         if (setup.start()) {
                             try {
@@ -51,11 +51,11 @@ class SystemEventReceiver(
                                         .setAction(SessionService.RECOVER_DEVICE_CONTROL),
                                 )
                             } catch (error: ForegroundServiceStartNotAllowedException) {
-                                Log.w("SystemEventReceiver", "Could not start session service.", error)
+                                log(throwable = error) { "Could not start session service." }
                             }
                         }
                     }
-                }.handleFailure { Log.w("SystemEventReceiver", it) }
+                }.handleFailure { log { it } }
             } finally {
                 pending?.finish()
                 scope.cancel()

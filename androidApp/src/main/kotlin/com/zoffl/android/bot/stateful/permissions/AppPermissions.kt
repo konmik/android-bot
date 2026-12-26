@@ -1,12 +1,12 @@
 package com.zoffl.android.bot.stateful.permissions
 
-import android.util.Log
 import com.zoffl.android.bot.gateway.permissions.AndroidPermissions
 import com.zoffl.android.bot.gateway.permissions.AppPermission
 import com.zoffl.android.bot.gateway.permissions.AppPermissionState
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -50,7 +50,7 @@ class AppPermissions(
 
     suspend fun refresh() {
         val snapshot = gateway.read().getOrElse {
-            Log.w("AppPermissions", it)
+            log { it }
             return
         }
         mutableState.update { current ->
@@ -64,7 +64,7 @@ class AppPermissions(
 
     suspend fun requested(permission: AppPermission) {
         gateway.markRequested(permission).handleFailure {
-            Log.w("AppPermissions", it)
+            log { it }
             return
         }
         mutableState.update { current -> current.copy(requested = current.requested + permission) }

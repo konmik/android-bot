@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.util
 
 import android.util.AtomicFile
-import android.util.Log
 import java.io.FileOutputStream
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -33,12 +32,12 @@ private fun AtomicFile.rollbackUnlessCommitted(stream: FileOutputStream?, commit
         failWrite(stream)
     } catch (failure: CancellationException) {
         if (completedNormally) throw failure
-        Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
+        log("AtomicFileWrite", failure) { "Could not roll back an incomplete write." }
     } catch (failure: Error) {
         if (completedNormally) throw failure
-        Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
+        log("AtomicFileWrite", failure) { "Could not roll back an incomplete write." }
     } catch (failure: Throwable) {
         if (completedNormally && failure !is Exception) throw failure
-        Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
+        log("AtomicFileWrite", failure) { "Could not roll back an incomplete write." }
     }
 }

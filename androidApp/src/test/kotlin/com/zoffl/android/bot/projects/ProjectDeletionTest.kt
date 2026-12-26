@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.projects
 
-import android.util.Log
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.projects.StoredProject
@@ -15,6 +14,7 @@ import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.util.Result
+import com.zoffl.android.bot.util.writeLog
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -176,16 +176,16 @@ class ProjectDeletionTest {
 
     @Test
     fun cancelDeletionErrorDoesNotHideOriginalFailure() = runTest {
-        mockkStatic(Log::class)
+        mockkStatic("com.zoffl.android.bot.util.LogKt")
         try {
-            every { Log.w(any<String>(), any<String>()) } returns 0
+            every { writeLog(any(), any(), any()) } just Runs
             val fixture = Fixture(testScheduler)
             coEvery { fixture.schedules.deleteForDirectory("/projects/alpha") } returns Result.Failure("Schedule error.")
             coEvery { fixture.registry.cancelDeletion("/projects/alpha") } throws IllegalStateException("Restore failed")
 
             assertEquals("Schedule error.", fixture.projects.delete("alpha").assertFailure())
         } finally {
-            unmockkStatic(Log::class)
+            unmockkStatic("com.zoffl.android.bot.util.LogKt")
         }
     }
 }

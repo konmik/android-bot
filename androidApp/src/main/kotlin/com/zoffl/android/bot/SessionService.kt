@@ -9,7 +9,6 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import android.util.Log
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.HostRetentionId
 import com.zoffl.android.bot.service.SessionNotification
@@ -26,6 +25,7 @@ import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -76,21 +76,21 @@ class SessionService(
         }
         scope.launch(dispatchers.io) { virtualScreenSettings.ensureLoaded() }
         scope.launch(dispatchers.io) {
-            socketServer.start().handleFailure { Log.w("SessionService", it) }
+            socketServer.start().handleFailure { log { it } }
             val retention: HostRetentionId = host.retain().getOrElse {
-                Log.w("SessionService", it)
+                log { it }
                 return@launch
             }
             try {
                 awaitCancellation()
             } finally {
                 withContext(NonCancellable) {
-                    try { session.unload().handleFailure { Log.w("SessionService", it) } }
+                    try { session.unload().handleFailure { log { it } } }
                     finally { host.release(retention) }
                 }
             }
         }
-        scope.launch { providerSessions.load().handleFailure { Log.w("SessionService", it) } }
+        scope.launch { providerSessions.load().handleFailure { log { it } } }
         scope.launch { credentials.initialize() }
         scope.launch {
             adbSetup.state.map { it.enabled }.distinctUntilChanged().drop(1).collect {
@@ -151,13 +151,13 @@ class SessionService(
         if (foreground) {
             captureResult("Could not update foreground notification.") {
                 getSystemService(NotificationManager::class.java).notify(1, notification)
-            }.handleFailure { Log.w("SessionService", it) }
+            }.handleFailure { log { it } }
         } else {
             try {
                 startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
                 foreground = true
             } catch (error: ForegroundServiceStartNotAllowedException) {
-                Log.w("SessionService", "Could not start foreground notification.", error)
+                log(throwable = error) { "Could not start foreground notification." }
             }
         }
     }
@@ -166,7 +166,7 @@ class SessionService(
         if (!foreground) return
         captureResult("Could not stop foreground notification.") {
             stopForeground(STOP_FOREGROUND_REMOVE)
-        }.handleFailure { Log.w("SessionService", it) }
+        }.handleFailure { log { it } }
         foreground = false
     }
 
