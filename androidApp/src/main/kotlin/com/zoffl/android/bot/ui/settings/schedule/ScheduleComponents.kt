@@ -128,7 +128,7 @@ private fun formatTimeOfDay(hour: Int, minute: Int, locale: Locale): String =
 fun ScheduleStatusPill(status: ScheduleTaskStatus) {
     val tone = scheduleStatusTone(status)
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         color = tone.container,
     ) {
         Text(
@@ -238,7 +238,7 @@ private fun ScheduleTaskCardHeader(
             ScheduleStatusPill(item.status)
         }
         Box(
-            modifier = Modifier.width(28.dp).height(36.dp).background(capsuleColor, RoundedCornerShape(999.dp)),
+            modifier = Modifier.width(28.dp).height(36.dp).background(capsuleColor, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
