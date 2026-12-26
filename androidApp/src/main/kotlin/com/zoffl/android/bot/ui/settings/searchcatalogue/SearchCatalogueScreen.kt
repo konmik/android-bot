@@ -3,8 +3,11 @@ package com.zoffl.android.bot.ui.settings.searchcatalogue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,9 +84,10 @@ private fun SearchCatalogueList(
             engine.displayName.contains(query, ignoreCase = true) || engine.id.contains(query, ignoreCase = true)
         }
     }
+    val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
         modifier,
-        contentPadding = PaddingValues(top = 8.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp + navigationBottom),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         itemsIndexed(filtered, key = { _, engine -> engine.id }) { index, engine ->

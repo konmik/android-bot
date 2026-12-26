@@ -24,6 +24,32 @@ COMMANDS = {
 }
 
 
+def win_long_path(path):
+    resolved = str(Path(path).resolve())
+    if os.name == "nt" and not resolved.startswith("\\\\?\\"):
+        return "\\\\?\\" + resolved
+    return resolved
+
+
+def raise_walk_error(error):
+    raise error
+
+
+def extract_archive(archive, root):
+    root_path = Path(win_long_path(root))
+    for member in archive:
+        parts = PurePosixPath(member.name).parts
+        if not parts or parts == (".",):
+            continue
+        target = root_path.joinpath(*parts)
+        if member.isdir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif member.isfile():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(member) as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
 def checked(record):
     path = ROOT / record["path"]
     if not path.resolve().is_relative_to(CACHE.resolve()):
@@ -148,11 +174,12 @@ def main():
     for field in ("durableSource", "durableDependencies", "modelCatalog"):
         checked(pin[field])
     if output.exists():
-        shutil.rmtree(output)
+        shutil.rmtree(win_long_path(output))
     source = output / "source"
     source.mkdir(parents=True, exist_ok=True)
+    source_root = Path(win_long_path(source))
     with tarfile.open(checked(pin["durableSource"])) as archive:
-        archive.extractall(source)
+        extract_archive(archive, source)
     bundles = output / "bundles"
     subprocess.run(
         [
@@ -167,13 +194,13 @@ def main():
         check=True,
     )
     common = {}
-    for directory, directories, filenames in os.walk(source):
+    for directory, directories, filenames in os.walk(source_root, onerror=raise_walk_error):
         directories[:] = [name for name in directories if name != "node_modules"]
         for name in sorted(filenames):
             path = Path(directory) / name
             if path.suffix in (".ts", ".tsx", ".mts", ".cts") and not path.name.endswith((".d.ts", ".d.mts", ".d.cts")):
                 continue
-            common["opt/pi/" + path.relative_to(source).as_posix()] = (
+            common["opt/pi/" + path.relative_to(source_root).as_posix()] = (
                 "file",
                 0o644,
                 path.read_bytes(),

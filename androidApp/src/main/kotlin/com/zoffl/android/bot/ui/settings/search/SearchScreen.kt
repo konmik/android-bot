@@ -1,7 +1,11 @@
 package com.zoffl.android.bot.ui.settings.search
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -31,7 +35,12 @@ fun SearchScreen(
     val state by model.state.collectAsState()
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
     SettingsPage(SettingsDestination.Search(), loading = state == SearchScreenState.Loading) {
-        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp + navigationBottom),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
             item { Text(stringResource(R.string.search_intro), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             when (val current = state) {
                 SearchScreenState.Loading -> Unit

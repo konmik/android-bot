@@ -8,9 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -76,16 +80,8 @@ private fun searchEditorTitleRes(adding: Boolean): Int =
 private fun settingsDestinationTitle(destination: SettingsDestination): String =
     settingsDestinationTitleRes(destination)?.let { stringResource(it) }.orEmpty()
 
-private fun settingsPageBottomPadding(displayedPage: SettingsDestination) = when (displayedPage) {
-    is SettingsDestination.SearchCatalogue,
-    is SettingsDestination.Schedule,
-    is SettingsDestination.ScheduleHistory,
-    is SettingsDestination.DataPolicy,
-    is SettingsDestination.Licenses,
-    -> 0.dp
-    is SettingsDestination.BackupConnection -> 12.dp
-    else -> 24.dp
-}
+private fun settingsPageBottomPadding(displayedPage: SettingsDestination) =
+    if (displayedPage is SettingsDestination.BackupConnection) 12.dp else 24.dp
 
 private fun usesExitUntilCollapsedScroll(displayedPage: SettingsDestination): Boolean =
     displayedPage == SettingsDestination.Home() || displayedPage == SettingsDestination.ScreenCredential()
@@ -111,6 +107,7 @@ fun SettingsPage(
         modifier = Modifier.fillMaxSize().imePadding().then(
             if (usesExitUntilCollapsedScroll(displayedPage)) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
         ),
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             val navigationIcon: @Composable () -> Unit = {
@@ -158,6 +155,7 @@ fun SettingsPage(
             }
         },
     ) { insets ->
+        val ownScroll = displayedPage::class in ownScrollDestinations
         Box(
             Modifier.fillMaxSize().padding(insets).then(
                 if (screenCredential) {
@@ -173,8 +171,9 @@ fun SettingsPage(
                 content()
             } else {
                 Column(Modifier.fillMaxSize()
-                    .then(if (displayedPage::class in ownScrollDestinations) Modifier else Modifier.verticalScroll(scrollState))
-                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = bottomPadding),
+                    .then(if (ownScroll) Modifier else Modifier.verticalScroll(scrollState).navigationBarsPadding())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 16.dp, bottom = if (ownScroll) 0.dp else bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     content()
                 }

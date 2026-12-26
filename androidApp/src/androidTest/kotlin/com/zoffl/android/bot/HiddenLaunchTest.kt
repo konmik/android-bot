@@ -66,6 +66,7 @@ class HiddenLaunchTest {
             harness.success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" } != null }
             harness.tapHidden(owner, displayId) { it.contentDescription?.toString() == "ADB editor" }
+            harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" }?.isFocused == true }
             harness.success(owner, "type", JSONObject().put("value", "selected app"))
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString() == "selected app" }
             harness.success(owner, "editor-action")
@@ -76,6 +77,7 @@ class HiddenLaunchTest {
             harness.success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
             harness.tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
+            harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.isFocused == true }
             harness.success(owner, "type", JSONObject().put("value", "returned app"))
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.text?.toString() == "returned app" }
 
@@ -146,6 +148,7 @@ class HiddenLaunchTest {
             harness.await { harness.displayNode(displayId) { it.text?.toString() == taskLabel } != null }
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
             harness.tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
+            harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.isFocused == true }
             harness.success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
             for (value in List(4) { listOf("first value", "replacement", "\u4f60\u597d\nSecond line", "", "kept across takeover") }.flatten()) {
                 harness.success(owner, "type", JSONObject().put("value", value))
