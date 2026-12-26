@@ -189,10 +189,7 @@ private fun RecentRunsSection(runs: List<ScheduleHistoryRunItem>) {
 @Composable
 private fun RecentRunRow(run: ScheduleHistoryRunItem, icon: ImageVector) {
     val tone = scheduleStatusTone(run.status)
-    val summary = run.summary.asString()
-    val detailLine = run.dueAt?.let { due ->
-        stringResource(R.string.common_pair_dash, formatScheduleInstantText(due), summary)
-    } ?: summary
+    val isError = run.status == ScheduleTaskStatus.Failed || run.status == ScheduleTaskStatus.Interrupted
     Surface(
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -200,14 +197,14 @@ private fun RecentRunRow(run: ScheduleHistoryRunItem, icon: ImageVector) {
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier.size(40.dp).background(tone.container, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = tone.content, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = tone.content, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -217,14 +214,26 @@ private fun RecentRunRow(run: ScheduleHistoryRunItem, icon: ImageVector) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    detailLine,
+                    run.summary.asString(),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ScheduleStatusPill(run.status)
+                    run.dueAt?.let { due ->
+                        Text(
+                            formatScheduleInstantText(due),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
-            ScheduleStatusPill(run.status)
         }
     }
 }

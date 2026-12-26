@@ -128,9 +128,9 @@ fun ScheduleStatusPill(status: ScheduleTaskStatus) {
     ) {
         Text(
             scheduleStatusLabel(status),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = tone.content,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
         )
     }
 }
@@ -187,17 +187,17 @@ private fun ScheduleTaskCardHeader(
     val subtitle = scheduleCardSubtitle(item)
     Row(
         modifier = Modifier.fillMaxWidth().padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier.size(40.dp).background(tone.container, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = tone.content, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = null, tint = tone.content, modifier = Modifier.size(20.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodyMedium,
@@ -205,8 +205,8 @@ private fun ScheduleTaskCardHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            ScheduleStatusPill(item.status)
         }
-        ScheduleStatusPill(item.status)
         Icon(
             imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
             contentDescription = stringResource(
