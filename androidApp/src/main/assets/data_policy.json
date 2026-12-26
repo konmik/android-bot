@@ -1,10 +1,10 @@
 {
   "developer": "zoffl.com",
   "contact": "support@zoffl.com",
-  "effectiveDate": "2026-12-24",
+  "effectiveDate": "2026-12-26",
   "shortVersion": [
-    "We run no developer servers, collect no analytics, show no ads, and create no app accounts. We never receive your data.",
-    "Data leaves your phone only for services you configure or run, for model list updates from https://pi.dev, or through Android Backup if enabled in Android Settings.",
+    "We run no developer servers, show no ads, and create no app accounts. The app sends basic usage analytics and crash reports to Google Firebase with no prompts, messages, files, or credentials, and with advertising IDs disabled.",
+    "Your content leaves your phone only for services you configure or run, or through Android Backup if enabled in Android Settings.",
     "To erase everything stored on your phone, clear the app's storage in Android Settings or uninstall the app."
   ],
   "sections": [
@@ -67,6 +67,14 @@
           "text": "Shell commands and scripts you run can make network requests you ask for. Scheduled tasks persist across reboots, wake the phone, and can run AI prompts, shell commands, or Android intents in the background, sending network requests while the app is closed."
         },
         {
+          "label": "Firebase Analytics (Google)",
+          "text": "The app sends basic usage events over HTTPS to Google Firebase Analytics: completed setup steps, selected default AI provider and model, bot creation and deletion, chat message submissions (whether sent from open chat or a bot and whether attachments were included), voice dictation completions, backup success or failure, and scheduled task creation, cancellation, deletion, and completion (schedule type, action type, and status). Firebase Analytics also collects an app instance ID, app version, device model, OS version, and approximate region. Events never include prompts, chat messages, transcripts, attachments, bot names, folder paths, shell commands, credentials, or server hosts. Advertising ID collection and ad personalization are disabled. Google's privacy policy governs that data."
+        },
+        {
+          "label": "Firebase Crashlytics (Google)",
+          "text": "The app sends crash reports and sanitized error reports over HTTPS to Google Firebase Crashlytics, including stack traces, error types, an installation ID, app version, and device state. Non-fatal error reports remove raw error messages so prompts, paths, commands, credentials, and server hosts are never sent. Google's privacy policy governs that data."
+        },
+        {
           "label": "Android cloud backup and device transfer",
           "text": "If Android Backup is enabled on your phone, Android can back up or transfer non-excluded app files to your Google account or a new device. Those files include chats and attachments, projects, scheduled tasks with run outputs, workspace and Linux home files, temporary files, app settings including the random device ID, and recent screenshot files. Saved AI tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials are excluded."
         }
@@ -108,7 +116,7 @@
       "items": [
         {
           "label": "Network transport",
-          "text": "Built-in web search engines and built-in remote AI providers use HTTPS. Browser sign-in for some AI providers uses a local loopback HTTP callback on your phone, and custom endpoints you add yourself are not restricted to HTTPS."
+          "text": "Built-in web search engines, built-in remote AI providers, model catalog refreshes, and Firebase Analytics and Crashlytics use HTTPS. Browser sign-in for some AI providers uses a local loopback HTTP callback on your phone, and custom endpoints you add yourself are not restricted to HTTPS."
         },
         {
           "label": "SFTP transport",
@@ -131,8 +139,8 @@
       "title": "Retention and deletion",
       "items": [
         {
-          "label": "Zero developer storage",
-          "text": "We keep no data on developer servers."
+          "label": "Developer servers and Firebase retention",
+          "text": "We run no developer servers of our own. Usage events and crash reports are stored and retained by Google Firebase and are not linked to any user account."
         },
         {
           "label": "In-app actions",
@@ -168,7 +176,7 @@
         },
         {
           "label": "Effective date and updates",
-          "text": "Effective 2026-12-24. Updates to this policy appear in the app and at the public Play Store privacy policy link with an updated effective date."
+          "text": "Effective 2026-12-26. Updates to this policy appear in the app and at the public Play Store privacy policy link with an updated effective date."
         }
       ]
     }
