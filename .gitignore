@@ -20,3 +20,5 @@ __pycache__/
 /diagrams/*.html
 /video/
 google-services.json
+/artifacts/
+/diagrams/
