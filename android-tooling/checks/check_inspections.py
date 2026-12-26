@@ -107,6 +107,12 @@ def setup_host(podman):
     print("Host setup is complete. Sign out and sign back in to activate new group permissions.", flush=True)
 
 
+def remove_stale_podman_socket(machine):
+    socket = machine.get("ConnectionInfo", {}).get("PodmanSocket", {}).get("Path")
+    if socket:
+        Path(socket).unlink(missing_ok=True)
+
+
 def prepare_podman(executable):
     command = (executable, "--connection", "qodana")
     probe = (*command, "info", "--format", "json")
@@ -119,10 +125,12 @@ def prepare_podman(executable):
             "--disk-size", "80", "--rootful=false", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
     machine = json.loads(run(executable, "machine", "inspect", "qodana",
                              stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)[0]
-    if machine["State"] == "stopped":
-        run(executable, "machine", "start", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
-    elif machine["State"] != "running":
+    if machine["State"] == "running":
+        run(executable, "machine", "stop", "qodana", stdin=subprocess.DEVNULL)
+    elif machine["State"] != "stopped":
         raise RuntimeError(f"Inspection VM qodana is {machine['State']}. Wait for its current operation to finish.")
+    remove_stale_podman_socket(machine)
+    run(executable, "machine", "start", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
     run(*probe, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     return command
 

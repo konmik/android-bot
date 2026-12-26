@@ -104,6 +104,71 @@ class InspectionExecutionTest(unittest.TestCase):
         kernel.ReleaseMutex.assert_called_once_with(123)
         kernel.CloseHandle.assert_called_once_with(123)
 
+    def test_unreachable_running_machine_is_restarted_without_stale_socket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            socket = Path(directory) / 'qodana-api.sock'
+            socket.write_text('')
+            inspect_payload = json.dumps([{
+                'Name': 'qodana',
+                'State': 'running',
+                'ConnectionInfo': {'PodmanSocket': {'Path': str(socket)}},
+            }])
+            list_payload = json.dumps([{'Name': 'qodana'}])
+            calls = []
+
+            def fake_run(*args, **kwargs):
+                calls.append(args)
+                if args[1:3] == ('machine', 'list'):
+                    return subprocess.CompletedProcess(args, 0, stdout=list_payload)
+                if args[1:3] == ('machine', 'inspect'):
+                    return subprocess.CompletedProcess(args, 0, stdout=inspect_payload)
+                return subprocess.CompletedProcess(args, 0)
+
+            with patch.object(check_inspections.subprocess, 'run', return_value=subprocess.CompletedProcess([], 125)), \
+                    patch.object(check_inspections, 'run', side_effect=fake_run):
+                check_inspections.prepare_podman('podman')
+
+            self.assertFalse(socket.exists())
+            self.assertEqual([
+                ('podman', 'machine', 'list', '--format', 'json'),
+                ('podman', 'machine', 'inspect', 'qodana'),
+                ('podman', 'machine', 'stop', 'qodana'),
+                ('podman', 'machine', 'start', '--update-connection=false', 'qodana'),
+                ('podman', '--connection', 'qodana', 'info', '--format', 'json'),
+            ], calls)
+
+    def test_stopped_machine_removes_stale_socket_before_starting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            socket = Path(directory) / 'qodana-api.sock'
+            socket.write_text('')
+            inspect_payload = json.dumps([{
+                'Name': 'qodana',
+                'State': 'stopped',
+                'ConnectionInfo': {'PodmanSocket': {'Path': str(socket)}},
+            }])
+            list_payload = json.dumps([{'Name': 'qodana'}])
+            calls = []
+
+            def fake_run(*args, **kwargs):
+                calls.append(args)
+                if args[1:3] == ('machine', 'list'):
+                    return subprocess.CompletedProcess(args, 0, stdout=list_payload)
+                if args[1:3] == ('machine', 'inspect'):
+                    return subprocess.CompletedProcess(args, 0, stdout=inspect_payload)
+                return subprocess.CompletedProcess(args, 0)
+
+            with patch.object(check_inspections.subprocess, 'run', return_value=subprocess.CompletedProcess([], 125)), \
+                    patch.object(check_inspections, 'run', side_effect=fake_run):
+                check_inspections.prepare_podman('podman')
+
+            self.assertFalse(socket.exists())
+            self.assertEqual([
+                ('podman', 'machine', 'list', '--format', 'json'),
+                ('podman', 'machine', 'inspect', 'qodana'),
+                ('podman', 'machine', 'start', '--update-connection=false', 'qodana'),
+                ('podman', '--connection', 'qodana', 'info', '--format', 'json'),
+            ], calls)
+
 
 class InspectionResultTest(unittest.TestCase):
     def finding(self, level, message):
