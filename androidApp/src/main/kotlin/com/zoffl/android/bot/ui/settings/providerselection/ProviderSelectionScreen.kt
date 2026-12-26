@@ -3,9 +3,14 @@ package com.zoffl.android.bot.ui.settings.providerselection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -16,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -59,6 +65,7 @@ fun ProviderSelectionScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
@@ -139,9 +146,10 @@ private fun ProviderSelectionList(
     modifier: Modifier = Modifier,
 ) {
     val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
+    val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
         modifier,
-        contentPadding = PaddingValues(top = 8.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp + navigationBottom),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         itemsIndexed(providers, key = { _, provider -> provider.id }) { index, provider ->
