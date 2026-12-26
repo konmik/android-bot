@@ -16,7 +16,7 @@ Use `pick-emulator` first and set `$device` to its verified ADB serial. Use only
 ```powershell
 .\gradlew.bat :androidApp:assembleDebug --console=plain
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-$verify = '.cursor/skills/verify-app/scripts/verify.py'
+$verify = '.agents/skills/verify-app/scripts/verify.py'
 $run = python $verify launch --serial $device
 if ($LASTEXITCODE -ne 0) { throw 'Launch failed' }
 ```
