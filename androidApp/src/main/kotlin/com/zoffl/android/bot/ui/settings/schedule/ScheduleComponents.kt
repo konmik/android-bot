@@ -1,6 +1,13 @@
 package com.zoffl.android.bot.ui.settings.schedule
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,19 +23,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -135,6 +144,7 @@ fun ScheduleStatusPill(status: ScheduleTaskStatus) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ScheduleTaskAccordionCard(
     item: ScheduleTaskItem,
@@ -146,26 +156,32 @@ fun ScheduleTaskAccordionCard(
     val title = item.title.asString()
     val tone = scheduleStatusTone(item.status)
     val scheduleIcon = ImageVector.vectorResource(R.drawable.ic_schedule)
+    val motion = MaterialTheme.motionScheme
     Surface(
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.fillMaxWidth()) {
-            Surface(
-                onClick = onToggle,
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+            ScheduleTaskCardHeader(
+                item = item,
+                title = title,
+                tone = tone,
+                icon = scheduleIcon,
+                expanded = expanded,
+                onToggle = onToggle,
+            )
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(
+                    animationSpec = motion.defaultSpatialSpec(),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(animationSpec = motion.defaultEffectsSpec()),
+                exit = shrinkVertically(
+                    animationSpec = motion.defaultSpatialSpec(),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(animationSpec = motion.defaultEffectsSpec()),
             ) {
-                ScheduleTaskCardHeader(
-                    item = item,
-                    title = title,
-                    tone = tone,
-                    icon = scheduleIcon,
-                    expanded = expanded,
-                )
-            }
-            if (expanded) {
                 ScheduleTaskDetailsSurface(
                     item = item,
                     onRequestCancel = onRequestCancel,
@@ -176,6 +192,7 @@ fun ScheduleTaskAccordionCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ScheduleTaskCardHeader(
     item: ScheduleTaskItem,
@@ -183,10 +200,16 @@ private fun ScheduleTaskCardHeader(
     tone: ScheduleStatusTone,
     icon: ImageVector,
     expanded: Boolean,
+    onToggle: () -> Unit,
 ) {
     val subtitle = scheduleCardSubtitle(item)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "schedule-expand-chevron",
+    )
     Row(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -208,12 +231,13 @@ private fun ScheduleTaskCardHeader(
             ScheduleStatusPill(item.status)
         }
         Icon(
-            imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+            imageVector = Icons.Outlined.KeyboardArrowDown,
             contentDescription = stringResource(
                 if (expanded) R.string.schedule_collapse_details else R.string.schedule_expand_details,
                 title,
             ),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
         )
     }
 }
