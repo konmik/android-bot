@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy - Ultimate Android Bot</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --summary-bg: #e8f0fe;
+      --summary-fg: #174ea6;
+      --text: #1b1f23;
+      --muted: #4b5563;
+      --border: #e5e7eb;
+      --link: #1a56db;
+      --badge-local-bg: #e6f4ea;
+      --badge-local-fg: #137333;
+      --badge-external-bg: #e8f0fe;
+      --badge-external-fg: #174ea6;
+      --badge-security-bg: #f1f3f4;
+      --badge-security-fg: #3c4043;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111318;
+        --surface: #1b1f27;
+        --summary-bg: #1d2d4a;
+        --summary-fg: #d2e3fc;
+        --text: #e8eaed;
+        --muted: #b0b7c3;
+        --border: #2c323d;
+        --link: #8ab4f8;
+        --badge-local-bg: #183625;
+        --badge-local-fg: #81c995;
+        --badge-external-bg: #1d2d4a;
+        --badge-external-fg: #aecbfa;
+        --badge-security-bg: #2a2f3a;
+        --badge-security-fg: #c4c9d4;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 32px 20px 48px;
+    }
+
+    header {
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.85rem;
+      line-height: 1.25;
+    }
+
+    .meta {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .summary {
+      background: var(--summary-bg);
+      color: var(--summary-fg);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    .summary h2 {
+      margin: 0 0 10px;
+      font-size: 1rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .summary p {
+      margin: 0 0 10px;
+    }
+
+    .summary p:last-child {
+      margin-bottom: 0;
+    }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .section-header h2 {
+      margin: 0;
+      font-size: 1.15rem;
+      line-height: 1.3;
+    }
+
+    .badge {
+      flex-shrink: 0;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .badge-local {
+      background: var(--badge-local-bg);
+      color: var(--badge-local-fg);
+    }
+
+    .badge-external {
+      background: var(--badge-external-bg);
+      color: var(--badge-external-fg);
+    }
+
+    .badge-security {
+      background: var(--badge-security-bg);
+      color: var(--badge-security-fg);
+    }
+
+    ul {
+      margin: 0;
+      padding-left: 20px;
+    }
+
+    li {
+      margin-bottom: 10px;
+      color: var(--muted);
+    }
+
+    li:last-child {
+      margin-bottom: 0;
+    }
+
+    li strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    a {
+      color: var(--link);
+    }
+
+    footer {
+      margin-top: 24px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Privacy Policy for Ultimate Android Bot</h1>
+      <p class="meta">Package: com.zoffl.android.bot | Developer: zoffl.com | Effective date: 2026-12-26</p>
+    </header>
+
+    <section class="summary" aria-label="The short version">
+      <h2>The short version</h2>
+      <p>We run no developer servers, show no ads, and create no app accounts. The app sends basic usage analytics and crash reports to Google Firebase with no prompts, messages, files, or credentials, and with advertising IDs disabled.</p>
+      <p>Your content leaves your phone only for services you configure or run, or through Android Backup if enabled in Android Settings.</p>
+      <p>To erase everything stored on your phone, clear the app's storage in Android Settings or uninstall the app.</p>
+    </section>
+
+    <section class="card" id="stays">
+      <div class="section-header">
+        <h2>What stays on your phone</h2>
+        <span class="badge badge-local">On device</span>
+      </div>
+      <ul>
+        <li><strong>App storage data.</strong> Chats, projects, attached images, camera photos you attach, device-control screenshots attached to chats, scheduled tasks with saved run outputs, local Linux home and workspace files, and app settings including a random device ID are stored in app storage.</li>
+        <li><strong>Recent screenshot files.</strong> Up to 8 recent device-control screenshot PNG files stay in app storage until newer captures replace them.</li>
+        <li><strong>Shared device files.</strong> If you grant All Files Access, the bot and local shell have read, write, and delete access to shared device storage.</li>
+        <li><strong>Saved credentials.</strong> AI provider tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials stay in private storage excluded from Android cloud backup and device transfer.</li>
+        <li><strong>Credential encryption.</strong> Only the optional screen unlock credential is encrypted with AES-256-GCM using Android Keystore. Other saved credentials stay in private app storage protected by Android's app sandbox and device encryption.</li>
+        <li><strong>Voice dictation.</strong> Voice dictation uses Android's system on-device speech recognition. Audio stays on your phone and is never sent to us. Once you submit a message, the transcribed text goes to your chosen AI provider.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="leaves">
+      <div class="section-header">
+        <h2>What leaves your phone</h2>
+        <span class="badge badge-external">Leaves phone</span>
+      </div>
+      <ul>
+        <li><strong>AI providers you connect.</strong> Prompts, chat history, attached images, camera photos, device screenshots, installed-app lookup results, and other tool outputs go over HTTPS directly to the AI provider you chose. Signing into OpenAI sends a persistent random device ID and the app name. That provider's privacy policy governs that data.</li>
+        <li><strong>Model catalog refreshes at pi.dev.</strong> When loading or refreshing model lists, the bundled Pi runtime calls <a href="https://pi.dev">https://pi.dev</a> over HTTPS, sending your IP address, provider IDs, and Pi version. No prompts, files, or credentials are sent there.</li>
+        <li><strong>Web search providers you select.</strong> Search queries go over HTTPS directly to the search provider you chose. Unauthenticated Keenable requests also send the app name.</li>
+        <li><strong>Your SFTP backup server.</strong> When you tap Back up now, the app creates an unencrypted ZIP in temporary cache, uploads it over SFTP with host-key pinning after first connection, and deletes the temporary file. The ZIP contains project metadata, all session databases and attachments including chat screenshots and previously cleared or deleted project chats, project folders, and the default chat workspace. It excludes saved app credentials in app and session storage, scheduled tasks, the Linux home folder, temporary files, the 8-file screenshot cache, and runtime files. Any secrets you put inside a project or workspace folder are included.</li>
+        <li><strong>Shell commands and background schedules.</strong> Shell commands and scripts you run can make network requests you ask for. Scheduled tasks persist across reboots, wake the phone, and can run AI prompts, shell commands, or Android intents in the background, sending network requests while the app is closed.</li>
+        <li><strong>Firebase Analytics (Google).</strong> The app sends basic usage events over HTTPS to Google Firebase Analytics: completed setup steps, selected default AI provider and model, bot creation and deletion, chat message submissions (whether sent from open chat or a bot and whether attachments were included), voice dictation completions, backup success or failure, and scheduled task creation, cancellation, deletion, and completion (schedule type, action type, and status). Firebase Analytics also collects an app instance ID, app version, device model, OS version, and approximate region. Events never include prompts, chat messages, transcripts, attachments, bot names, folder paths, shell commands, credentials, or server hosts. Advertising ID collection and ad personalization are disabled. Google's privacy policy governs that data.</li>
+        <li><strong>Firebase Crashlytics (Google).</strong> The app sends crash reports and sanitized error reports over HTTPS to Google Firebase Crashlytics, including stack traces, error types, an installation ID, app version, and device state. Non-fatal error reports remove raw error messages so prompts, paths, commands, credentials, and server hosts are never sent. Google's privacy policy governs that data.</li>
+        <li><strong>Android cloud backup and device transfer.</strong> If Android Backup is enabled on your phone, Android can back up or transfer non-excluded app files to your Google account or a new device. Those files include chats and attachments, projects, scheduled tasks with run outputs, workspace and Linux home files, temporary files, app settings including the random device ID, and recent screenshot files. Saved AI tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials are excluded.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="control">
+      <div class="section-header">
+        <h2>Device control and permissions</h2>
+        <span class="badge badge-external">Local ADB</span>
+      </div>
+      <ul>
+        <li><strong>Local Android debugging.</strong> Device control uses local Android debugging that you enable in Android Developer options. On newer Android versions, setup uses local network discovery to find this phone's own debugging port.</li>
+        <li><strong>Active session actions.</strong> During an active session, the app can read all installed apps and launcher activities, launch apps and Android intents on a virtual display or the main screen, unlock the physical screen using your saved PIN or password, capture downscaled PNG screenshots and live virtual-screen previews, and send taps, swipes, and system button presses.</li>
+        <li><strong>Built-in keyboard service.</strong> To enter text into a focused field, the app uses its built-in keyboard service and temporarily switches keyboards when needed before restoring your previous keyboard.</li>
+        <li><strong>Screenshot retention.</strong> Screenshots go to your chosen AI provider as tool output, remain in saved chat history, and up to 8 recent PNG files stay in app storage until replaced by newer captures.</li>
+        <li><strong>Stopping device control.</strong> Stop active control anytime in the chat screen while the app is open, or from the ongoing notification while the app is in the background.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="security">
+      <div class="section-header">
+        <h2>Security</h2>
+        <span class="badge badge-security">Security</span>
+      </div>
+      <ul>
+        <li><strong>Network transport.</strong> Built-in web search engines, built-in remote AI providers, model catalog refreshes, and Firebase Analytics and Crashlytics use HTTPS. Browser sign-in for some AI providers uses a local loopback HTTP callback on your phone, and custom endpoints you add yourself are not restricted to HTTPS.</li>
+        <li><strong>SFTP transport.</strong> Backups use SFTP and pin the server host key after first connection. The ZIP file inside SFTP is not separately encrypted.</li>
+        <li><strong>Local credential protection.</strong> Screen unlock credentials use AES-256-GCM via Android Keystore. Other saved credentials rely on Android's private app storage and device encryption.</li>
+        <li><strong>Backup exclusions.</strong> Saved AI tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials are excluded from Android cloud backup and device transfer.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="deletion">
+      <div class="section-header">
+        <h2>Retention and deletion</h2>
+        <span class="badge badge-security">Deletion</span>
+      </div>
+      <ul>
+        <li><strong>Developer servers and Firebase retention.</strong> We run no developer servers of our own. Usage events and crash reports are stored and retained by Google Firebase and are not linked to any user account.</li>
+        <li><strong>In-app actions.</strong> In the app, you can clear a chat view, delete a project's files and schedules, cancel scheduled tasks, remove the screen unlock credential, or delete a search engine and its key.</li>
+        <li><strong>What stays on disk after clearing or deleting.</strong> Clearing a chat or deleting a project does not erase the underlying session database or saved attachments from disk, so those remain on your phone and in future backups until you clear app storage or uninstall.</li>
+        <li><strong>Erase all local data.</strong> To erase all local data completely, including old chat databases, attachments, saved AI provider credentials, SFTP credentials, and recent screenshot files, clear the app's storage in Android Settings or uninstall the app.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="contact">
+      <div class="section-header">
+        <h2>Changes and contact</h2>
+        <span class="badge badge-security">Developer</span>
+      </div>
+      <ul>
+        <li><strong>App and package.</strong> Ultimate Android Bot, package com.zoffl.android.bot.</li>
+        <li><strong>Developer.</strong> zoffl.com</li>
+        <li><strong>Privacy contact.</strong> For privacy questions, email <a href="mailto:support@zoffl.com">support@zoffl.com</a>.</li>
+        <li><strong>Effective date and updates.</strong> Effective 2026-12-26. Updates to this policy appear in the app and at the public Play Store privacy policy link with an updated effective date.</li>
+      </ul>
+    </section>
+
+    <footer>
+      Effective 2026-12-26. Ultimate Android Bot.
+    </footer>
+  </main>
+</body>
+</html>
