@@ -2,8 +2,6 @@ package com.zoffl.android.bot.fixtures
 
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.android.bot.gateway.analytics.AppAnalytics
-import com.zoffl.android.bot.gateway.analytics.SetupAnalyticsStore
 import com.zoffl.android.bot.gateway.backup.BackupArchive
 import com.zoffl.android.bot.gateway.backup.BackupArtifact
 import com.zoffl.android.bot.gateway.backup.BackupSftp
@@ -19,7 +17,6 @@ import com.zoffl.android.bot.gateway.search.SearchEngine
 import com.zoffl.android.bot.gateway.search.SearchEngineCatalogue
 import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
-import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
 import com.zoffl.android.bot.stateful.chat.ChatConversationData
@@ -88,31 +85,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-
-fun mockAnalytics(result: Result<Unit, String> = Result.Success(Unit)): AppAnalytics = mockk {
-    coEvery { logScheduledTaskCreated(any(), any()) } returns result
-    coEvery { logScheduledTaskFinished(any(), any()) } returns result
-    coEvery { logScheduledTaskCancelled() } returns result
-    coEvery { logScheduledTaskDeleted() } returns result
-    coEvery { logBotCreated() } returns result
-    coEvery { logBotDeleted() } returns result
-    coEvery { logChatMessageSent(any(), any()) } returns result
-    coEvery { logSetupCompleted() } returns result
-    coEvery { logProviderAuthCompleted(any()) } returns result
-    coEvery { logDefaultModelSelected() } returns result
-    coEvery { logDeviceControlConnected() } returns result
-    coEvery { logWebSearchConfigured(any()) } returns result
-    coEvery { logScreenCredentialSaved(any()) } returns result
-    coEvery { logBackupFinished(any()) } returns result
-    coEvery { logVoiceDictationCompleted() } returns result
-}
-
-fun mockSetupAnalyticsStore(logged: Boolean = false): SetupAnalyticsStore = mockk {
-    coEvery { isSetupCompletedLogged() } returns Result.Success(logged)
-    coEvery { markSetupCompletedLogged() } returns Result.Success(Unit)
-}
-
-fun mockAnalyticsTracker(): AnalyticsTracker = mockk(relaxed = true)
 
 fun mockDispatchers(
     io: CoroutineDispatcher = Dispatchers.Unconfined,
@@ -184,7 +156,7 @@ fun fixtureHome(
     mockDeviceControl(device),
     settings,
     ProjectBackup(settings, lock, sessions, archive, sftp, mockDispatchers()),
-    mockAnalyticsTracker(),
+    mockk(relaxed = true),
 )
 
 fun fixtureDevice(
@@ -253,11 +225,11 @@ fun fixtureProviderAuth(
     providerId: String,
     method: String,
     savedState: SavedStateHandle = SavedStateHandle(),
-) = ProviderAuthViewModel(session, authentication, browser, clipboard, savedState.apply { set("provider", providerId); set("method", method) }, mockAnalyticsTracker())
+) = ProviderAuthViewModel(session, authentication, browser, clipboard, savedState.apply { set("provider", providerId); set("method", method) })
 
 fun fixtureProviderSelection(session: ProviderModelsClient) = ProviderSelectionViewModel(session)
 
-fun fixtureSearchEngine(settings: StoredWebSearch, engineId: String, adding: Boolean) = SearchEngineViewModel(settings, SavedStateHandle(mapOf("engine-id" to engineId, "adding" to adding)), mockAnalyticsTracker())
+fun fixtureSearchEngine(settings: StoredWebSearch, engineId: String, adding: Boolean) = SearchEngineViewModel(settings, SavedStateHandle(mapOf("engine-id" to engineId, "adding" to adding)), mockk(relaxed = true))
 
 fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue = mockk {
     coEvery { load() } returns Result.Success(providers)
@@ -306,7 +278,7 @@ fun fixtureChat(
     val store = mockk<ProjectStore> { coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture") }
     val attachmentStore = ChatAttachmentStore(registry, ProjectLock(mockDispatchers()), store, images, cameraCaptures)
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, mockAnalyticsTracker())
+    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, mockk(relaxed = true))
 }
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {

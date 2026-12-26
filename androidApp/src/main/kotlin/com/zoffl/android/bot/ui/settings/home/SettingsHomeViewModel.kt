@@ -3,12 +3,12 @@ package com.zoffl.android.bot.ui.settings.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.analytics.AppAnalytics
+import com.zoffl.android.bot.analytics.CoreAppEvent
 import com.zoffl.android.bot.gateway.settings.BackupConnection
 import com.zoffl.android.bot.gateway.settings.ModelRef
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.modelRefOf
-import com.zoffl.android.bot.service.analytics.AnalyticsTracker
-import com.zoffl.android.bot.stateful.backup.BackupRunError
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.backup.ProjectBackupState
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
@@ -129,7 +129,7 @@ class SettingsHomeViewModel(
     device: AndroidDeviceControl,
     private val settings: BackupSettings,
     private val backup: ProjectBackup,
-    private val analytics: AnalyticsTracker,
+    private val analytics: AppAnalytics,
 ) : ViewModel() {
     private val stateful: Stateful<SettingsHomeUiState> = stateful(
         scope = viewModelScope,
@@ -145,19 +145,12 @@ class SettingsHomeViewModel(
         }
     }
 
-    suspend fun runBackup(): Result<String, String> = when (val result = backup.run()) {
-        is Result.Success -> {
-            analytics.trackBackupFinished(true)
-            result
-        }
-        is Result.Failure -> handleBackupFailure(result.error)
-    }
-
-    private fun handleBackupFailure(error: BackupRunError): Result<String, String> = when (error) {
-        BackupRunError.AlreadyRunning -> Result.Failure("A backup is already running.")
-        is BackupRunError.Failed -> {
-            analytics.trackBackupFinished(false)
-            Result.Failure(error.message)
+    suspend fun runBackup(): Result<String, String> = backup.run().also { result ->
+        when (result) {
+            is Result.Success -> analytics.log(CoreAppEvent.BackupFinished(true))
+            is Result.Failure -> if (result.error != "A backup is already running.") {
+                analytics.log(CoreAppEvent.BackupFinished(false))
+            }
         }
     }
 }

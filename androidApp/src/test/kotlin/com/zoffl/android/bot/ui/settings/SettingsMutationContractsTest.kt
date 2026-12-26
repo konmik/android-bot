@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.ui.settings
 
 import com.zoffl.android.bot.R
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
@@ -102,7 +101,7 @@ class SettingsMutationContractsTest {
                 else Result.Success(catalog.copy(defaultModel = model))
             }
         }
-        val model = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
+        val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
         store.put("picker", model)
         runCurrent()
         model.select(modelRefOf(choice))
@@ -129,7 +128,7 @@ class SettingsMutationContractsTest {
                 try { awaitCancellation() } finally { cancelled.complete(Unit) }
             }
         }
-        val model = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
+        val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
         store.put("picker", model)
         runCurrent()
         val saving = launch { model.select(modelRefOf(choice)) }

@@ -11,8 +11,10 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.net.toUri
-import com.zoffl.android.bot.service.analytics.AnalyticsTracker
+import com.zoffl.android.bot.analytics.AppAnalytics
+import com.zoffl.android.bot.analytics.SetupAppEvent
 import com.zoffl.android.bot.stateful.device.AdbPairing
+import com.zoffl.android.bot.stateful.device.AdbSetupStatusKind
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.PairingStatus
 import com.zoffl.android.bot.stateful.device.messageRes
@@ -30,8 +32,8 @@ import kotlinx.coroutines.launch
 class AdbPairingService(
     private val pairing: AdbPairing,
     private val setup: AndroidAdbSetup,
-    private val analytics: AnalyticsTracker,
     dispatchers: AppDispatchers,
+    private val analytics: AppAnalytics,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.main)
     private var attempt: Job? = null
@@ -46,12 +48,17 @@ class AdbPairingService(
         startForeground(NOTIFICATION, notification(pairing.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         scope.launch {
             pairing.state.dropWhile { it is PairingStatus.Ready || it is PairingStatus.Finished }.collect { status ->
-                if (status is PairingStatus.Finished) stopSelf()
-                else notifications.notify(NOTIFICATION, notification(status))
+                handlePairingStatus(status, notifications)
             }
         }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            pairing.completions.collect { analytics.trackDeviceControlConnected() }
+    }
+
+    private fun handlePairingStatus(status: PairingStatus, notifications: NotificationManager) {
+        if (status is PairingStatus.Finished) {
+            if (status.kind == AdbSetupStatusKind.Success) analytics.log(SetupAppEvent.DeviceControlSetupCompleted)
+            stopSelf()
+        } else {
+            notifications.notify(NOTIFICATION, notification(status))
         }
     }
 

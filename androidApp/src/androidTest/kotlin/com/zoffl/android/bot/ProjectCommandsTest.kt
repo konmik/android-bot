@@ -35,7 +35,7 @@ class ProjectCommandsTest {
                     cwd = directory,
                     timeoutSeconds = 300,
                     nextRunAt = due,
-                ).assertSuccess().task
+                ).assertSuccess()
                 ids += task.id
             }
             schedules.deleteForDirectory(cwd).assertSuccess()

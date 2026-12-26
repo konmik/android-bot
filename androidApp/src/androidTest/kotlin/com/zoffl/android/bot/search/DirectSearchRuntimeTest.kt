@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.search
 
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.test.filters.LargeTest
@@ -76,7 +75,7 @@ class DirectSearchRuntimeTest {
             val settings = StoredWebSearch(SearchSettingsStore(app, mockDispatchers(Dispatchers.IO)), catalogue, mockDispatchers())
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
-            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk(), mockAnalyticsTracker()), mockDispatchers(Dispatchers.IO))
+            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk(), mockk(relaxed = true)), mockDispatchers(Dispatchers.IO))
             socket.start().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
                 AgentInstaller(app, storage, mockDispatchers(Dispatchers.IO)), AndroidProcessGroups(mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))

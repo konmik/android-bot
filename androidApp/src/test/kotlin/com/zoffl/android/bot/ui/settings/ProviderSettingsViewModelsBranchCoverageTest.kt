@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.fixtures.mockDispatchers
@@ -98,7 +97,6 @@ class ProviderSettingsViewModelsBranchCoverageTest {
             browser,
             clipboard,
             SavedStateHandle(mapOf("provider" to "p", "method" to "oauth", "cancelled" to true)),
-            mockAnalyticsTracker(),
         ).also { store.put("cancelled", it) }
         val finishedModel = ProviderAuthViewModel(
             scenario.mock,
@@ -106,7 +104,6 @@ class ProviderSettingsViewModelsBranchCoverageTest {
             browser,
             clipboard,
             SavedStateHandle(mapOf("provider" to "p", "method" to "oauth", "finished" to true)),
-            mockAnalyticsTracker(),
         ).also { store.put("finished", it) }
         val interruptedModel = ProviderAuthViewModel(
             scenario.mock,
@@ -114,7 +111,6 @@ class ProviderSettingsViewModelsBranchCoverageTest {
             browser,
             clipboard,
             SavedStateHandle(mapOf("provider" to "p", "method" to "oauth", "started" to true)),
-            mockAnalyticsTracker(),
         ).also { store.put("interrupted", it) }
         runCurrent()
         assertEquals(ProviderAuthStage.Cancelled, cancelledModel.state.value.stage)
@@ -137,7 +133,6 @@ class ProviderSettingsViewModelsBranchCoverageTest {
             browser,
             clipboard,
             SavedStateHandle(mapOf("provider" to "p", "method" to "oauth", "draft-id" to "d1")),
-            mockAnalyticsTracker(),
         ).also { store.put("live", it) }
         runCurrent()
         val token = liveScenario.activeSessionToken!!
@@ -202,7 +197,7 @@ class ProviderSettingsViewModelsBranchCoverageTest {
                 else Result.Success(if (query.scope == "all") unscopedCatalog else scopedCatalog)
             }
         }
-        val vm = DefaultModelViewModel(scenario.mock, mockAnalyticsTracker()).also { store.put("dm", it) }
+        val vm = DefaultModelViewModel(scenario.mock, mockk(relaxed = true)).also { store.put("dm", it) }
         runCurrent()
         assertEquals(UiText.Literal("Query failed"), assertIs<DefaultModelUiState.Failed>(vm.state.value).error)
 
@@ -372,9 +367,9 @@ class ProviderSettingsViewModelsBranchCoverageTest {
             coEvery { loadEngine("brave") } throws IllegalArgumentException("Bad engine")
             coEvery { loadEngine("other") } throws IllegalStateException("Boom")
         }
-        val badVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockAnalyticsTracker())
+        val badVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockk(relaxed = true))
             .also { store.put("se-bad", it) }
-        val otherVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "other", "adding" to false)), mockAnalyticsTracker())
+        val otherVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "other", "adding" to false)), mockk(relaxed = true))
             .also { store.put("se-other", it) }
         runCurrent()
         assertEquals(UiText.Literal("Bad engine"), assertIs<SearchEngineUiState.Failed>(badVm.state.value).error)
@@ -384,7 +379,7 @@ class ProviderSettingsViewModelsBranchCoverageTest {
         coEvery { searchStore.loadEngine("brave") } returns Result.Success(
             LoadedSearchEngine(engine, "key"),
         )
-        val okVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockAnalyticsTracker())
+        val okVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockk(relaxed = true))
             .also { store.put("se-ok", it) }
         runCurrent()
         assertEquals(DefaultEngineState.Unavailable, assertIs<SearchEngineUiState.Loaded>(okVm.state.value).defaultState)

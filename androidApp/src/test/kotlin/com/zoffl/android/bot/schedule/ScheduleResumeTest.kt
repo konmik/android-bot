@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.schedule
 
 import kotlinx.coroutines.Dispatchers
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import android.app.NotificationManager
@@ -102,8 +101,8 @@ class ScheduleResumeTest {
             deviceControl,
             ProjectLock(mockDispatchers()),
             mockk(),
-            mockAnalyticsTracker(),
             mockDispatchers(dispatcher, Dispatchers.Main.immediate),
+            mockk(relaxed = true),
         )
     }
 

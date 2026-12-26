@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.schedule
 
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
@@ -77,8 +76,8 @@ class ScheduleTimingTest {
             mockk(),
             mockk(),
             mockk(),
-            mockAnalyticsTracker(),
             mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
+            mockk(relaxed = true),
         )
 
         suspend fun add(cron: Boolean = false): Armed {
@@ -92,7 +91,7 @@ class ScheduleTimingTest {
                 cwd = "/workspace",
                 timeoutSeconds = 300,
                 nextRunAt = next,
-            ).assertSuccess().task
+            ).assertSuccess()
             return armed.getValue(task.id)
         }
 

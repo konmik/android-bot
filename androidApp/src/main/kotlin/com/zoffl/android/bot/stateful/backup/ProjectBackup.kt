@@ -38,11 +38,6 @@ sealed interface ProjectBackupState {
     data object Failed : ProjectBackupState
 }
 
-sealed interface BackupRunError {
-    data object AlreadyRunning : BackupRunError
-    data class Failed(val message: String) : BackupRunError
-}
-
 private fun clearFailedOnConnectionChange(current: ProjectBackupState): ProjectBackupState =
     if (current is ProjectBackupState.Failed) ProjectBackupState.Idle else current
 
@@ -68,33 +63,28 @@ class ProjectBackup(
         }
     }
 
-    suspend fun run(): Result<String, BackupRunError> {
+    suspend fun run(): Result<String, String> {
         val previous = mutableState.getAndUpdate { current ->
             if (current is ProjectBackupState.Running) current else ProjectBackupState.Running
         }
-        if (previous is ProjectBackupState.Running) return Result.Failure(BackupRunError.AlreadyRunning)
+        if (previous is ProjectBackupState.Running) return Result.Failure("A backup is already running.")
         return try {
             val result = settings.load().flatMap { connection -> createAndUploadBackup(connection) }
             currentCoroutineContext().ensureActive()
-            settleBackupResult(result)
+            mutableState.update {
+                when (result) {
+                    is Result.Success -> ProjectBackupState.Saved(result.value)
+                    is Result.Failure -> ProjectBackupState.Failed
+                }
+            }
+            result
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             mutableState.update { ProjectBackupState.Failed }
-            Result.Failure(BackupRunError.Failed("Could not complete the backup."))
+            Result.Failure("Could not complete the backup.")
         } finally {
             mutableState.update { if (it is ProjectBackupState.Running) ProjectBackupState.Idle else it }
-        }
-    }
-
-    private fun settleBackupResult(result: Result<String, String>): Result<String, BackupRunError> = when (result) {
-        is Result.Success -> {
-            mutableState.update { ProjectBackupState.Saved(result.value) }
-            result
-        }
-        is Result.Failure -> {
-            mutableState.update { ProjectBackupState.Failed }
-            Result.Failure(BackupRunError.Failed(result.error))
         }
     }
 

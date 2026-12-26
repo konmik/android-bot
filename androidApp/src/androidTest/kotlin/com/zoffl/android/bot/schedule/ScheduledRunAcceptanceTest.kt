@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.schedule
 
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
@@ -91,8 +90,8 @@ class ScheduledRunAcceptanceTest {
                 mockk(),
                 mockk(),
                 mockk(),
-                mockAnalyticsTracker(),
                 mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
+                mockk(relaxed = true),
             )
             val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
             val result = runner.execute(claimed).assertSuccess()

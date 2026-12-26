@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.AuthInputKind
@@ -14,6 +13,7 @@ import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.android.bot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
+import io.mockk.mockk
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderKeyPrompt
@@ -168,7 +168,7 @@ class ProviderKeyEntryTest {
     private fun editor(scenario: ProviderScenario, store: ViewModelStore) =
         ProviderEditorViewModel(scenario.mock, scenario.authentication, SavedStateHandle(
             mapOf("provider" to "added", "draft-id" to "draft"),
-        ), mockAnalyticsTracker()).also { store.put("editor", it) }
+        ), mockk(relaxed = true)).also { store.put("editor", it) }
 
     private fun scenario(configured: Boolean = false) = ProviderScenario().apply {
         state.value = providerFixtureState(catalog(configured))

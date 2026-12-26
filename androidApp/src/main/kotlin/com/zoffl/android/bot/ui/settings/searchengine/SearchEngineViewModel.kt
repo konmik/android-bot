@@ -4,8 +4,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.analytics.AppAnalytics
+import com.zoffl.android.bot.analytics.SetupAppEvent
 import com.zoffl.android.bot.gateway.search.SearchEngine
-import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.search.LoadedSearchEngine
 import com.zoffl.android.bot.stateful.search.SearchSettings
@@ -127,7 +128,7 @@ private fun loadExceptionMessage(error: Exception): UiText {
 class SearchEngineViewModel(
     private val settings: StoredWebSearch,
     savedState: SavedStateHandle,
-    private val analytics: AnalyticsTracker,
+    private val analytics: AppAnalytics,
 ) : ViewModel() {
     private val engineId = savedState.get<String>("engine-id")!!
     private val adding = savedState.get<Boolean>("adding")!!
@@ -180,8 +181,8 @@ class SearchEngineViewModel(
     suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> {
         val result = settings.saveEngine(engineId, apiKey, useAsDefault)
         if (result is Result.Success) {
+            analytics.log(SetupAppEvent.WebSearchSetupCompleted(engineId))
             clearSavedKey()
-            analytics.trackWebSearchConfigured(engineId)
         }
         return result
     }

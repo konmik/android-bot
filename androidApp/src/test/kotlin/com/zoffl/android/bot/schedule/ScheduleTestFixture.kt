@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.schedule
 
 import android.content.Intent
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import android.provider.Settings
 import com.zoffl.android.bot.DeviceTestOwners
 import com.zoffl.android.bot.fixtures.mockDispatchers
@@ -122,7 +121,7 @@ class ScheduleTestFixture(
         }
         val result = DeviceCommandRouter(
             mockk(), mockk(), projects, schedules, alarms,
-            mockScheduledConversations(location, session), control, mockk(), mockAnalyticsTracker(),
+            mockScheduledConversations(location, session), control, mockk(), mockk(relaxed = true),
         ).execute(request)
         return result.map {
             appJson.parseToJsonElement(encodeDeviceResponse(requestId, Result.Success(it))).jsonObject.getValue("result").jsonObject
@@ -176,7 +175,8 @@ suspend fun TestScope.withScheduleService(
     val controller = ServiceController.of(
         ScheduleService(
             schedules, setup, virtualScreenSettings, socketServer, fixture.projects, fixture.launcher, fixture.control,
-            ProjectLock(mockDispatchers()), ScheduleWakeLock(fixture.app), mockAnalyticsTracker(), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
+            ProjectLock(mockDispatchers()), ScheduleWakeLock(fixture.app), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
+            mockk(relaxed = true),
         ),
         Intent(),
     )

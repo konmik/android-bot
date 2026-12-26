@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.ui.projectdetails
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
@@ -102,8 +101,8 @@ class ProjectDetailsViewModelTest {
             every { state } returns MutableStateFlow<ScheduleState>(ScheduleState.Ready(tasks.associateBy { it.id }))
             coEvery { tasks() } returns Result.Success(tasks)
         }
-        val alpha = ProjectDetailsViewModel(SavedStateHandle(mapOf("project-folder" to "alpha")), projects, monitor, schedules, mockAnalyticsTracker())
-        val beta = ProjectDetailsViewModel(SavedStateHandle(mapOf("project-folder" to "beta")), projects, monitor, schedules, mockAnalyticsTracker())
+        val alpha = ProjectDetailsViewModel(SavedStateHandle(mapOf("project-folder" to "alpha")), projects, monitor, schedules, mockk(relaxed = true))
+        val beta = ProjectDetailsViewModel(SavedStateHandle(mapOf("project-folder" to "beta")), projects, monitor, schedules, mockk(relaxed = true))
         store.put("alpha", alpha)
         store.put("beta", beta)
 
@@ -177,7 +176,7 @@ class ProjectDetailsViewModelTest {
             projects,
             monitor,
             schedules,
-            mockAnalyticsTracker(),
+            mockk(relaxed = true),
         )
         store.put("details", model)
 
@@ -276,7 +275,7 @@ class ProjectDetailsViewModelTest {
             projects,
             monitor,
             schedules,
-            mockAnalyticsTracker(),
+            mockk(relaxed = true),
         )
         store.put("missing", missingModel)
         runCurrent()
@@ -288,7 +287,7 @@ class ProjectDetailsViewModelTest {
             projects,
             monitor,
             schedules,
-            mockAnalyticsTracker(),
+            mockk(relaxed = true),
         )
         store.put("failing", failingModel)
         runCurrent()
@@ -339,7 +338,7 @@ class ProjectDetailsViewModelTest {
             projects,
             monitor,
             schedules,
-            mockAnalyticsTracker(),
+            mockk(relaxed = true),
         )
         store.put("cancel", model)
         runCurrent()
@@ -380,7 +379,7 @@ class ProjectDetailsViewModelTest {
             projects,
             monitor,
             schedules,
-            mockAnalyticsTracker(),
+            mockk(relaxed = true),
         )
         store.put("delete", model)
 

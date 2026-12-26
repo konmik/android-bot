@@ -3,11 +3,13 @@ package com.zoffl.android.bot.ui.settings.defaultmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.analytics.AppAnalytics
+import com.zoffl.android.bot.analytics.ModelSelected
+import com.zoffl.android.bot.analytics.SetupAppEvent
 import com.zoffl.android.bot.gateway.settings.ModelRef
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.ProviderQuery
 import com.zoffl.android.bot.gateway.settings.modelRefOf
-import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
 import com.zoffl.android.bot.stateful.settings.ProviderState
@@ -171,7 +173,7 @@ private fun stopQuerying(current: DefaultModelInternals): DefaultModelInternals 
 
 class DefaultModelViewModel(
     private val session: ProviderModelsClient,
-    private val analytics: AnalyticsTracker,
+    private val analytics: AppAnalytics,
 ) : ViewModel() {
     private val internals = MutableStateFlow(DefaultModelInternals(providerState = session.state.value))
     val state: StateFlow<DefaultModelUiState> = internals
@@ -263,16 +265,23 @@ class DefaultModelViewModel(
     suspend fun select(model: ModelRef): Result<Unit, UiText> {
         currentCoroutineContext().ensureActive()
         val startGeneration = internals.value.generation
+        val completingSetup = session.state.value !is Readiness.Ready
         internals.update { current -> current.copy(saveError = null) }
         val result = captureResult({ it.message.orEmpty() }) { session.setDefault(model) }.flatMap { it }
         currentCoroutineContext().ensureActive()
-        return applySelectResult(startGeneration, result)
+        return applySelectResult(startGeneration, model, completingSetup, result)
     }
 
-    private fun applySelectResult(startGeneration: Long, result: Result<Unit, String>): Result<Unit, UiText> = when (result) {
+    private fun applySelectResult(
+        startGeneration: Long,
+        model: ModelRef,
+        completingSetup: Boolean,
+        result: Result<Unit, String>,
+    ): Result<Unit, UiText> = when (result) {
         is Result.Success -> {
+            analytics.log(ModelSelected(model.provider, model.modelId))
+            if (completingSetup) analytics.log(SetupAppEvent.ModelSetupCompleted)
             internals.update { current -> current.copy(saveError = null) }
-            analytics.trackDefaultModelSelected()
             Result.Success(Unit)
         }
         is Result.Failure -> {

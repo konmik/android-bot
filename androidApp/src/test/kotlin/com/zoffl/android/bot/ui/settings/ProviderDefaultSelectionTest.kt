@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.fixtures.fixtureProviderAuth
 import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
@@ -57,13 +56,13 @@ class ProviderDefaultSelectionTest {
 
     @Test fun firstProviderIsMarkedRequiredAndLaterProviderIsOptional() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(catalog(false)) }
-        val first = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")), mockAnalyticsTracker())
+        val first = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")), mockk(relaxed = true))
         store.put("first", first)
         runCurrent()
         assertEquals(ProviderDefaultRequirement.FirstProvider, assertIs<ProviderEditorUiState.Ready>(first.state.value).defaultRequirement)
 
         session.state.value = providerFixtureState(catalog(true).copy(defaultModel = null))
-        val later = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")), mockAnalyticsTracker())
+        val later = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")), mockk(relaxed = true))
         store.put("later", later)
         runCurrent()
         val laterReady = assertIs<ProviderEditorUiState.Ready>(later.state.value)
@@ -93,7 +92,7 @@ class ProviderDefaultSelectionTest {
                 methods = listOf(ProviderMethod("api_key", "Environment", "Configured", false, configured = true))) else provider
         })
         val session = ProviderScenario().apply { state.value = providerFixtureState(configured) }
-        val model = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")), mockAnalyticsTracker())
+        val model = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")), mockk(relaxed = true))
         store.put("editor", model)
         runCurrent()
         model.setUseAsDefault(true)
@@ -178,6 +177,6 @@ class ProviderDefaultSelectionTest {
     }
 
     private fun editor(session: ProviderScenario, store: ViewModelStore) = ProviderEditorViewModel(
-        session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added", "draft-id" to "draft")), mockAnalyticsTracker(),
+        session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added", "draft-id" to "draft")), mockk(relaxed = true),
     ).also { store.put("editor", it) }
 }

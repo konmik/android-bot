@@ -5,10 +5,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.analytics.AppAnalytics
+import com.zoffl.android.bot.analytics.CoreAppEvent
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.android.bot.gateway.monitor.ProjectDiskSnapshot
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
-import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectChatsState
 import com.zoffl.android.bot.stateful.projects.projectCwd
@@ -148,7 +149,7 @@ class ProjectDetailsViewModel(
     private val projects: ProjectChats,
     private val monitor: DeviceSystemMonitor,
     private val schedules: ScheduleTasks,
-    private val analytics: AnalyticsTracker,
+    private val analytics: AppAnalytics,
 ) : ViewModel() {
     private val folder = savedState.get<String>("project-folder")!!
     private val mutableState = MutableStateFlow(
@@ -186,8 +187,8 @@ class ProjectDetailsViewModel(
     suspend fun delete(): Result<Unit, String> {
         val result = projects.delete(folder)
         if (result is Result.Success) {
+            analytics.log(CoreAppEvent.BotDeleted)
             mutableState.update { ProjectDetailsUiState.Deleted }
-            analytics.trackBotDeleted()
         }
         return result
     }

@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
+import com.zoffl.android.bot.analytics.AppAnalytics
+import com.zoffl.android.bot.analytics.ScheduleAppEvent
 import com.zoffl.android.bot.gateway.device.DeviceActions
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.IntentLaunchSpec
@@ -16,7 +18,6 @@ import com.zoffl.android.bot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.WakeLockTicket
-import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.service.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
@@ -59,8 +60,8 @@ class ScheduleService(
     private val deviceControl: AndroidDeviceControl,
     private val projectLock: ProjectLock,
     private val wakeLock: ScheduleWakeLock,
-    private val analytics: AnalyticsTracker,
     private val dispatchers: AppDispatchers,
+    private val analytics: AppAnalytics,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private var latestStartId = 0
@@ -190,53 +191,29 @@ class ScheduleService(
         }
     }
 
-    private suspend fun recordTaskResult(task: ScheduledTask, result: Result<Pair<String, String?>, String>) = when (result) {
-        is Result.Success -> finishAndTrackTask(task, result.value.first, output = result.value.second)
-        is Result.Failure -> finishAndTrackTask(task, "failed", error = result.error)
+    private suspend fun recordTaskResult(task: ScheduledTask, result: Result<Pair<String, String?>, String>) {
+        when (result) {
+            is Result.Success -> finishTask(task, result.value.first, output = result.value.second)
+            is Result.Failure -> finishTask(task, "failed", error = result.error)
+        }
     }
 
     private suspend fun recordInterruptedTask(task: ScheduledTask) {
-        val finished = withContext(NonCancellable) {
-            captureResult("Could not mark interrupted task.") {
-                finishTask(task, "interrupted", error = "The task was stopped.")
-            }
+        withContext(NonCancellable) {
+            recordTaskFailure(task, "Could not mark interrupted task.", "interrupted", "The task was stopped.")
         }
-        trackIfFinished(task, "interrupted", finished)
     }
 
     private suspend fun recordTaskFailure(task: ScheduledTask, logMessage: String, status: String, error: String) {
-        val finished = captureResult(logMessage) { finishTask(task, status, error = error) }
-        trackIfFinished(task, status, finished)
+        captureResult(logMessage) {
+            finishTask(task, status, error = error)
+        }.handleFailure { Log.w("ScheduleService", it) }
     }
 
-    private suspend fun finishAndTrackTask(
-        task: ScheduledTask,
-        status: String,
-        output: String? = null,
-        error: String? = null,
-    ) {
-        if (finishTask(task, status, output, error)) {
-            analytics.trackScheduledTaskFinished(task.action, status)
-        }
-    }
-
-    private suspend fun finishTask(
-        task: ScheduledTask,
-        status: String,
-        output: String? = null,
-        error: String? = null,
-    ): Boolean = when (val finished = schedules.finish(task, status, output, error)) {
-        is Result.Success -> finished.value
-        is Result.Failure -> {
-            Log.w("ScheduleService", finished.error)
-            false
-        }
-    }
-
-    private fun trackIfFinished(task: ScheduledTask, status: String, outcome: Result<Boolean, String>) {
-        when (outcome) {
-            is Result.Success -> if (outcome.value) analytics.trackScheduledTaskFinished(task.action, status)
-            is Result.Failure -> Log.w("ScheduleService", outcome.error)
+    private suspend fun finishTask(task: ScheduledTask, status: String, output: String? = null, error: String? = null) {
+        when (val finished = schedules.finish(task, status, output, error)) {
+            is Result.Success -> analytics.log(ScheduleAppEvent.ScheduledTaskFinished(task.action, status))
+            is Result.Failure -> Log.w("ScheduleService", finished.error)
         }
     }
 

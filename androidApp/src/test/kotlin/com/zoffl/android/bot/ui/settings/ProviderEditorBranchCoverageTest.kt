@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.AuthInputKind
@@ -14,6 +13,7 @@ import com.zoffl.android.bot.gateway.settings.ProviderMethod
 import com.zoffl.android.bot.gateway.settings.modelRefOf
 import com.zoffl.android.bot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.android.bot.stateful.settings.PreparedAuthAnswer
+import io.mockk.mockk
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
 import com.zoffl.android.bot.ui.settings.providereditor.EditorPhase
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderDefaultRequirement
@@ -88,7 +88,7 @@ class ProviderEditorBranchCoverageTest {
         key: String = "editor",
         savedState: SavedStateHandle = SavedStateHandle(mapOf("provider" to "added", "draft-id" to "draft")),
     ): ProviderEditorViewModel =
-        ProviderEditorViewModel(scenario.mock, scenario.authentication, savedState, mockAnalyticsTracker()).also { store.put(key, it) }
+        ProviderEditorViewModel(scenario.mock, scenario.authentication, savedState, mockk(relaxed = true)).also { store.put(key, it) }
 
     @Test
     fun savedStateRestoresSavedAndDiscardedPhasesWithoutLoading() = test { store ->

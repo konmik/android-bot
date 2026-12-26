@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.ui
 
 import com.zoffl.android.bot.util.AppDispatchers
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.permissions.AppPermissionState
 import com.zoffl.android.bot.fixtures.mockPermissions
@@ -118,4 +117,4 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
     fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, importAttachment, cameraCaptures, virtualScreenPreview = virtualScreenPreview)
 
 fun createNewProjectViewModel(components: TestComponents, projects: ProjectChats) =
-    NewProjectViewModel(components.readiness, projects, mockAnalyticsTracker())
+    NewProjectViewModel(components.readiness, projects, mockk(relaxed = true))

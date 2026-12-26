@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.device
 
-import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.AdbTransport
 import com.zoffl.android.bot.gateway.device.AdbTransportStatus
@@ -75,7 +74,7 @@ class AppsLookupRoutingTest {
     fun routerAuthenticatesLookupAndLeavesDeviceControlUntouched() = runTest {
         val device = mockk<AndroidDeviceControl>()
         val apps = mockk<HiddenApps>()
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, apps, mockAnalyticsTracker())
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, apps, mockk(relaxed = true))
         val request = IncomingDeviceRequest("lookup", "owner", 10_000, IncomingDeviceOperation.Apps("Waterfox", null))
         val result = emptyList<InstalledApp>()
         every { device.ownerContext("owner") } returns Result.Success(DeviceOwnerContext(DisplayPolicy.VirtualOnly))
