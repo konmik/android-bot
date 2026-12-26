@@ -2,6 +2,7 @@ package com.zoffl.android.bot
 
 import android.app.Application
 import android.content.Intent
+import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
@@ -120,7 +121,7 @@ class SessionServiceLifecycleTest {
             coEvery { ensureLoaded() } returns Unit
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
-        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
+        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers()), mockCrashReporter()), Intent())
         var originalDestroyed = false
         var recreated: ServiceController<SessionService>? = null
         try {
@@ -139,7 +140,7 @@ class SessionServiceLifecycleTest {
             verify(exactly = 1) { host.release(retention) }
             assertSame(context, registry.context(cwd).assertSuccess())
             assertEquals("Saved response", chatMessageText(chats.state.value.chat.data.messages.single()))
-            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
+            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers()), mockCrashReporter()), Intent())
             recreated.create()
             runCurrent()
             chats.providerContext().assertSuccess()
@@ -254,7 +255,7 @@ class SessionServiceLifecycleTest {
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
         val service = ServiceController.of(
-            SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())),
+            SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers()), mockCrashReporter()),
             Intent(),
         )
         var destroyed = false

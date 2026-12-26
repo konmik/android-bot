@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.stateful.backup
 
+import com.zoffl.android.bot.crashlytics.CrashReporter
+import com.zoffl.android.bot.crashlytics.CrashSource
 import com.zoffl.android.bot.gateway.backup.BackupArchive
 import com.zoffl.android.bot.gateway.backup.BackupArtifact
 import com.zoffl.android.bot.gateway.backup.BackupSftp
@@ -13,6 +15,8 @@ import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
+import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.map
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +52,7 @@ class ProjectBackup(
     private val archive: BackupArchive,
     private val sftp: BackupSftp,
     dispatchers: AppDispatchers,
+    private val crashReporter: CrashReporter,
 ) {
     private val scope = CoroutineScope(Job() + dispatchers.mainImmediate)
     private val mutableState = MutableStateFlow<ProjectBackupState>(ProjectBackupState.Idle)
@@ -80,8 +85,10 @@ class ProjectBackup(
             result
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
             mutableState.update { ProjectBackupState.Failed }
+            crashReporter.record(CrashSource.ProjectBackup, error).handleFailure { log { it } }
             Result.Failure("Could not complete the backup.")
         } finally {
             mutableState.update { if (it is ProjectBackupState.Running) ProjectBackupState.Idle else it }

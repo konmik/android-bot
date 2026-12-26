@@ -9,6 +9,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import com.zoffl.android.bot.crashlytics.CrashReporter
+import com.zoffl.android.bot.crashlytics.CrashSource
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.HostRetentionId
 import com.zoffl.android.bot.service.SessionNotification
@@ -48,6 +50,7 @@ class SessionService(
     private val socketServer: DeviceSocketServer,
     private val dispatchers: AppDispatchers,
     private val visibility: AppVisibility,
+    private val crashReporter: CrashReporter,
 ) : Service() {
     companion object {
         const val RECOVER_DEVICE_CONTROL = "com.zoffl.android.bot.RECOVER_DEVICE_CONTROL"
@@ -158,6 +161,7 @@ class SessionService(
                 foreground = true
             } catch (error: ForegroundServiceStartNotAllowedException) {
                 log(throwable = error) { "Could not start foreground notification." }
+                crashReporter.record(CrashSource.SessionForegroundStart, error).handleFailure { log { it } }
             }
         }
     }

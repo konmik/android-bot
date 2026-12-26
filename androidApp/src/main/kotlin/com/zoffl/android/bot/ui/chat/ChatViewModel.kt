@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.analytics.CoreAppEvent
+import com.zoffl.android.bot.crashlytics.CrashReporter
+import com.zoffl.android.bot.crashlytics.CrashSource
 import com.zoffl.android.bot.gateway.chat.ChatImage
 import com.zoffl.android.bot.gateway.chat.PreparedCameraCapture
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt
@@ -20,6 +22,8 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.getOrElse
+import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -49,6 +53,7 @@ class ChatViewModel(
     private val attachments: ChatAttachmentStore,
     private val virtualScreenPreview: VirtualScreenPreview,
     private val analytics: AppAnalytics,
+    private val crashReporter: CrashReporter,
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
@@ -114,6 +119,7 @@ class ChatViewModel(
             currentCoroutineContext().ensureActive()
             val fallbackError = if (projectFolder == null) R.string.chat_error_open_chat else R.string.chat_error_open_project
             publishOpenPhase(ChatOpenPhase.Failed(error.message?.let(UiText::Literal) ?: UiText.Resource(fallbackError)))
+            crashReporter.record(CrashSource.ChatOpen, error).handleFailure { log { it } }
         }
     }
 

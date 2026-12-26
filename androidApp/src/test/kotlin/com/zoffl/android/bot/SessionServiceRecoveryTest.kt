@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.AgentInstaller
@@ -101,7 +102,7 @@ suspend fun TestScope.withTestSessionService(
         coEvery { ensureLoaded() } returns Unit
     }
     val controller = ServiceController.of(
-        SessionService(projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), visibility),
+        SessionService(projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), visibility, mockCrashReporter()),
         Intent(),
     )
     try {
@@ -268,7 +269,7 @@ class SessionServiceRecoveryTest {
         val app = RuntimeEnvironment.getApplication()
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
         val installer = mockk<AgentInstaller> { coEvery { refreshTimezones() } returns Result.Success(Unit) }
-        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)), mockCrashReporter())
         receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertNull(shadowOf(app).nextStartedService)
         enabled.value = AdbSetupState(enabled = true)
@@ -324,6 +325,7 @@ class SessionServiceRecoveryTest {
                     projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer,
                     mockDispatchers(StandardTestDispatcher(testScheduler), Dispatchers.Main.immediate),
                     AppVisibility(mockDispatchers()),
+                    mockCrashReporter(),
                 ),
                 Intent(),
             )
@@ -357,7 +359,7 @@ class SessionServiceRecoveryTest {
         }
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
         val installer = mockk<AgentInstaller> { coEvery { refreshTimezones() } returns Result.Success(Unit) }
-        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)), mockCrashReporter())
         receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         verify(exactly = 1) { context.startForegroundService(any()) }
     }

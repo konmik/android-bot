@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.backup
 
+import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import com.jcraft.jsch.ChannelSftp
@@ -259,7 +260,7 @@ class ProjectBackupBehaviorTest {
             every { hostKey } returns key
             every { openChannel("sftp") } returns channel
         }
-        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, lock, sessions, archives, BackupSftp(app, mockDispatchers(dispatcher)), mockDispatchers())
+        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, lock, sessions, archives, BackupSftp(app, mockDispatchers(dispatcher)), mockDispatchers(), mockCrashReporter())
         val backup = backupUsing(archive)
 
         init {

@@ -2,6 +2,7 @@ package com.zoffl.android.bot.fixtures
 
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.android.bot.crashlytics.CrashReporter
 import com.zoffl.android.bot.gateway.backup.BackupArchive
 import com.zoffl.android.bot.gateway.backup.BackupArtifact
 import com.zoffl.android.bot.gateway.backup.BackupSftp
@@ -96,6 +97,10 @@ fun mockDispatchers(
     every { this@mockk.mainImmediate } returns mainImmediate
 }
 
+fun mockCrashReporter(): CrashReporter = mockk {
+    every { record(any(), any()) } returns Result.Success(Unit)
+}
+
 fun mockDeviceControl(state: StateFlow<DeviceState>): AndroidDeviceControl = mockk {
     every { this@mockk.state } returns state
 }
@@ -155,7 +160,7 @@ fun fixtureHome(
     providers,
     mockDeviceControl(device),
     settings,
-    ProjectBackup(settings, lock, sessions, archive, sftp, mockDispatchers()),
+    ProjectBackup(settings, lock, sessions, archive, sftp, mockDispatchers(), mockCrashReporter()),
     mockk(relaxed = true),
 )
 
@@ -278,7 +283,7 @@ fun fixtureChat(
     val store = mockk<ProjectStore> { coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture") }
     val attachmentStore = ChatAttachmentStore(registry, ProjectLock(mockDispatchers()), store, images, cameraCaptures)
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, mockk(relaxed = true))
+    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, mockk(relaxed = true), mockCrashReporter())
 }
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {

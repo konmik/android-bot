@@ -8,6 +8,7 @@ import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.analytics.ModelSelected
 import com.zoffl.android.bot.analytics.SetupAppEvent
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
+import com.zoffl.android.bot.gateway.settings.ModelRef
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.settings.PreparedAuthAnswer
@@ -403,10 +404,12 @@ class ProviderEditorViewModel(
     }
 
     private fun logSelectedProviderModel(completingSetup: Boolean) {
-        val selected = (session.state.value as? Readiness.Ready)?.state?.defaultModel
-        analytics.log(ModelSelected(selected?.provider ?: providerId, selected?.modelId))
+        analytics.log(selectedModelEvent(session.state.value.catalog()?.defaultModel))
         if (completingSetup) analytics.log(SetupAppEvent.ModelSetupCompleted)
     }
+
+    private fun selectedModelEvent(selected: ModelRef?): ModelSelected =
+        if (selected != null) ModelSelected(selected.provider, selected.modelId) else ModelSelected(providerId)
 
     private fun clearSaving() {
         updatePhase { current ->

@@ -4,6 +4,8 @@ import android.app.ForegroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.zoffl.android.bot.crashlytics.CrashReporter
+import com.zoffl.android.bot.crashlytics.CrashSource
 import com.zoffl.android.bot.gateway.runtime.AgentInstaller
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
@@ -21,6 +23,7 @@ class SystemEventReceiver(
     private val installer: AgentInstaller,
     private val setup: AndroidAdbSetup,
     private val dispatchers: AppDispatchers,
+    private val crashReporter: CrashReporter,
 ) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == "com.zoffl.android.bot.SCHEDULE_DUE") {
@@ -30,6 +33,7 @@ class SystemEventReceiver(
                 )
             } catch (error: ForegroundServiceStartNotAllowedException) {
                 log(throwable = error) { "Could not start schedule service." }
+                crashReporter.record(CrashSource.ScheduleServiceStart, error).handleFailure { log { it } }
             }
             return
         }
@@ -52,6 +56,7 @@ class SystemEventReceiver(
                                 )
                             } catch (error: ForegroundServiceStartNotAllowedException) {
                                 log(throwable = error) { "Could not start session service." }
+                                crashReporter.record(CrashSource.SessionServiceStart, error).handleFailure { log { it } }
                             }
                         }
                     }

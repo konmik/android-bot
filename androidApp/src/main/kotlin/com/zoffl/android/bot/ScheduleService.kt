@@ -9,6 +9,8 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.analytics.ScheduleAppEvent
+import com.zoffl.android.bot.crashlytics.CrashReporter
+import com.zoffl.android.bot.crashlytics.CrashSource
 import com.zoffl.android.bot.gateway.device.DeviceActions
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.IntentLaunchSpec
@@ -42,6 +44,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -62,6 +65,7 @@ class ScheduleService(
     private val wakeLock: ScheduleWakeLock,
     private val dispatchers: AppDispatchers,
     private val analytics: AppAnalytics,
+    private val crashReporter: CrashReporter,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private var latestStartId = 0
@@ -180,12 +184,17 @@ class ScheduleService(
             recordInterruptedTask(task)
             throw cancelled
         } catch (error: Exception) {
+            if (!currentCoroutineContext().isActive) {
+                recordInterruptedTask(task)
+                currentCoroutineContext().ensureActive()
+            }
             recordTaskFailure(
                 task,
                 "Could not record task failure.",
                 "failed",
                 error.message ?: "The task failed.",
             )
+            crashReporter.record(CrashSource.ScheduledTaskExecution, error).handleFailure { log { it } }
         } finally {
             releaseWakeLock(ticket)
         }

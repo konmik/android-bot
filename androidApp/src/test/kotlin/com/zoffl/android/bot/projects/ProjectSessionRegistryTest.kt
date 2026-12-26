@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.projects
 
+import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.android.bot.DeviceTestOwners
@@ -87,7 +88,7 @@ class ProjectSessionRegistryTest {
             coEvery { remove(any()) } returns Result.Success(Unit)
         }
         val sftp = mockk<BackupSftp> { coEvery { upload(any(), any()) } returns Result.Success(Unit) }
-        val backup = ProjectBackup(settings, lock, registry, archive, sftp, mockDispatchers())
+        val backup = ProjectBackup(settings, lock, registry, archive, sftp, mockDispatchers(), mockCrashReporter())
         val capture = async { backup.run() }
         entered.await()
         try {
@@ -104,7 +105,7 @@ class ProjectSessionRegistryTest {
             coEvery { create() } returns Result.Success(BackupArtifact("backup.zip"))
             coEvery { remove(any()) } returns Result.Success(Unit)
         }
-        assertEquals("Bot work is running.", ProjectBackup(settings, lock, registry, busyArchive, sftp, mockDispatchers()).run().assertFailure())
+        assertEquals("Bot work is running.", ProjectBackup(settings, lock, registry, busyArchive, sftp, mockDispatchers(), mockCrashReporter()).run().assertFailure())
     }
 
     @Test

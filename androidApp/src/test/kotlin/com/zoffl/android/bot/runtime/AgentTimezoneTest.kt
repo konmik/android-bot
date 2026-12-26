@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.runtime
 
+import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.Intent
@@ -109,7 +110,7 @@ class AgentTimezoneTest {
         val root = environment("first")
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
         val setup = mockk<AndroidAdbSetup> { coEvery { start() } returns false }
-        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(StandardTestDispatcher(testScheduler)), mockCrashReporter())
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
 
@@ -133,7 +134,7 @@ class AgentTimezoneTest {
         File(root, "usr/share/zoneinfo/Europe/Amsterdam").delete()
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
         val setup = mockk<AndroidAdbSetup> { coEvery { start() } returns false }
-        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(StandardTestDispatcher(testScheduler)), mockCrashReporter())
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
 

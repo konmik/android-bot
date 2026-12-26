@@ -3,6 +3,7 @@ package com.zoffl.android.bot.schedule
 import android.content.Intent
 import android.provider.Settings
 import com.zoffl.android.bot.DeviceTestOwners
+import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.fixtures.mockScheduledConversations
 import com.zoffl.android.bot.gateway.device.DeviceError
@@ -177,6 +178,7 @@ suspend fun TestScope.withScheduleService(
             schedules, setup, virtualScreenSettings, socketServer, fixture.projects, fixture.launcher, fixture.control,
             ProjectLock(mockDispatchers()), ScheduleWakeLock(fixture.app), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
             mockk(relaxed = true),
+            mockCrashReporter(),
         ),
         Intent(),
     )
