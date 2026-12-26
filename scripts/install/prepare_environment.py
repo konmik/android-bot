@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -149,35 +150,36 @@ def main():
         checked(pin[field])
     if output.exists():
         shutil.rmtree(output)
-    source = output / "source"
-    source.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(checked(pin["durableSource"])) as archive:
-        archive.extractall(source)
     bundles = output / "bundles"
-    subprocess.run(
-        [
-            "node",
-            str(ROOT / "scripts/install/bundle_runtime.mjs"),
-            str(source),
-            str(checked(pin["durableDependencies"]).parent),
-            str(bundles),
-            str(checked(pin["modelCatalog"])),
-            str(ROOT),
-        ],
-        check=True,
-    )
     common = {}
-    for directory, directories, filenames in os.walk(source):
-        directories[:] = [name for name in directories if name != "node_modules"]
-        for name in sorted(filenames):
-            path = Path(directory) / name
-            if path.suffix in (".ts", ".tsx", ".mts", ".cts") and not path.name.endswith((".d.ts", ".d.mts", ".d.cts")):
-                continue
-            common["opt/pi/" + path.relative_to(source).as_posix()] = (
-                "file",
-                0o644,
-                path.read_bytes(),
-            )
+    with tempfile.TemporaryDirectory() as staging:
+        source = Path(staging) / "source"
+        source.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(checked(pin["durableSource"])) as archive:
+            archive.extractall(source)
+        subprocess.run(
+            [
+                "node",
+                str(ROOT / "scripts/install/bundle_runtime.mjs"),
+                str(source),
+                str(checked(pin["durableDependencies"]).parent),
+                str(bundles),
+                str(checked(pin["modelCatalog"])),
+                str(ROOT),
+            ],
+            check=True,
+        )
+        for directory, directories, filenames in os.walk(source):
+            directories[:] = [name for name in directories if name != "node_modules"]
+            for name in sorted(filenames):
+                path = Path(directory) / name
+                if path.suffix in (".ts", ".tsx", ".mts", ".cts") and not path.name.endswith((".d.ts", ".d.mts", ".d.cts")):
+                    continue
+                common["opt/pi/" + path.relative_to(source).as_posix()] = (
+                    "file",
+                    0o644,
+                    path.read_bytes(),
+                )
     with tarfile.open(checked(pin["durableDependencies"])) as archive:
         merge(common, archive, "opt/pi/")
     for path in sorted((ROOT / "scripts/runtime/environment").iterdir()):
