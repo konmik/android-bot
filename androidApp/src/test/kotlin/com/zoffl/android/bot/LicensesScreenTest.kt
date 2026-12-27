@@ -147,6 +147,10 @@ class LicensesScreenTest {
         compose.onNodeWithContentDescription("Filter by component or license").performTextReplacement("no-such-library")
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("No matching components"))
         compose.onNodeWithText("No matching components").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Clear").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
+        compose.onNodeWithText("Koin").assertIsDisplayed()
     }
 
     @Test
