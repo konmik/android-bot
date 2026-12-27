@@ -89,6 +89,8 @@
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
     <string name="chat_clear">Clear</string>
+    <string name="chat_clear_confirm_title">Clear chat?</string>
+    <string name="chat_clear_confirm_message">This permanently clears the conversation history and any unsent draft.</string>
     <string name="chat_status_content_description">%1$s status: %2$s</string>
     <string name="chat_attach_image">Attach image</string>
     <string name="chat_pick_image">Pick image</string>

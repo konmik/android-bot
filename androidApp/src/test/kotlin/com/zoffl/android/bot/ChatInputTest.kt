@@ -96,6 +96,13 @@ class ChatInputTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Existing message"))
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear").assertIsEnabled().performClick()
+        compose.onNodeWithText("Clear chat?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Clear chat?").assertDoesNotExist()
+        editor.assertTextEquals("Keep this draft until clear")
+        compose.onNodeWithText("Existing message").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear").assertIsEnabled().performClick()
+        compose.onNodeWithText("Clear").performClick()
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.onNodeWithText("Existing message").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("stop", "clear"), controls) }

@@ -37,6 +37,7 @@ data class ChatTopBarState(
     val showStop: Boolean = false,
     val stopEnabled: Boolean = false,
     val clearEnabled: Boolean = false,
+    val hasHistoryToClear: Boolean = false,
     val scheduledRuns: Int = 0,
     val virtualScreenPreview: VirtualScreenPreviewState = VirtualScreenPreviewState.Hidden,
 )
@@ -294,6 +295,7 @@ private fun buildTopBarState(
     showStop = availability.isResponding,
     stopEnabled = availability.canStop,
     clearEnabled = availability.canClear,
+    hasHistoryToClear = data.messages.isNotEmpty() || data.hasOlderMessages,
     scheduledRuns = scheduledCount(session),
     virtualScreenPreview = virtualScreenPreview,
 )

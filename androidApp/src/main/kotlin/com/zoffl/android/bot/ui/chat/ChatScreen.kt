@@ -3,6 +3,8 @@ package com.zoffl.android.bot.ui.chat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -316,6 +318,23 @@ fun ChatContent(
         }
     }
 
+    var showClearDialog by rememberSaveable(cwd) { mutableStateOf(false) }
+    val hasContentToClear = topBar.hasHistoryToClear || hasDraftContent(draftText, attachments)
+
+    fun performClear() {
+        if (!flags.clearEnabled) return
+        clearing = true
+        requestError = null
+        val revision = draftRevision
+        actionScope.launch {
+            try {
+                finishClear(revision, chatModel.clearChat())
+            } finally {
+                clearing = false
+            }
+        }
+    }
+
     ChatConversationLayout(
         history = history,
         cwd = cwd,
@@ -348,16 +367,7 @@ fun ChatContent(
                 },
                 onClear = {
                     if (!flags.clearEnabled) return@ChatTopBar
-                    clearing = true
-                    requestError = null
-                    val revision = draftRevision
-                    actionScope.launch {
-                        try {
-                            finishClear(revision, chatModel.clearChat())
-                        } finally {
-                            clearing = false
-                        }
-                    }
+                    if (hasContentToClear) showClearDialog = true else performClear()
                 },
             )
         },
@@ -415,4 +425,23 @@ fun ChatContent(
             }
         },
     )
+
+    if (showClearDialog && flags.clearEnabled) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text(stringResource(R.string.chat_clear_confirm_title)) },
+            text = { Text(stringResource(R.string.chat_clear_confirm_message)) },
+            confirmButton = {
+                Button(onClick = {
+                    showClearDialog = false
+                    performClear()
+                }) { Text(stringResource(R.string.chat_clear)) }
+            },
+            dismissButton = {
+                AppOutlinedButton(onClick = { showClearDialog = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
 }
