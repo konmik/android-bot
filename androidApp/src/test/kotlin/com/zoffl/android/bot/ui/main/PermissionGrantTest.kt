@@ -66,7 +66,6 @@ class PermissionGrantTest {
             AppPermission.Microphone,
             AppPermission.LocalNetwork,
             AppPermission.ExactAlarms,
-            AppPermission.AllFilesAccess,
         )
         val requestedOrder = mutableListOf<AppPermission>()
         var decision = model.startPermissionGrant(emptySet())

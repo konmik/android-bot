@@ -8,7 +8,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.os.Looper
-import com.zoffl.android.bot.fixtures.ExternalStorageAccessRule
 import com.zoffl.android.bot.gateway.permissions.AndroidPermissions
 import com.zoffl.android.bot.gateway.permissions.AppPermission
 import com.zoffl.android.bot.stateful.permissions.AppPermissions
@@ -24,7 +23,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -37,8 +35,6 @@ import org.robolectric.shadows.ShadowAlarmManager
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34, 37])
 class AppPermissionsTest {
-    @get:Rule val storage = ExternalStorageAccessRule()
-
     @Test fun readsOnlyRequiredUserPermissionsInRequestOrder() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val app = RuntimeEnvironment.getApplication()
@@ -49,7 +45,6 @@ class AppPermissionsTest {
             add(AppPermission.Microphone)
             if (Build.VERSION.SDK_INT >= 37) add(AppPermission.LocalNetwork)
             add(AppPermission.ExactAlarms)
-            add(AppPermission.AllFilesAccess)
         }
         assertEquals(expected, access.state.value.missing)
     }
@@ -61,7 +56,6 @@ class AppPermissionsTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECORD_AUDIO,
             "android.permission.ACCESS_LOCAL_NETWORK")
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true)
-        storage.granted = true
         val access = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
         assertTrue(access.state.value.missing.isEmpty())
         shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
@@ -70,10 +64,6 @@ class AppPermissionsTest {
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         access.refresh()
         assertEquals(listOf(AppPermission.Microphone, AppPermission.ExactAlarms), access.state.value.missing)
-        storage.granted = false
-        access.refresh()
-        assertEquals(listOf(AppPermission.Microphone, AppPermission.ExactAlarms, AppPermission.AllFilesAccess),
-            access.state.value.missing)
     }
 
     @Test fun requestHistoryDoesNotCountAsAGrant() = runTest {
@@ -86,10 +76,11 @@ class AppPermissionsTest {
         assertTrue(AppPermission.Notifications in reopened.state.value.requested)
     }
 
-    @Test fun storageGrantChangesArePublishedWithoutAnActivityResult() = runTest {
+    @Test fun exactAlarmGrantChangesArePublishedWithoutAnActivityResult() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val application = RuntimeEnvironment.getApplication()
-        val operation = checkNotNull(AppOpsManager.permissionToOp(Manifest.permission.MANAGE_EXTERNAL_STORAGE))
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val operation = checkNotNull(AppOpsManager.permissionToOp(Manifest.permission.SCHEDULE_EXACT_ALARM))
         val changed = slot<AppOpsManager.OnOpChangedListener>()
         val appOps = mockk<AppOpsManager> {
             every { startWatchingMode(any<String>(), application.packageName, any()) } just Runs
@@ -99,11 +90,11 @@ class AppPermissionsTest {
             every { getSystemService(Context.APP_OPS_SERVICE) } returns appOps
         }
         val access = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
-        assertTrue(AppPermission.AllFilesAccess in access.state.value.missing)
-        storage.granted = true
+        assertTrue(AppPermission.ExactAlarms in access.state.value.missing)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
         changed.captured.onOpChanged(operation, app.packageName)
         shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(AppPermission.AllFilesAccess in access.state.value.missing)
+        assertFalse(AppPermission.ExactAlarms in access.state.value.missing)
     }
 
     @Test fun runtimeGrantedNotificationsStillRequireSettingsWhenDisabledInSystem() = runTest {

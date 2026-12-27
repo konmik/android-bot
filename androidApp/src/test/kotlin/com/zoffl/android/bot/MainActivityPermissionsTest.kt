@@ -18,7 +18,6 @@ import org.koin.androidx.viewmodel.ext.android.getViewModel
 import com.zoffl.android.bot.di.deviceModule
 import com.zoffl.android.bot.di.sharedModule
 import com.zoffl.android.bot.di.viewModelModule
-import com.zoffl.android.bot.fixtures.ExternalStorageAccessRule
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
@@ -78,8 +77,6 @@ class MainActivityPermissionsTest {
             assertTrue(visibility.state.value.visible)
         }
     }
-
-    @get:Rule val storage = ExternalStorageAccessRule()
 
     @Test
     @Config(sdk = [34, 37])

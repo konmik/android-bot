@@ -37,7 +37,7 @@
     <string name="main_open_chat">Open chat</string>
 
     <string name="setup_permissions_title">Grant permissions</string>
-    <string name="setup_permissions_description">Needed for notifications, voice dictation, device control, scheduled tasks, and file access.</string>
+    <string name="setup_permissions_description">Needed for notifications, voice dictation, device control, and scheduled tasks.</string>
     <string name="setup_permissions_detail">Android asks for each permission separately.</string>
     <string name="setup_permissions_action">Grant permissions</string>
 

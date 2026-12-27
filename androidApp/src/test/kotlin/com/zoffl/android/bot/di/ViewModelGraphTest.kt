@@ -9,7 +9,6 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.zoffl.android.bot.R
-import com.zoffl.android.bot.fixtures.ExternalStorageAccessRule
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.gateway.runtime.LinuxProcesses
@@ -72,8 +71,6 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelGraphTest {
-    @get:Rule val storage = ExternalStorageAccessRule()
-
     @Test
     fun screensUseTheRegisteredServicesAndRetainTheirDraftInTheSameOwner() = runTest {
         graph { koin, owner, scope ->

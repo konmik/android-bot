@@ -23,10 +23,6 @@
           "text": "Up to 8 recent device-control screenshot PNG files stay in app storage until newer captures replace them."
         },
         {
-          "label": "Shared device files",
-          "text": "If you grant All Files Access, the bot and local shell have read, write, and delete access to shared device storage."
-        },
-        {
           "label": "Saved credentials",
           "text": "AI provider tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials stay in private storage excluded from Android cloud backup and device transfer."
         },

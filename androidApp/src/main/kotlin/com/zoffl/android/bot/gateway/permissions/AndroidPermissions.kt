@@ -9,7 +9,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
@@ -40,7 +39,6 @@ enum class AppPermission(val request: PermissionRequest) {
     Microphone(PermissionRequest.Runtime(Manifest.permission.RECORD_AUDIO)),
     LocalNetwork(PermissionRequest.Runtime(LOCAL_NETWORK_PERMISSION)),
     ExactAlarms(PermissionRequest.Settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Manifest.permission.SCHEDULE_EXACT_ALARM)),
-    AllFilesAccess(PermissionRequest.Settings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Manifest.permission.MANAGE_EXTERNAL_STORAGE)),
 }
 
 data class AppPermissionState(
@@ -115,7 +113,6 @@ class AndroidPermissions(private val app: Application, private val dispatchers: 
 
     private fun isGranted(permission: AppPermission): Boolean = when (permission) {
         AppPermission.ExactAlarms -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-        AppPermission.AllFilesAccess -> Environment.isExternalStorageManager()
         AppPermission.Notifications -> isNotificationsGranted()
         AppPermission.Microphone -> isRuntimeGranted(Manifest.permission.RECORD_AUDIO)
         AppPermission.LocalNetwork -> isRuntimeGranted(LOCAL_NETWORK_PERMISSION)
