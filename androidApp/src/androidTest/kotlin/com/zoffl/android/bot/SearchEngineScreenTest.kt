@@ -39,7 +39,11 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.action.ViewActions.pressBack as pressBackAction
+import androidx.test.espresso.matcher.RootMatchers.isDialog as isDialogRoot
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.search.SearchSetupState
 import com.zoffl.android.bot.ui.settings.SettingsDestination
@@ -124,7 +128,7 @@ class SearchEngineScreenTest {
         compose.waitUntil { model.state.value !is SearchEngineUiState.Loading }
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("This removes the engine. You will need to add an engine before searching again.").assertIsDisplayed()
-        pressBack()
+        onView(isRoot()).inRoot(isDialogRoot()).perform(pressBackAction())
         compose.onNodeWithText("Delete Only Engine?").assertDoesNotExist()
         compose.onNodeWithText("Only Engine").assertIsDisplayed()
         compose.onNodeWithText("Delete engine").performClick()
