@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -72,12 +73,14 @@ fun ProviderAuthScreen(
     var copyingUrl by remember { mutableStateOf(false) }
 
     val cancelling = stage is ProviderAuthStage.Cancelling
+    val removing = stage is ProviderAuthStage.Removing
     val canCancel = stage !is ProviderAuthStage.Cancelling &&
+        stage !is ProviderAuthStage.Removing &&
         stage !is ProviderAuthStage.Cancelled &&
         stage !is ProviderAuthStage.Finished
     val starting = stage is ProviderAuthStage.Starting
 
-    BackHandler(enabled = canCancel || cancelling, onBack = model::cancel)
+    BackHandler(enabled = canCancel || cancelling || removing, onBack = model::cancel)
     LifecycleResumeEffect(stage) {
         when (stage) {
             ProviderAuthStage.Finished -> onComplete()
@@ -112,6 +115,12 @@ fun ProviderAuthScreen(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
+                if (state.canRemove) {
+                    AppOutlinedButton(onClick = model::remove, enabled = canCancel) {
+                        Text(stringResource(R.string.common_remove))
+                    }
+                    Spacer(Modifier.weight(1f))
+                }
                 AppOutlinedButton(onClick = model::cancel, enabled = canCancel) {
                     LoadingButtonContent(cancelling) { Text(stringResource(R.string.common_cancel)) }
                 }
@@ -180,7 +189,7 @@ private fun ProviderAuthStageContent(
 ) {
     when (stage) {
         ProviderAuthStage.Starting, ProviderAuthStage.Cancelled, ProviderAuthStage.Finished -> Unit
-        ProviderAuthStage.Cancelling -> CancellingProviderAuthContent(lastActive, response)
+        ProviderAuthStage.Cancelling, ProviderAuthStage.Removing -> CancellingProviderAuthContent(lastActive, response)
         is ProviderAuthStage.Failed -> Text(stage.error.asString(), color = MaterialTheme.colorScheme.error)
         is ProviderAuthStage.Active -> ActiveProviderAuthContent(
             active = stage,

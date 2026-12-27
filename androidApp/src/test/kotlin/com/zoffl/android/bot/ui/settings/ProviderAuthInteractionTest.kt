@@ -220,4 +220,32 @@ class ProviderAuthInteractionTest {
         assertIs<ProviderAuthStage.Cancelled>(model.state.value.stage)
         coVerify(exactly = 2) { session.mock.discardProvider("draft") }
     }
+
+    @Test
+    fun removingAStoredProviderCancelsSignInAndFinishes() = test { store ->
+        val catalog = ProviderCatalog(
+            providers = listOf(ModelProvider("provider", "Provider", true, emptyList(), "stored", removable = true)),
+        )
+        val session = ProviderScenario().apply {
+            loadAction = { Result.Success(catalog) }
+        }
+        coEvery { session.mock.removeProvider("provider") } returnsMany listOf(
+            Result.Failure("Remove failed"),
+            Result.Success(Unit),
+        )
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "provider", "api_key")
+        store.put("auth", model)
+        runCurrent()
+        assertTrue(model.state.value.canRemove)
+
+        model.remove()
+        runCurrent()
+        assertEquals(UiText.Literal("Remove failed"), assertIs<ProviderAuthStage.Failed>(model.state.value.stage).error)
+
+        model.remove()
+        runCurrent()
+        assertIs<ProviderAuthStage.Finished>(model.state.value.stage)
+        coVerify(exactly = 2) { session.mock.removeProvider("provider") }
+    }
 }

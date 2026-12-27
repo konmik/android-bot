@@ -81,6 +81,7 @@ export async function createModelRuntime({ ModelRuntime, readStoredCredential })
   const redactor = await createEventRedactor(runtime, provider => readStoredCredential(provider, authPath));
   const refresh = runtime.refresh.bind(runtime);
   const login = runtime.login.bind(runtime);
+  const logout = typeof runtime.logout === "function" ? runtime.logout.bind(runtime) : null;
   runtime.refresh = async (...args) => {
     try { return await refresh(...args); }
     finally { await redactor.refresh(); }
@@ -89,6 +90,12 @@ export async function createModelRuntime({ ModelRuntime, readStoredCredential })
     try { return await login(...args); }
     finally { await redactor.refresh(); }
   };
+  if (logout) {
+    runtime.logout = async (...args) => {
+      try { return await logout(...args); }
+      finally { await redactor.refresh(); }
+    };
+  }
   runtime.serializeEvent = redactor.serialize;
   return runtime;
 }

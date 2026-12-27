@@ -220,6 +220,11 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         return sendRequest(id, encodeDraftCommand(id, "discard_provider", context, draftId), login = false)
     }
 
+    suspend fun logoutProvider(context: ProviderContext, provider: String): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeLogoutProviderCommand(id, context, provider), login = false)
+    }
+
     fun answerAuthentication(answer: String, requestId: String? = null, promptId: String? = null): Result<Unit, String> {
         val (session, targetPromptId) = synchronized(lock) { resolveActivePromptTargetLocked(requestId, promptId) }
         if (session == null) return Result.Failure("Provider settings stopped.")

@@ -24,6 +24,7 @@ async function fixture() {
     reload: async () => {},
     refresh: async () => {},
     login: async () => {},
+    logout: async () => { state.configured = false; },
     provider: { id: "native", name: "Native" },
     efforts: new Map(),
     savedEfforts: new Map(),
@@ -57,6 +58,7 @@ async function fixture() {
     getAuth: mock.fn(),
     dispose: mock.fn(async () => {}),
     login: (provider, method, options) => state.login(options, provider, method),
+    logout: provider => state.logout(provider),
   };
   state.settings = {
     getDefaultProvider: () => "native",
@@ -679,4 +681,23 @@ test("runtime lookup and availability expose image models and reject text-only s
     assert.equal(runtime.getModel("native", "missing"), undefined);
   } finally { await worker.close(); }
   assert.equal(worker.state.runtime.dispose.mock.callCount(), 1);
+});
+
+test("logout_provider removes stored credentials and updates catalog", async () => {
+  const worker = await fixture();
+  try {
+    const removed = [];
+    worker.state.runtime.getProviderAuthStatus = () => ({ configured: worker.state.configured ?? true, source: (worker.state.configured ?? true) ? "stored" : undefined });
+    worker.state.logout = async provider => {
+      removed.push(provider);
+      worker.state.configured = false;
+    };
+    const before = await worker.command("get_catalog");
+    assert.equal(before.data.providers[0].removable, true);
+    const after = await worker.command("logout_provider", { provider: "native" });
+    assert.equal(after.success, true);
+    assert.deepEqual(removed, ["native"]);
+    assert.equal(after.data.providers[0].configured, false);
+    assert.equal(after.data.providers[0].removable, false);
+  } finally { await worker.close(); }
 });

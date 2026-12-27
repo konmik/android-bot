@@ -67,6 +67,8 @@ class ProviderModelsClient(
 
     suspend fun discardProvider(draftId: String): Result<Unit, String> = coordinator.discardProvider(draftId).map { }
 
+    suspend fun removeProvider(provider: String): Result<Unit, String> = coordinator.removeProvider(provider).map { }
+
     suspend fun refresh(): Result<Unit, String> = coordinator.refreshCatalog().map { }
 
     suspend fun setDefault(model: ModelRef): Result<Unit, String> = coordinator.setDefault(model).map { }

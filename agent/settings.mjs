@@ -21,7 +21,7 @@ export async function catalog(runtime, settings, resolveModelScopeWithDiagnostic
       const method = provider.auth?.[key];
       return method ? [{ id, name: id === "oauth" ? method.loginLabel ?? method.name : method.name, status: activeMethod === id ? statusText ?? "Configured" : "Not configured", interactive: !!method.login, configured: activeMethod === id }] : [];
     });
-    return { id: provider.id, name: provider.name ?? provider.id, configured: status.configured, status: statusText, methods };
+    return { id: provider.id, name: provider.name ?? provider.id, configured: status.configured, removable: status.source === "stored", status: statusText, methods };
   }).sort((first, second) => first.name.localeCompare(second.name));
   return {
     providers,
@@ -207,6 +207,13 @@ export async function createSettingsSession(send, { cwd, ModelRuntime, readStore
         await operate(async () => {
           if (!draft || draft.id !== command.draftId) return;
           draft = undefined;
+          await publish(selectedSettings, selectedContext);
+        });
+        response(command, await snapshot(selectedSettings, selectedContext));
+      } else if (command.type === "logout_provider") {
+        await operate(async () => {
+          await runtime.logout(command.provider);
+          if (draft && draft.providerId === command.provider) draft = undefined;
           await publish(selectedSettings, selectedContext);
         });
         response(command, await snapshot(selectedSettings, selectedContext));

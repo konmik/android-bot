@@ -15,7 +15,7 @@ fun modelRefOf(model: AvailableModel): ModelRef = ModelRef(model.provider, model
     val id: String, val name: String, val status: String, val interactive: Boolean, val configured: Boolean = false,
 )
 
-@Serializable data class ModelProvider(val id: String, val name: String, val configured: Boolean, val methods: List<ProviderMethod>, val status: String?)
+@Serializable data class ModelProvider(val id: String, val name: String, val configured: Boolean, val methods: List<ProviderMethod>, val status: String?, val removable: Boolean = false)
 
 @Serializable data class ProviderQuery(val modelSearch: String = "", val providerSearch: String = "", val method: String? = null, val scope: String? = null)
 

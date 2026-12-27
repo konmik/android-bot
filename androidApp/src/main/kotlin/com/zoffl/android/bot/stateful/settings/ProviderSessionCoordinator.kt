@@ -200,6 +200,7 @@ class ProviderSessionCoordinator(
         runCatalogOperation { ctx -> host.login(ctx, provider, method, draftId, sessionToken) }
     suspend fun saveProvider(draftId: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.saveProvider(ctx, draftId) }
     suspend fun discardProvider(draftId: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.discardProvider(ctx, draftId) }
+    suspend fun removeProvider(provider: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.logoutProvider(ctx, provider) }
 
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = withRequestTracking {
         operations.withLock { runQueryLocked(query) }

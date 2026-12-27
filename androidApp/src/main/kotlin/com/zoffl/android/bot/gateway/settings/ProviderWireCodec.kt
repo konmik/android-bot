@@ -126,6 +126,14 @@ private data class WireDraftCommand(
 )
 
 @Serializable
+private data class WireLogoutProviderCommand(
+    val id: String,
+    val type: String,
+    val context: ProviderContext,
+    val provider: String,
+)
+
+@Serializable
 private data class WireAuthResponseCommand(
     val type: String,
     val promptId: String,
@@ -164,6 +172,9 @@ fun encodeLoginCommand(
 
 fun encodeDraftCommand(id: String, type: String, context: ProviderContext, draftId: String): HostCommand<*> =
     HostCommand(WireDraftCommand.serializer(), WireDraftCommand(id, type, context, draftId))
+
+fun encodeLogoutProviderCommand(id: String, context: ProviderContext, provider: String): HostCommand<*> =
+    HostCommand(WireLogoutProviderCommand.serializer(), WireLogoutProviderCommand(id, "logout_provider", context, provider))
 
 fun encodeAuthResponseCommand(promptId: String, value: String): HostCommand<*> =
     HostCommand(WireAuthResponseCommand.serializer(), WireAuthResponseCommand("auth_response", promptId, value))
