@@ -82,7 +82,7 @@
       "reason": "Scrolls completed save/remove feedback into view via BringIntoViewRequester when ScreenCredentialViewModel publishes a feedback message."
     },
     {
-      "path": "androidApp/src/androidTest/kotlin/com/zoffl/android/bot/ChatSetupNavigationTest.kt",
+      "path": "androidApp/src/test/kotlin/com/zoffl/android/bot/ChatSetupNavigationTest.kt",
       "owner": "restoringChatWithIncompleteSetupDoesNotRecreateChat",
       "effect": "DisposableEffect",
       "count": 1,
@@ -96,28 +96,28 @@
       "reason": "Test hook that clears credential status during StateRestorationTester disposal before recreating composition."
     },
     {
-      "path": "androidApp/src/androidTest/kotlin/com/zoffl/android/bot/ChatTestScreen.kt",
+      "path": "androidApp/src/testSupport/kotlin/com/zoffl/android/bot/ChatTestScreen.kt",
       "owner": "ChatTestScreen",
       "effect": "SideEffect",
       "count": 1,
       "reason": "Test fixture bridging mutable test parameters into ChatFixtureViewModel."
     },
     {
-      "path": "androidApp/src/androidTest/kotlin/com/zoffl/android/bot/ComponentTestFixture.kt",
+      "path": "androidApp/src/testSupport/kotlin/com/zoffl/android/bot/ComponentTestFixture.kt",
       "owner": "rememberComponents",
       "effect": "SideEffect",
       "count": 1,
       "reason": "Test fixture bridging mutable TestComponentState inputs into ComponentFixtureViewModel."
     },
     {
-      "path": "androidApp/src/androidTest/kotlin/com/zoffl/android/bot/TestApp.kt",
+      "path": "androidApp/src/testSupport/kotlin/com/zoffl/android/bot/TestApp.kt",
       "owner": "TestApp",
       "effect": "SideEffect",
       "count": 1,
       "reason": "Test fixture updating TestAppDependencies action lambdas and authentication state on recomposition."
     },
     {
-      "path": "androidApp/src/androidTest/kotlin/com/zoffl/android/bot/TestApp.kt",
+      "path": "androidApp/src/testSupport/kotlin/com/zoffl/android/bot/TestApp.kt",
       "owner": "TestApp",
       "effect": "LaunchedEffect",
       "count": 2,

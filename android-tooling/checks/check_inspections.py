@@ -1,5 +1,6 @@
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
@@ -251,9 +252,9 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
             )
         try:
             scan = subprocess.run([
-                *podman, "run", "--name", container, "--memory", "16g", "--cpus", "12",
+                *podman, "run", "--name", container, "--memory", "10g", "--cpus", "8",
                 "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
-                "-v", f"android-quality-inspections-{cache_key}-cache:/data/cache",
+                "-v", f"android-quality-inspections-{cache_key}-{pass_name}-cache:/data/cache",
                 "-v", f"{ide}:/data/cache/idea",
                 "-v", f"android-quality-inspections-{cache_key}-sdk:/opt/android-sdk",
                 "-v", f"{results}:/data/results", image, "-lc", command,
@@ -318,8 +319,11 @@ def main():
             return 0
         podman = prepare_podman(executable)
         image = prepare_image(podman, args.studio, output)
-        status = inspect(podman, image, root, output, cache_key, args.module, include_tests=True)
-        unused_status = inspect(podman, image, root, output, cache_key, args.module, include_tests=False)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(inspect, podman, image, root, output, cache_key, args.module, include_tests=True)
+            second = executor.submit(inspect, podman, image, root, output, cache_key, args.module, include_tests=False)
+            status = first.result()
+            unused_status = second.result()
         return status or unused_status
 
 

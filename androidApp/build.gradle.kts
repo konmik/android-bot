@@ -78,6 +78,7 @@ dependencies {
     testRuntimeOnly(project(":testTimeout"))
     testImplementation(libs.mockk.jvm)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.espresso.intents)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.compose.ui.test.junit4)
 }

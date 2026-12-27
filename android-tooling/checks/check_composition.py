@@ -7,6 +7,28 @@ from source_scope import parse_scope, source_files
 
 TOKENS = re.compile(r'//[^\n]*|/\*|\$*"""|\$*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`|\w+|[^\s]')
 GROOVY_TOKENS = re.compile(r"'''|\$/|\+\+|--|" + TOKENS.pattern)
+COMMENT_DELIM = re.compile(r'/\*|\*/')
+IDENT_RE = re.compile(r'\w+|`[^`]+`')
+STRING_SCAN_CACHE = {}
+
+
+def _string_scanner(delimiter, interpolation, quoted_escape, slashy, dollar_slashy, templates):
+    key = (delimiter, interpolation, quoted_escape, slashy, dollar_slashy, templates)
+    pattern = STRING_SCAN_CACHE.get(key)
+    if pattern is None:
+        parts = []
+        if quoted_escape:
+            parts.append(r'\\.')
+        if slashy:
+            parts.append(r'\\/')
+        if dollar_slashy:
+            parts.append(r'\$\$|\$/')
+        parts.append(re.escape(delimiter))
+        if templates and delimiter != "'''":
+            parts.append(re.escape(interpolation))
+        pattern = re.compile('|'.join(parts), re.DOTALL)
+        STRING_SCAN_CACHE[key] = pattern
+    return pattern
 GROOVY_SLASHY_PREFIXES = frozenset({None, '(', '[', '{', ',', ':', ';', '.', '=', '?', '~', '+', '!', '>', '<', '&', '|', 'assert', 'case', 'in', 'return'})
 MODIFIERS = set('abstract actual annotation companion const crossinline data enum expect external final infix inline inner internal lateinit noinline open operator out override private protected public reified sealed static strictfp suspend tailrec transient value vararg volatile'.split())
 
@@ -27,12 +49,12 @@ def tokens(text, templates=True, literal_tokens=False, groovy=False, nested_comm
                     continue
                 depth = 1
                 while depth and position < len(text):
-                    nested = re.search(r'/\*|\*/', text[position:])
+                    nested = COMMENT_DELIM.search(text, position)
                     if nested is None:
                         position = len(text)
                         break
                     depth += 1 if nested[0] == '/*' else -1
-                    position += nested.end()
+                    position = nested.end()
                 continue
             slashy = groovy and value == '/' and previous in GROOVY_SLASHY_PREFIXES
             if value.endswith('"') or value in {"'''", '$/'} or slashy:
@@ -41,20 +63,23 @@ def tokens(text, templates=True, literal_tokens=False, groovy=False, nested_comm
                 delimiter = '/$' if value == '$/' else value.lstrip('$')
                 interpolation = '$' * (len(value) - len(delimiter) or 1) + '{'
                 quoted_escape = delimiter == '"' or groovy and delimiter in {'"""', "'''"}
+                dollar_slashy = value == '$/'
+                scanner = _string_scanner(delimiter, interpolation, quoted_escape, slashy, dollar_slashy, templates)
                 while position < len(text):
-                    if text.startswith(delimiter, position):
-                        position += len(delimiter)
+                    hit = scanner.search(text, position)
+                    if hit is None:
+                        position = len(text)
                         break
-                    if (quoted_escape and text[position] == '\\') or (slashy and text.startswith('\\/', position)):
-                        position += 2
-                    elif value == '$/' and text.startswith(('$$', '$/'), position):
-                        position += 2
-                    elif templates and delimiter != "'''" and text.startswith(interpolation, position):
-                        yield '{', position
-                        position = yield from scan(position + len(interpolation), expression=True)
+                    token = hit[0]
+                    if token == delimiter:
+                        position = hit.end()
+                        break
+                    if templates and delimiter != "'''" and token == interpolation:
+                        yield '{', hit.start()
+                        position = yield from scan(hit.end(), expression=True)
                         yield '}', position - 1
                     else:
-                        position += 1
+                        position = hit.end()
                 previous = '"'
                 continue
             if value.startswith('//'):
