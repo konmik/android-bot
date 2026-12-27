@@ -59,6 +59,24 @@ def prepareDebugRuntimeAssets = tasks.register('prepareDebugRuntimeAssets', Sync
     into layout.buildDirectory.dir('generated/debug-runtime-assets')
 }
 
+def githubReleaseAbi = providers.gradleProperty('githubReleaseAbi').orNull?.trim()
+if (githubReleaseAbi != null && !(githubReleaseAbi in ['arm64-v8a', 'x86_64'])) {
+    throw new GradleException("Unsupported githubReleaseAbi: ${githubReleaseAbi}")
+}
+
+def prepareReleaseRuntimeAssets = githubReleaseAbi != null ? tasks.register('prepareReleaseRuntimeAssets', Sync) {
+    def otherAbi = githubReleaseAbi == 'arm64-v8a' ? 'x86_64' : 'arm64-v8a'
+    dependsOn prepareEnvironment
+    from(generatedEnvironment.map { it.dir('assets') }) {
+        include 'runtime/environment/manifest.json'
+        include "runtime/environment/${githubReleaseAbi}.zip"
+        include "runtime/environment/${githubReleaseAbi}-entries.json"
+        include 'runtime/environment/licenses/**'
+        exclude "runtime/environment/licenses/${otherAbi}/**"
+    }
+    into layout.buildDirectory.dir("generated/github-release-assets/${githubReleaseAbi}")
+} : null
+
 android {
     sourceSets {
         main {
@@ -75,6 +93,9 @@ android {
         }
         release {
             assets.srcDir generatedRuntime.get().dir('release/assets').asFile
+            if (githubReleaseAbi != null) {
+                assets.srcDir layout.buildDirectory.dir("generated/github-release-assets/${githubReleaseAbi}").get().asFile
+            }
         }
     }
     packaging {
@@ -95,4 +116,7 @@ tasks.matching { it.name in ['preDebugBuild', 'preSlowBuild'] }.configureEach {
 
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
     dependsOn prepareReleaseConfiguration
+    if (prepareReleaseRuntimeAssets != null) {
+        dependsOn prepareReleaseRuntimeAssets
+    }
 }

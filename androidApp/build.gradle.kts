@@ -128,8 +128,9 @@ android {
         manifestPlaceholders["analyticsCollectionEnabled"] = activeGoogleServicesFile != null && (analyticsCollectionOverride ?: false)
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
+        val selectedReleaseAbi = providers.gradleProperty("githubReleaseAbi").orNull?.trim()?.takeIf(String::isNotEmpty)
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += if (selectedReleaseAbi != null) listOf(selectedReleaseAbi) else listOf("arm64-v8a", "x86_64")
         }
         resValue("string", "app_name", rootProject.name)
         buildConfigField("String", "APP_NAME", "\"${rootProject.name}\"")

@@ -32,3 +32,7 @@ Run the runtime tests from the repository root:
 ```powershell
 node --test "tests/runtime/*.test.mjs"
 ```
+
+### Release
+
+- `scripts/release/prepare_github_release.py`: Prepares GitHub releases.
