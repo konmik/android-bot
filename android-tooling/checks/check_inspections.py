@@ -249,7 +249,10 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
                 "-v", f"{results}:/data/results", image, "-lc", command,
             ], timeout=SCAN_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired as error:
-            raise RuntimeError(f"Qodana inspection ({config}) timed out after {SCAN_TIMEOUT_SECONDS}s.") from error
+            raise RuntimeError(
+                f"Qodana inspection ({config}) timed out after {SCAN_TIMEOUT_SECONDS}s. "
+                "A timeout is a failure, not a pass; investigate and fix the cause immediately."
+            ) from error
         report.mkdir()
         run(*podman, "cp", f"{container}:/data/results/.", str(report))
         print(f"Inspection report ({config}): {report}", flush=True)
