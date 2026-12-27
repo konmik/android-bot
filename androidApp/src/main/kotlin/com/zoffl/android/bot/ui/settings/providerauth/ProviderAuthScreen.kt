@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.gateway.settings.AuthInputKind
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
 import com.zoffl.android.bot.ui.components.AppIconButton
 import com.zoffl.android.bot.ui.components.AppOutlinedButton
@@ -79,6 +80,12 @@ fun ProviderAuthScreen(
         stage !is ProviderAuthStage.Cancelled &&
         stage !is ProviderAuthStage.Finished
     val starting = stage is ProviderAuthStage.Starting
+
+    val canSubmit = active?.prompt?.let {
+        !it.submitting &&
+            it.prompt is AuthPrompt.Input &&
+            (it.prompt.kind != AuthInputKind.Secret || response.isNotBlank())
+    } == true
 
     BackHandler(enabled = canCancel || cancelling || removing, onBack = model::cancel)
     LifecycleResumeEffect(stage) {
@@ -126,7 +133,7 @@ fun ProviderAuthScreen(
                 }
                 Button(
                     onClick = { model.respond(response) },
-                    enabled = active?.prompt?.let { !it.submitting && it.prompt is AuthPrompt.Input } == true,
+                    enabled = canSubmit,
                 ) { Text(stringResource(R.string.provider_auth_continue)) }
             }
         },
@@ -167,7 +174,7 @@ fun ProviderAuthScreen(
                     }
                 },
                 onEditResponse = { response = it },
-                onSubmitResponse = { model.respond(response) },
+                onSubmitResponse = { if (canSubmit) model.respond(response) },
                 onChooseOption = model::choose,
             )
         }

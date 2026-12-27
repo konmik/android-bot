@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
+import com.zoffl.android.bot.gateway.settings.AuthInputKind
+import com.zoffl.android.bot.gateway.settings.AuthPrompt
 import com.zoffl.android.bot.gateway.settings.ProviderAuthLinkMode
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
 import com.zoffl.android.bot.stateful.settings.ProviderAuthentication
@@ -287,6 +289,10 @@ class ProviderAuthViewModel(
 
     fun respond(answer: String): Result<Unit, String> {
         val token = runningToken() ?: return Result.Failure("Authentication is not active.")
+        val activePrompt = ownedActiveAuth(token, internals.value.authState)?.activePrompt?.prompt
+        if (activePrompt is AuthPrompt.Input && activePrompt.kind == AuthInputKind.Secret && answer.isBlank()) {
+            return Result.Failure("Enter an API key.")
+        }
         return authentication.respond(answer, token)
     }
 

@@ -248,4 +248,23 @@ class ProviderAuthInteractionTest {
         assertIs<ProviderAuthStage.Finished>(model.state.value.stage)
         coVerify(exactly = 2) { session.mock.removeProvider("provider") }
     }
+
+    @Test
+    fun blankSecretResponseIsRejected() = test { store ->
+        val session = ProviderScenario()
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "provider", "api_key")
+        store.put("auth", model)
+        runCurrent()
+        session.auth.value = ProviderAuthState.Active(
+            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter API key")),
+            sessionToken = session.activeSessionToken!!,
+        )
+        runCurrent()
+
+        assertIs<Result.Failure<String>>(model.respond("   "))
+        assertEquals(emptyList<String>(), session.responses)
+        model.respond("secret-key").assertSuccess()
+        assertEquals(listOf("secret-key"), session.responses)
+    }
 }
