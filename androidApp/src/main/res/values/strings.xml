@@ -36,27 +36,27 @@
     <string name="main_open_chat">Open chat</string>
 
     <string name="setup_permissions_title">Grant permissions</string>
-    <string name="setup_permissions_description">Allow the permissions needed for chats, device control, scheduled tasks, and file access.</string>
+    <string name="setup_permissions_description">Needed for notifications, voice dictation, device control, scheduled tasks, and file access.</string>
     <string name="setup_permissions_detail">Android asks for each permission separately.</string>
-    <string name="setup_permissions_action">Grant</string>
+    <string name="setup_permissions_action">Grant permissions</string>
 
-    <string name="setup_model_title">Choose a model to start chatting</string>
-    <string name="setup_model_description">Sign in to a provider and choose your default model in Settings.</string>
-    <string name="setup_model_detail">Chat becomes available when your model is ready.</string>
+    <string name="setup_model_title">Choose a model</string>
+    <string name="setup_model_description">Use your subscription on OpenAI, DeepSeek, or other provider to use the model of your choice.</string>
+    <string name="setup_model_detail">Used to answer messages and run your bots.</string>
     <string name="setup_model_action">Set up model</string>
 
     <string name="setup_search_title">Set up web search</string>
-    <string name="setup_search_description">Choose a default search engine to open chats and projects.</string>
-    <string name="setup_search_detail">Web search becomes available when an engine is set up.</string>
+    <string name="setup_search_description">Choose a default search engine so bots can search the web.</string>
+    <string name="setup_search_detail">Most search engines require an API key. DeepSeek can use the same key for models and search.</string>
     <string name="setup_search_action">Set up web search</string>
 
-    <string name="setup_device_control_title">Let %1$s control your phone</string>
-    <string name="setup_device_control_description">Pair with Android debugging to let %1$s tap, type, and open apps for you.</string>
+    <string name="setup_device_control_title">Let bots control your phone</string>
+    <string name="setup_device_control_description">Pair with Android debugging to let bots tap, type, and open apps for you.</string>
     <string name="setup_device_control_detail">Device control stays on this phone.</string>
     <string name="setup_device_control_action">Set up device control</string>
 
-    <string name="setup_screen_credential_title">Screen unlock required</string>
-    <string name="setup_screen_credential_description">Set up screen unlock for device control. Save your phone\'s PIN or password, or choose \"No PIN or password\".</string>
+    <string name="setup_screen_credential_title">Set up screen unlock</string>
+    <string name="setup_screen_credential_description">Scheduled tasks may need to unlock your phone to use apps. Most of the time this runs on a virtual screen, so your main screen stays off and uninterrupted.</string>
     <string name="setup_screen_credential_detail">If you save a PIN or password, it is encrypted on this phone.</string>
     <string name="setup_screen_credential_action">Set up screen unlock</string>
 
