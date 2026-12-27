@@ -122,7 +122,7 @@ def prepare_podman(executable):
     machines = json.loads(run(executable, "machine", "list", "--format", "json",
                               stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)
     if not any(machine["Name"] == "qodana" for machine in machines):
-        run(executable, "machine", "init", "--provider", "hyperv", "--cpus", "4", "--memory", "8192",
+        run(executable, "machine", "init", "--provider", "hyperv", "--cpus", "16", "--memory", "24576",
             "--disk-size", "80", "--rootful=false", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
     machine = json.loads(run(executable, "machine", "inspect", "qodana",
                              stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)[0]
@@ -177,59 +177,69 @@ def transfer_source(podman, image, volume, root, output, *, include_tests):
     names = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
     ).decode().split("\0")
-    with tempfile.TemporaryDirectory(dir=output) as directory:
-        bundle = Path(directory) / "source.bundle"
-        run("git", "bundle", "create", str(bundle), "HEAD", cwd=root)
-        process = subprocess.Popen(
-            [*podman, "run", "--rm", "-i", "--entrypoint", "/bin/tar",
-             "-v", f"{volume}:/data/project", image, "-xf", "-", "-C", "/data/project"],
-            stdin=subprocess.PIPE,
-        )
-        try:
-            with tarfile.open(fileobj=process.stdin, mode="w|") as archive:
-                for name in filter(None, names):
-                    relative = Path(name)
-                    if not include_tests and is_test_source(relative):
-                        continue
-                    path = root / relative
-                    if not path.is_file() and not path.is_symlink():
-                        continue
-                    info = archive.gettarinfo(str(path), arcname=name)
-                    info.mode = modes.get(name, 0o644)
-                    if info.isfile():
-                        with path.open("rb") as source:
-                            archive.addfile(info, source)
-                    else:
-                        archive.addfile(info)
-                archive.add(bundle, arcname=".qodana-source.bundle")
-                data = b"sdk.dir=/opt/android-sdk\n"
-                info = tarfile.TarInfo("local.properties")
-                info.size, info.mode = len(data), 0o644
-                archive.addfile(info, io.BytesIO(data))
-        finally:
-            process.stdin.close()
-            status = process.wait()
-        if status:
-            raise RuntimeError("Transferring the current checkout failed.")
+    included = []
+    for name in filter(None, names):
+        relative = Path(name)
+        if not include_tests and is_test_source(relative):
+            continue
+        path = root / relative
+        if not path.is_file() and not path.is_symlink():
+            continue
+        included.append((name, path))
+    manifest_data = "\n".join(name for name, _ in included).encode("utf-8") + b"\n"
+    sync_script = (
+        "set -e; "
+        "tar -xf - -C /data/project; "
+        "if [ -f /data/project/.qodana-manifest.prev ]; then "
+        "  comm -23 <(sort /data/project/.qodana-manifest.prev) <(sort /data/project/.qodana-manifest) | "
+        "  while IFS= read -r stale; do [ -n \"$stale\" ] && rm -f \"/data/project/$stale\"; done; "
+        "fi; "
+        "mv /data/project/.qodana-manifest /data/project/.qodana-manifest.prev"
+    )
+    process = subprocess.Popen(
+        [*podman, "run", "--rm", "-i", "--entrypoint", "/bin/bash",
+         "-v", f"{volume}:/data/project", image, "-lc", sync_script],
+        stdin=subprocess.PIPE,
+    )
+    try:
+        with tarfile.open(fileobj=process.stdin, mode="w|") as archive:
+            for name, path in included:
+                info = archive.gettarinfo(str(path), arcname=name)
+                info.mode = modes.get(name, 0o644)
+                if info.isfile():
+                    with path.open("rb") as source:
+                        archive.addfile(info, source)
+                else:
+                    archive.addfile(info)
+            data = b"sdk.dir=/opt/android-sdk\n"
+            info = tarfile.TarInfo("local.properties")
+            info.size, info.mode = len(data), 0o644
+            archive.addfile(info, io.BytesIO(data))
+            minfo = tarfile.TarInfo(".qodana-manifest")
+            minfo.size, minfo.mode = len(manifest_data), 0o644
+            archive.addfile(minfo, io.BytesIO(manifest_data))
+    finally:
+        process.stdin.close()
+        status = process.wait()
+    if status:
+        raise RuntimeError("Transferring the current checkout failed.")
 
 
 def inspect(podman, image, root, output, cache_key, module, *, include_tests):
     config = "qodana.yaml" if include_tests else "qodana-unused.yaml"
+    pass_name = "all" if include_tests else "main"
     identifier = uuid.uuid4().hex
     container = f"android-quality-inspections-{identifier}"
-    source = f"{container}-source"
+    source = f"android-quality-inspections-{cache_key}-{pass_name}-project"
     results = f"{container}-results"
     ide = f"{container}-ide"
     report = output / identifier
-    run(*podman, "volume", "create", source, stdout=subprocess.DEVNULL)
+    run(*podman, "volume", "create", "--ignore", source, stdout=subprocess.DEVNULL)
     try:
         transfer_source(podman, image, source, root, output, include_tests=include_tests)
         command = (
-            "git -C /data/project init -q && "
-            "git -C /data/project config core.autocrlf true && "
-            "git -C /data/project fetch -q .qodana-source.bundle HEAD && "
-            "git -C /data/project reset -q --mixed FETCH_HEAD && "
-            "rm /data/project/.qodana-source.bundle && "
+            "rm -rf /data/project/.idea && "
+            "if [ ! -d /data/project/.git ]; then git -C /data/project init -q; fi && "
             f"exec /opt/idea/bin/qodana --config android-tooling/inspections/{config}"
         )
         if module is not None:
@@ -241,7 +251,7 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
             )
         try:
             scan = subprocess.run([
-                *podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
+                *podman, "run", "--name", container, "--memory", "16g", "--cpus", "12",
                 "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
                 "-v", f"android-quality-inspections-{cache_key}-cache:/data/cache",
                 "-v", f"{ide}:/data/cache/idea",
@@ -283,7 +293,7 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
         return 1 if counts["error"] else 0
     finally:
         subprocess.run([*podman, "rm", "--force", container], stdout=subprocess.DEVNULL)
-        subprocess.run([*podman, "volume", "rm", "--force", source, results, ide], stdout=subprocess.DEVNULL)
+        subprocess.run([*podman, "volume", "rm", "--force", results, ide], stdout=subprocess.DEVNULL)
 
 
 def main():

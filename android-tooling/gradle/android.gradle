@@ -17,7 +17,10 @@ android {
             enableUnitTestCoverage = true
         }
     }
-    testOptions { unitTests.includeAndroidResources = true }
+    testOptions {
+        animationsDisabled = true
+        unitTests.includeAndroidResources = true
+    }
     testCoverage { jacocoVersion = rootProject.jacoco.toolVersion }
 }
 tasks.withType(Test).configureEach {

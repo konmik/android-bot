@@ -185,7 +185,7 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 
 tasks.withType<Test>().configureEach {
     maxHeapSize = "2g"
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 10)
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 16)
     systemProperty("org.robolectric.packagesToNotAcquire", "io.mockk,com.zoffl.android.bot.util.Result")
     useJUnitPlatform {
         if (name == "testSlowUnitTest") includeTags("com.zoffl.android.bot.SlowTest")

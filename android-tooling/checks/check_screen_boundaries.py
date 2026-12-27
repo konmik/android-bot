@@ -1,4 +1,5 @@
 import argparse
+from bisect import bisect_right
 import re
 import sys
 
@@ -146,15 +147,17 @@ def check(root, *, module=None):
         path_config = module_configs.get(path.relative_to(root).parts[0], config)
         ui = path_config['uiPackage']
         namespace = path_config['namespace']
-        is_shared_state = package not in screen_packages and any(name.rsplit('.', 1)[-1].endswith('State') for name, _, _ in type_declarations(items, matching, package, imports))
+        file_types = type_declarations(items, matching, package, imports)
+        is_shared_state = package not in screen_packages and any(name.rsplit('.', 1)[-1].endswith('State') for name, _, _ in file_types)
         is_host = any((value == 'NavDisplay' or imports.get(value) == 'androidx.navigation3.ui.NavDisplay') and index + 1 < len(items) and items[index + 1][0] in ('(', '{') for index, (value, _) in enumerate(items))
-        is_activity = any(parent in {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'} for name, parents, _ in type_declarations(items, matching, package, imports) for parent in parents)
+        is_activity = any(parent in {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'} for name, parents, _ in file_types for parent in parents)
         is_root = 'di' in package.split('.') or is_activity
         is_screen = package in screen_packages
         shared_ui = package.startswith(ui) and not (is_screen or is_host or is_root)
-        is_background = any(parent in {'android.app.Service', 'android.content.BroadcastReceiver'} or name.endswith(('Service', 'Repository')) for name, parents, _ in type_declarations(items, matching, package, imports) for parent in (parents or {''}))
+        is_background = any(parent in {'android.app.Service', 'android.content.BroadcastReceiver'} or name.endswith(('Service', 'Repository')) for name, parents, _ in file_types for parent in (parents or {''}))
         is_business = (package == namespace or package.startswith(namespace + '.')) and not (is_screen or is_host or is_root) and (not package.startswith(ui) or is_background)
         reported = set()
+        ignored_starts = [start for start, _ in ignored]
 
         def report(offset, target, message):
             if target not in reported:
@@ -171,13 +174,22 @@ def check(root, *, module=None):
         while index < len(items):
             value, offset = items[index]
             name, end = qualified(items, index)
-            if any(start <= offset < stop for start, stop in ignored):
+            pos = bisect_right(ignored_starts, offset) - 1
+            if pos >= 0 and offset < ignored[pos][1]:
                 index = end
                 continue
             resolved = resolve(name, package, imports, aliases)
-            candidates = [target for target in declarations if resolved == target or resolved.startswith(target + '.')]
-            if candidates:
-                target = max(candidates, key=len)
+            target = None
+            candidate = resolved
+            while candidate:
+                if candidate in declarations:
+                    target = candidate
+                    break
+                dot = candidate.rfind('.')
+                if dot == -1:
+                    break
+                candidate = candidate[:dot]
+            if target is not None:
                 target_package, kind, _ = declarations[target]
                 target_name = target.rsplit('.', 1)[-1]
                 screen_owned = target_package in screen_packages
