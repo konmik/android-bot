@@ -19,6 +19,8 @@ import com.zoffl.android.bot.ui.settings.providers.ProviderSetupViewModel
 import com.zoffl.android.bot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionViewModel
+import com.zoffl.android.bot.ui.settings.schedule.ScheduleHistoryViewModel
+import com.zoffl.android.bot.ui.settings.schedule.ScheduleViewModel
 import com.zoffl.android.bot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.android.bot.ui.settings.search.SearchViewModel
 import com.zoffl.android.bot.ui.settings.searchcatalogue.SearchCatalogueViewModel
@@ -46,6 +48,8 @@ fun viewModelModule() = module {
     viewModelOf(::ProviderSetupViewModel)
     viewModelOf(::ProviderSelectionViewModel)
     viewModelOf(::ProviderEditorViewModel)
+    viewModelOf(::ScheduleViewModel)
+    viewModelOf(::ScheduleHistoryViewModel)
     viewModelOf(::ScreenCredentialViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)

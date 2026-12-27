@@ -133,6 +133,8 @@ class TestAppActions(
     val disk: suspend () -> DiskSnapshot,
     val projectDisk: suspend (String) -> Result<ProjectDiskSnapshot, String>,
     val scheduledTasks: suspend () -> Result<List<ScheduledTask>, String>,
+    val cancelScheduledTask: (suspend (String) -> Result<Unit, String>)?,
+    val deleteScheduledTask: (suspend (String) -> Result<Unit, String>)?,
     val tick: suspend () -> Unit,
     val saveCredential: suspend (CredentialKind, String) -> Result<Unit, String>,
     val removeCredential: suspend () -> Result<Unit, String>,
@@ -242,6 +244,38 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
                 }
             }
         }
+        coEvery { cancel(any()) } coAnswers {
+            val id = firstArg<String>()
+            val result = actions.cancelScheduledTask?.invoke(id) ?: Result.Success(Unit)
+            if (result is Result.Success) {
+                val current = scheduleState.value
+                if (current is ScheduleState.Ready) {
+                    val task = current.tasks[id]
+                    if (task != null) {
+                        val updated = task.copy(
+                            status = "cancelled",
+                            nextRunAt = null,
+                            lastRun = task.lastRun?.let {
+                                if (it.status == "running") it.copy(status = "cancelled") else it
+                            },
+                        )
+                        scheduleState.value = current.copy(tasks = current.tasks + (id to updated))
+                    }
+                }
+            }
+            result
+        }
+        coEvery { delete(any()) } coAnswers {
+            val id = firstArg<String>()
+            val result = actions.deleteScheduledTask?.invoke(id) ?: Result.Success(Unit)
+            if (result is Result.Success) {
+                val current = scheduleState.value
+                if (current is ScheduleState.Ready) {
+                    scheduleState.value = current.copy(tasks = current.tasks - id)
+                }
+            }
+            result
+        }
         coEvery { deleteForDirectory(any()) } returns Result.Success(Unit)
     }
     val store = mockk<ProjectStore> {
@@ -343,6 +377,8 @@ fun TestApp(
         Result.Success(ProjectDiskSnapshot(DiskReading.Used(0L), DiskReading.Used(0L), DiskReading.Used(0L)))
     },
     loadScheduledTasks: suspend () -> Result<List<ScheduledTask>, String> = { Result.Success(emptyList()) },
+    cancelScheduledTask: (suspend (String) -> Result<Unit, String>)? = null,
+    deleteScheduledTask: (suspend (String) -> Result<Unit, String>)? = null,
     saveScreenCredential: suspend (CredentialKind, String) -> Result<Unit, String> = { _, _ -> Result.Failure("No screen credential saver fixture.") },
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
@@ -355,7 +391,7 @@ fun TestApp(
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
         loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject, onDeleteProject,
         onSend, onSendImages, onStop, onClear, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage,
-        loadProjectDisk, loadScheduledTasks, awaitMonitorTick, saveScreenCredential, removeScreenCredential)
+        loadProjectDisk, loadScheduledTasks, cancelScheduledTask, deleteScheduledTask, awaitMonitorTick, saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current
     val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(components, actions, context.applicationContext, search) }
     SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth }

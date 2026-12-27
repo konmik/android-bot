@@ -30,6 +30,8 @@ import com.zoffl.android.bot.ui.settings.providers.ProvidersScreen
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderEditorScreen
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionScreen
 import com.zoffl.android.bot.ui.Destination
+import com.zoffl.android.bot.ui.settings.schedule.ScheduleHistoryScreen
+import com.zoffl.android.bot.ui.settings.schedule.ScheduleScreen
 import com.zoffl.android.bot.ui.settings.search.SearchScreen
 import com.zoffl.android.bot.ui.settings.searchcatalogue.SearchCatalogueScreen
 import com.zoffl.android.bot.ui.settings.searchengine.SearchEngineScreen
@@ -101,6 +103,12 @@ fun SettingsScreen(
                 )
             }
             entry<SettingsDestination.ScreenCredential> { ScreenCredentialScreen() }
+            entry<SettingsDestination.Schedule> { route ->
+                ScheduleScreen(
+                    onOpenHistory = { if (backStack.lastOrNull() == route) navigate(SettingsDestination.ScheduleHistory()) },
+                )
+            }
+            entry<SettingsDestination.ScheduleHistory> { ScheduleHistoryScreen() }
             entry<SettingsDestination.BackupConnection> { route ->
                 BackupConnectionScreen(onBack = { if (backStack.lastOrNull() == route) pop() })
             }

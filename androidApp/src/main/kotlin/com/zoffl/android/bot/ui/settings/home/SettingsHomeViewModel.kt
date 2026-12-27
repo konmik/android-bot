@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.analytics.CoreAppEvent
+import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.settings.BackupConnection
 import com.zoffl.android.bot.gateway.settings.ModelRef
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
@@ -14,6 +15,8 @@ import com.zoffl.android.bot.stateful.backup.ProjectBackupState
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.device.DeviceState
 import com.zoffl.android.bot.stateful.readiness.Readiness
+import com.zoffl.android.bot.stateful.schedule.ScheduleState
+import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.stateful.settings.BackupSettings
 import com.zoffl.android.bot.stateful.settings.BackupSettingsState
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
@@ -37,11 +40,22 @@ sealed interface BackupSectionState {
     ) : BackupSectionState
 }
 
-data class SettingsHomeUiState(
+sealed interface ScheduleSummaryState {
+    data object Loading : ScheduleSummaryState
+    data object Unavailable : ScheduleSummaryState
+    data class Ready(val activeCount: Int) : ScheduleSummaryState
+}
+
+data class ConnectionsSectionState(
     val defaultModelSummary: UiText? = null,
     val deviceConnected: Boolean = false,
-    val backingUp: Boolean = false,
+)
+
+data class SettingsHomeUiState(
+    val connections: ConnectionsSectionState = ConnectionsSectionState(),
+    val schedule: ScheduleSummaryState = ScheduleSummaryState.Loading,
     val backup: BackupSectionState = BackupSectionState.Loading,
+    val backingUp: Boolean = false,
 )
 
 private fun findDisplayModelName(catalog: ProviderCatalog, ref: ModelRef): String {
@@ -112,16 +126,29 @@ private fun backupSectionOf(
     )
 }
 
+private fun isActiveScheduledTask(task: ScheduledTask): Boolean =
+    task.status == "running" || (task.status == "scheduled" && task.nextRunAt != null)
+
+private fun scheduleSummaryOf(schedule: ScheduleState): ScheduleSummaryState = when (schedule) {
+    ScheduleState.Loading -> ScheduleSummaryState.Loading
+    is ScheduleState.Failed -> ScheduleSummaryState.Unavailable
+    is ScheduleState.Ready -> ScheduleSummaryState.Ready(schedule.tasks.values.count(::isActiveScheduledTask))
+}
+
 private fun settingsHomeState(
     provider: ProviderState,
     device: DeviceState,
     settings: BackupSettingsState,
     backup: ProjectBackupState,
+    schedule: ScheduleState,
 ): SettingsHomeUiState = SettingsHomeUiState(
-    defaultModelSummary = defaultModelSummaryOf(provider),
-    deviceConnected = isDeviceConnected(device),
-    backingUp = backup is ProjectBackupState.Running,
+    connections = ConnectionsSectionState(
+        defaultModelSummary = defaultModelSummaryOf(provider),
+        deviceConnected = isDeviceConnected(device),
+    ),
+    schedule = scheduleSummaryOf(schedule),
     backup = backupSectionOf(settings, backup),
+    backingUp = backup is ProjectBackupState.Running,
 )
 
 class SettingsHomeViewModel(
@@ -129,19 +156,36 @@ class SettingsHomeViewModel(
     device: AndroidDeviceControl,
     private val settings: BackupSettings,
     private val backup: ProjectBackup,
+    private val schedules: ScheduleTasks,
     private val analytics: AppAnalytics,
 ) : ViewModel() {
     private val stateful: Stateful<SettingsHomeUiState> = stateful(
         scope = viewModelScope,
-        initial = settingsHomeState(providers.state.value, device.state.value, settings.state.value, backup.state.value),
+        initial = settingsHomeState(
+            providers.state.value,
+            device.state.value,
+            settings.state.value,
+            backup.state.value,
+            schedules.state.value,
+        ),
         reduce = { it },
-        combined = combine(providers.state, device.state, settings.state, backup.state, ::settingsHomeState),
+        combined = combine(
+            providers.state,
+            device.state,
+            settings.state,
+            backup.state,
+            schedules.state,
+            ::settingsHomeState,
+        ),
     )
     val state: StateFlow<SettingsHomeUiState> = stateful.state
 
     init {
         if (settings.state.value is BackupSettingsState.Unloaded) {
             viewModelScope.launch { settings.load().handleFailure { } }
+        }
+        if (schedules.state.value is ScheduleState.Loading) {
+            viewModelScope.launch { schedules.tasks().handleFailure { } }
         }
     }
 

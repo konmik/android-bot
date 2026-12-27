@@ -33,6 +33,12 @@ sealed interface SettingsDestination : SettingsRoute {
     data class ScreenCredential(val id: String = "screen-credential") : SettingsDestination
 
     @Serializable
+    data class Schedule(val id: String = "schedule") : SettingsDestination
+
+    @Serializable
+    data class ScheduleHistory(val id: String = "schedule-history") : SettingsDestination
+
+    @Serializable
     data class BackupConnection(val id: String = "backup-connection") : SettingsDestination
 
     @Serializable

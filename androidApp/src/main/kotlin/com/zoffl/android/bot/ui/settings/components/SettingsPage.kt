@@ -49,6 +49,8 @@ private val fixedDestinationTitles = mapOf(
     SettingsDestination.SearchCatalogue::class to R.string.settings_add_search_engine_title,
     SettingsDestination.DeviceControl::class to R.string.settings_device_control_title,
     SettingsDestination.ScreenCredential::class to R.string.settings_screen_unlock_title,
+    SettingsDestination.Schedule::class to R.string.settings_schedule_title,
+    SettingsDestination.ScheduleHistory::class to R.string.settings_schedule_history_title,
     SettingsDestination.BackupConnection::class to R.string.settings_connection_title,
     SettingsDestination.AppInformation::class to R.string.settings_app_information_title,
     SettingsDestination.DataPolicy::class to R.string.settings_data_policy_title,
@@ -59,6 +61,8 @@ private val ownScrollDestinations = setOf(
     SettingsDestination.DefaultModel::class,
     SettingsDestination.Search::class,
     SettingsDestination.SearchCatalogue::class,
+    SettingsDestination.Schedule::class,
+    SettingsDestination.ScheduleHistory::class,
     SettingsDestination.DataPolicy::class,
     SettingsDestination.Licenses::class,
 )

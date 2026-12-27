@@ -14,6 +14,7 @@ import com.zoffl.android.bot.gateway.monitor.AndroidAppVersion
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.android.bot.gateway.permissions.AppPermissionState
 import com.zoffl.android.bot.gateway.projects.ProjectStore
+import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.search.SearchEngine
 import com.zoffl.android.bot.gateway.search.SearchEngineCatalogue
 import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
@@ -49,6 +50,8 @@ import com.zoffl.android.bot.stateful.projects.ProjectSessionState
 import com.zoffl.android.bot.stateful.projects.ProjectsState
 import com.zoffl.android.bot.stateful.projects.SessionBackupReservation
 import com.zoffl.android.bot.stateful.readiness.SetupReadiness
+import com.zoffl.android.bot.stateful.schedule.ScheduleState
+import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.stateful.search.SearchState
 import com.zoffl.android.bot.stateful.search.StoredWebSearch
 import com.zoffl.android.bot.stateful.settings.BackupSettings
@@ -137,10 +140,21 @@ fun mockProjects(state: StateFlow<ProjectChatsState>): ProjectChats = mockk {
 fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, permissions: AppPermissions = mockPermissions()) =
     MainViewModel(mockProjects(MutableStateFlow(ProjectChatsState(projects.value))), readiness, PermissionGrantWorkflow(permissions, mockDispatchers()))
 
+fun mockSchedules(
+    state: StateFlow<ScheduleState> = MutableStateFlow(ScheduleState.Ready()),
+    load: suspend () -> Result<List<ScheduledTask>, String> = { Result.Success(emptyList()) },
+): ScheduleTasks = mockk {
+    every { this@mockk.state } returns state
+    coEvery { tasks() } coAnswers { load() }
+    coEvery { cancel(any()) } returns Result.Success(Unit)
+    coEvery { delete(any()) } returns Result.Success(Unit)
+}
+
 fun fixtureHome(
     providers: ProviderModelsClient,
     device: StateFlow<DeviceState>,
     settings: BackupSettings,
+    schedules: ScheduleTasks = mockSchedules(),
     lock: ProjectLock = mockk {
         every { reserveBackup() } returns Result.Success(BackupReservation(1L))
         every { releaseBackup(any()) } just Runs
@@ -161,6 +175,7 @@ fun fixtureHome(
     mockDeviceControl(device),
     settings,
     ProjectBackup(settings, lock, sessions, archive, sftp, mockDispatchers(), mockCrashReporter()),
+    schedules,
     mockk(relaxed = true),
 )
 

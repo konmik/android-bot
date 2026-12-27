@@ -10,8 +10,12 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import com.zoffl.android.bot.R
@@ -29,6 +33,7 @@ fun SettingsHomeScreen(
     model: SettingsHomeViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    var launchingBackup by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val backingUp = state.backingUp
     val enabled = !backingUp
@@ -39,7 +44,7 @@ fun SettingsHomeScreen(
         SettingsCategory(stringResource(R.string.settings_home_category_connections), home = true) {
             SettingsRow(
                 stringResource(R.string.settings_providers_title),
-                state.defaultModelSummary?.asString().orEmpty(),
+                state.connections.defaultModelSummary?.asString().orEmpty(),
                 enabled,
                 ImageVector.vectorResource(R.drawable.ic_provider_ai),
                 home = true,
@@ -48,7 +53,7 @@ fun SettingsHomeScreen(
             }
             SettingsRow(
                 stringResource(R.string.settings_device_control_title),
-                stringResource(if (state.deviceConnected) R.string.common_connected else R.string.common_disconnected),
+                stringResource(if (state.connections.deviceConnected) R.string.common_connected else R.string.common_disconnected),
                 enabled,
                 Icons.Outlined.Build,
                 home = true,
@@ -74,12 +79,35 @@ fun SettingsHomeScreen(
                 onNavigate(SettingsDestination.ScreenCredential())
             }
         }
+        SettingsCategory(stringResource(R.string.settings_home_category_automation), home = true) {
+            SettingsRow(
+                stringResource(R.string.settings_schedule_title),
+                scheduleSummaryText(state.schedule),
+                enabled,
+                ImageVector.vectorResource(R.drawable.ic_schedule),
+                home = true,
+            ) {
+                onNavigate(SettingsDestination.Schedule())
+            }
+        }
         SettingsCategory(stringResource(R.string.settings_home_category_backup), home = true, loading = loadedBackup == null) {
             BackupCategoryRows(
                 loadedBackup = loadedBackup,
                 enabled = enabled,
+                launchingBackup = launchingBackup,
                 onConnectionClick = { onNavigate(SettingsDestination.BackupConnection()) },
-                onBackupNow = { scope.launch { model.runBackup() } },
+                onBackupNow = {
+                    if (!launchingBackup) {
+                        launchingBackup = true
+                        scope.launch {
+                            try {
+                                model.runBackup()
+                            } finally {
+                                launchingBackup = false
+                            }
+                        }
+                    }
+                },
             )
         }
         SettingsCategory(stringResource(R.string.settings_home_category_system), home = true) {
@@ -118,6 +146,7 @@ fun SettingsHomeScreen(
 private fun BackupCategoryRows(
     loadedBackup: BackupSectionState.Loaded?,
     enabled: Boolean,
+    launchingBackup: Boolean,
     onConnectionClick: () -> Unit,
     onBackupNow: () -> Unit,
 ) {
@@ -132,7 +161,7 @@ private fun BackupCategoryRows(
     SettingsRow(
         stringResource(R.string.settings_home_back_up_now),
         backupStatusSummaryText(loadedBackup),
-        enabled && loadedBackup != null,
+        enabled && loadedBackup != null && !launchingBackup,
         Icons.Outlined.Refresh,
         home = true,
         onClick = onBackupNow,
@@ -146,3 +175,14 @@ private fun backupHostSummaryText(loadedBackup: BackupSectionState.Loaded?): Str
 @Composable
 private fun backupStatusSummaryText(loadedBackup: BackupSectionState.Loaded?): String =
     loadedBackup?.backupSummary?.asString() ?: stringResource(R.string.settings_home_backup_summary_default)
+
+@Composable
+private fun scheduleSummaryText(schedule: ScheduleSummaryState): String = when (schedule) {
+    ScheduleSummaryState.Loading -> ""
+    ScheduleSummaryState.Unavailable -> stringResource(R.string.settings_home_schedule_unavailable)
+    is ScheduleSummaryState.Ready -> if (schedule.activeCount == 0) {
+        stringResource(R.string.settings_home_schedule_empty)
+    } else {
+        pluralStringResource(R.plurals.settings_home_schedule_active, schedule.activeCount, schedule.activeCount)
+    }
+}

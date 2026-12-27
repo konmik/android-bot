@@ -24,6 +24,7 @@ from source_scope import is_test_source, parse_scope
 
 
 STUDIO_BUILD = "262.10968.63.2623.16689957"
+SCAN_TIMEOUT_SECONDS = 900
 STRATEGY = Path(__file__).resolve().parents[1]
 CONTAINERFILE = STRATEGY / "inspections/Containerfile"
 PODMAN_VERSION = "6.1.4"
@@ -238,14 +239,20 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
                 " --property=ide.unused.symbol.calculation.maxFilesToSearchUsagesIn=1000"
                 " --property=ide.unused.symbol.calculation.maxFilesSizeToSearchUsagesIn=16777216"
             )
-        scan = subprocess.run([
-            *podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
-            "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
-            "-v", f"android-quality-inspections-{cache_key}-cache:/data/cache",
-            "-v", f"{ide}:/data/cache/idea",
-            "-v", f"android-quality-inspections-{cache_key}-sdk:/opt/android-sdk",
-            "-v", f"{results}:/data/results", image, "-lc", command,
-        ])
+        try:
+            scan = subprocess.run([
+                *podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
+                "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
+                "-v", f"android-quality-inspections-{cache_key}-cache:/data/cache",
+                "-v", f"{ide}:/data/cache/idea",
+                "-v", f"android-quality-inspections-{cache_key}-sdk:/opt/android-sdk",
+                "-v", f"{results}:/data/results", image, "-lc", command,
+            ], timeout=SCAN_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                f"Qodana inspection ({config}) timed out after {SCAN_TIMEOUT_SECONDS}s. "
+                "A timeout is a failure, not a pass; investigate and fix the cause immediately."
+            ) from error
         report.mkdir()
         run(*podman, "cp", f"{container}:/data/results/.", str(report))
         print(f"Inspection report ({config}): {report}", flush=True)

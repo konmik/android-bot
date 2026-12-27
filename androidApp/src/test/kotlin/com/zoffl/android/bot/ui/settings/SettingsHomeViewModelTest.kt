@@ -6,6 +6,9 @@ import com.zoffl.android.bot.fixtures.fixtureHome
 import com.zoffl.android.bot.gateway.backup.BackupArchive
 import com.zoffl.android.bot.gateway.backup.BackupArtifact
 import com.zoffl.android.bot.gateway.backup.BackupSftp
+import com.zoffl.android.bot.gateway.schedule.ScheduledTask
+import com.zoffl.android.bot.gateway.schedule.TaskAction
+import com.zoffl.android.bot.gateway.schedule.TaskSchedule
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.BackupConnection
 import com.zoffl.android.bot.gateway.settings.ModelProvider
@@ -14,9 +17,12 @@ import com.zoffl.android.bot.gateway.settings.modelRefOf
 import com.zoffl.android.bot.stateful.device.DeviceControlState
 import com.zoffl.android.bot.stateful.device.DeviceState
 import com.zoffl.android.bot.stateful.readiness.Readiness
+import com.zoffl.android.bot.stateful.schedule.ScheduleState
+import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.stateful.settings.BackupSettings
 import com.zoffl.android.bot.stateful.settings.BackupSettingsState
 import com.zoffl.android.bot.ui.settings.home.BackupSectionState
+import com.zoffl.android.bot.ui.settings.home.ScheduleSummaryState
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import io.mockk.coEvery
@@ -201,8 +207,8 @@ class SettingsHomeViewModelTest {
         providers.state.value = providerFixtureState(catalog)
         device.value = Readiness.Ready(DeviceControlState())
         runCurrent()
-        assertEquals(UiText.Resource(R.string.common_pair_slash, listOf("Model", "Fixture")), model.state.value.defaultModelSummary)
-        assertTrue(model.state.value.deviceConnected)
+        assertEquals(UiText.Resource(R.string.common_pair_slash, listOf("Model", "Fixture")), model.state.value.connections.defaultModelSummary)
+        assertTrue(model.state.value.connections.deviceConnected)
     }
 
     @Test
@@ -278,5 +284,69 @@ class SettingsHomeViewModelTest {
         running.cancel()
         runCurrent()
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun homeTracksScheduleSummaryStates() = test { models ->
+        val scheduleState = MutableStateFlow<ScheduleState>(ScheduleState.Loading)
+        val schedules = mockk<ScheduleTasks> {
+            every { state } returns scheduleState
+            coEvery { tasks() } returns Result.Success(emptyList())
+        }
+        val model = fixtureHome(
+            ProviderScenario().mock,
+            MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            ConnectionScenario().mock,
+            schedules = schedules,
+        )
+        models.put("home", model)
+        assertEquals(ScheduleSummaryState.Loading, model.state.value.schedule)
+        runCurrent()
+        coVerify(exactly = 1) { schedules.tasks() }
+
+        scheduleState.value = ScheduleState.Ready(emptyMap())
+        runCurrent()
+        assertEquals(ScheduleSummaryState.Ready(0), model.state.value.schedule)
+
+        val running = ScheduledTask(
+            id = "run-1",
+            name = "Morning check",
+            schedule = TaskSchedule.At("2030-01-01T08:00:00Z"),
+            action = TaskAction.Pi("Check news"),
+            cwd = "/workspace",
+            generation = "g1",
+            requestId = "r1",
+            status = "running",
+            nextRunAt = null,
+        )
+        val upcoming = ScheduledTask(
+            id = "up-1",
+            name = "Evening digest",
+            schedule = TaskSchedule.Cron("0 18 * * *", "UTC"),
+            action = TaskAction.Pi("Send digest"),
+            cwd = "/workspace",
+            generation = "g2",
+            requestId = "r2",
+            status = "scheduled",
+            nextRunAt = "2030-01-01T18:00:00Z",
+        )
+        val cancelled = ScheduledTask(
+            id = "old-1",
+            name = "Old task",
+            schedule = TaskSchedule.At("2029-01-01T08:00:00Z"),
+            action = TaskAction.Pi("Old"),
+            cwd = "/workspace",
+            generation = "g3",
+            requestId = "r3",
+            status = "cancelled",
+            nextRunAt = null,
+        )
+        scheduleState.value = ScheduleState.Ready(mapOf(running.id to running, upcoming.id to upcoming, cancelled.id to cancelled))
+        runCurrent()
+        assertEquals(ScheduleSummaryState.Ready(2), model.state.value.schedule)
+
+        scheduleState.value = ScheduleState.Failed("Store error")
+        runCurrent()
+        assertEquals(ScheduleSummaryState.Unavailable, model.state.value.schedule)
     }
 }
