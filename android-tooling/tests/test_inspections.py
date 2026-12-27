@@ -215,6 +215,25 @@ class InspectionResultTest(unittest.TestCase):
         self.assertNotIn('Existing error', output)
         self.assertIn('Inspections: 0 errors, 1 warnings, 1 notes.', output)
 
+    def test_scan_timeout_raises_runtime_error_and_cleans_up_container(self):
+        calls = []
+
+        def fake_subprocess_run(command, **kwargs):
+            calls.append((command, kwargs))
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(command, check_inspections.SCAN_TIMEOUT_SECONDS)
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(check_inspections, 'run'), \
+                patch.object(check_inspections, 'transfer_source'), \
+                patch.object(check_inspections.subprocess, 'run', side_effect=fake_subprocess_run):
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                check_inspections.inspect(('podman',), 'image', Path(directory), Path(directory), 'owner', None, include_tests=True)
+        self.assertEqual(check_inspections.SCAN_TIMEOUT_SECONDS, calls[0][1].get('timeout'))
+        self.assertEqual('rm', calls[1][0][1])
+        self.assertEqual('volume', calls[2][0][1])
+
 
 if __name__ == '__main__':
     unittest.main()

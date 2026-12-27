@@ -1,3 +1,5 @@
+import java.time.Duration
+
 def sourceChecks = [
     checkKoinRegistrations: ['check_koin.py', 'Requires constructor references for Koin registrations and direct component dependencies.'],
     checkInspections: ['check_inspections.py', 'Runs Android Studio inspections in Qodana.'],
@@ -24,5 +26,6 @@ ext.sourceCheckTasks = sourceChecks.collect { name, definition ->
         workingDir(rootDir)
         commandLine('python', "android-tooling/checks/${definition[0]}", '--root', rootDir.absolutePath)
         if (moduleDirectory != null) args('--module', moduleDirectory)
+        if (name == 'checkInspections') timeout.set(Duration.ofMinutes(35))
     }
 }
