@@ -51,7 +51,7 @@ class SettingsNavigationTest {
             compose.onNodeWithContentDescription("Settings").performClick()
             compose.onNodeWithContentDescription("Back").assertIsEnabled()
             pressBack()
-            compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+            compose.onNodeWithText("Choose a model").assertIsDisplayed()
             compose.runOnIdle { assertFalse(loaded.isCompleted) }
         } finally { loaded.cancel() }
     }
@@ -88,7 +88,7 @@ class SettingsNavigationTest {
         pressBack()
         compose.onNodeWithText("Connection").assertIsDisplayed()
         pressBack()
-        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model").assertIsDisplayed()
     }
 
     @Test

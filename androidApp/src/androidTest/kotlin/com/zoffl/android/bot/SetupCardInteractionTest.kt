@@ -55,7 +55,7 @@ class SetupCardInteractionTest {
     fun screenCredentialActionOpensItsSettings() {
         var clicks = 0
         compose.setContent { MaterialTheme { ScreenCredentialCard(onSettings = { clicks++ }) } }
-        compose.onNodeWithText("Set up screen unlock").performClick()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction()).performClick()
         assertEquals(1, clicks)
     }
 

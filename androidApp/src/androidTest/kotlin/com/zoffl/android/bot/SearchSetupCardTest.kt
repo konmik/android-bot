@@ -58,7 +58,7 @@ class SearchSetupCardTest {
         open()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
-        compose.onNodeWithText("Choose a default search engine to open chats and projects.").assertIsDisplayed()
+        compose.onNodeWithText("Choose a default search engine so bots can search the web.").assertIsDisplayed()
         compose.onNode(hasText("Set up web search") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithText("Web search").assertIsDisplayed()
         compose.onNodeWithText("No engines added yet").assertIsDisplayed()

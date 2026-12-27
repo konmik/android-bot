@@ -2,6 +2,8 @@ package com.zoffl.android.bot
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,10 +32,10 @@ class GrantPermissionsCardTest {
             providers = Readiness.Loading,
         ))
         compose.setContent { TestApp(components = components, onSend = {}, loadProviders = { awaitCancellation() }) }
-        val permissions = compose.onNodeWithText("Grant permissions").assertIsDisplayed()
-        val device = compose.onNodeWithText("Let ${BuildConfig.APP_NAME} control your phone").assertIsDisplayed()
+        val permissions = compose.onNode(hasText("Grant permissions") and hasClickAction().not()).assertIsDisplayed()
+        val device = compose.onNodeWithText("Let bots control your phone").assertIsDisplayed()
         assertTrue(permissions.fetchSemanticsNode().boundsInRoot.bottom < device.fetchSemanticsNode().boundsInRoot.top)
-        compose.onNodeWithText("Grant").assertIsEnabled()
+        compose.onNode(hasText("Grant permissions") and hasClickAction()).assertIsEnabled()
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
@@ -42,16 +44,16 @@ class GrantPermissionsCardTest {
     @Test fun actualGrantEnablesChatAndRevocationReturnsToThePermissionCard() {
         val components = readyComponents()
         compose.setContent { TestApp(components = components, onSend = {}) }
-        compose.onNodeWithText("Grant permissions").assertIsDisplayed()
+        compose.onNode(hasText("Grant permissions") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
         compose.runOnIdle { components.update { it.copy(permissions = AppPermissionState(emptyList())) } }
-        compose.onNodeWithText("Grant permissions").assertDoesNotExist()
+        compose.onNode(hasText("Grant permissions") and hasClickAction()).assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertIsDisplayed()
         compose.onNodeWithText("Open chat").performClick()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle { components.update { it.copy(permissions = AppPermissionState(listOf(AppPermission.Microphone))) } }
-        compose.onNodeWithText("Grant permissions").assertIsDisplayed()
+        compose.onNode(hasText("Grant permissions") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
     }
@@ -64,7 +66,7 @@ class GrantPermissionsCardTest {
             TestApp(components = components, onSend = {}, initialDestination = Destination.Chat(project.folder),
                 onSelectProject = { selections++; Result.Success(Unit) })
         }
-        compose.onNodeWithText("Grant permissions").assertIsDisplayed()
+        compose.onNode(hasText("Grant permissions") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, selections) }
         compose.runOnIdle { components.update { it.copy(permissions = AppPermissionState(emptyList())) } }

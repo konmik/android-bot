@@ -48,10 +48,10 @@ class ModelSetupTest {
         compose.onNodeWithText("Set up model").performClick()
         compose.onNodeWithText("Providers and models").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model").assertIsDisplayed()
         compose.onNodeWithText("Set up model").performClick()
         pressBack()
-        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model").assertIsDisplayed()
     }
 
     @Test
@@ -80,7 +80,7 @@ class ModelSetupTest {
         }
         for (candidate in blocked) {
             compose.runOnIdle { catalog = candidate }
-            compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+            compose.onNodeWithText("Choose a model").assertIsDisplayed()
             compose.onNodeWithText("Set up model").assertIsDisplayed()
             compose.onNodeWithText("Open chat").assertDoesNotExist()
             compose.onNodeWithText("Existing project").assertDoesNotExist()
@@ -106,7 +106,7 @@ class ModelSetupTest {
                 },
             )
         }
-        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Choose a model").assertDoesNotExist()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
     }
@@ -144,7 +144,7 @@ class ModelSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Test model").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Choose a model").assertDoesNotExist()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, selections) }
@@ -179,7 +179,7 @@ class ModelSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Choose a model").assertDoesNotExist()
     }
 
     @Test
@@ -228,7 +228,7 @@ class ModelSetupTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { startup.complete(ProviderCatalog()) }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Choose a model").assertDoesNotExist()
     }
 
     @Test
@@ -247,10 +247,10 @@ class ModelSetupTest {
         compose.runOnIdle {
             published = ready.copy(providers = ready.providers.map { it.copy(configured = false) })
         }
-        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model").assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.runOnIdle { startup.complete(ready) }
-        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model").assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
     }
 
@@ -298,7 +298,7 @@ class ModelSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Choose a model").assertDoesNotExist()
         compose.runOnIdle { published = updated }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
@@ -308,7 +308,7 @@ class ModelSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Choose a model").assertDoesNotExist()
     }
 
     @Test
@@ -344,7 +344,7 @@ class ModelSetupTest {
             catalog = catalog.copy(providers = catalog.providers.map { it.copy(configured = false) })
         }
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
     }
