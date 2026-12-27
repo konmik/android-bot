@@ -43,17 +43,35 @@ def prepareReleaseConfiguration = tasks.register('prepareReleaseConfiguration', 
     outputs.dir generatedRuntime.map { it.dir('release/assets') }
 }
 
+def prepareBaseAssets = tasks.register('prepareBaseAssets', Sync) {
+    dependsOn prepareEnvironment
+    from(generatedEnvironment.map { it.dir('assets') }) {
+        exclude 'runtime/environment/**'
+    }
+    into layout.buildDirectory.dir('generated/base-assets')
+}
+
+def prepareDebugRuntimeAssets = tasks.register('prepareDebugRuntimeAssets', Sync) {
+    dependsOn prepareEnvironment
+    from(generatedEnvironment.map { it.dir('assets') }) {
+        include 'runtime/environment/**'
+    }
+    into layout.buildDirectory.dir('generated/debug-runtime-assets')
+}
+
 android {
     sourceSets {
         main {
-            assets.srcDir generatedEnvironment.get().dir('assets').asFile
+            assets.srcDir layout.buildDirectory.dir('generated/base-assets').get().asFile
             jniLibs.srcDir generatedEnvironment.get().dir('jniLibs').asFile
         }
         debug {
             assets.srcDir generatedRuntime.get().dir('debug/assets').asFile
+            assets.srcDir layout.buildDirectory.dir('generated/debug-runtime-assets').get().asFile
         }
         slow {
             assets.srcDir generatedRuntime.get().dir('debug/assets').asFile
+            assets.srcDir layout.buildDirectory.dir('generated/debug-runtime-assets').get().asFile
         }
         release {
             assets.srcDir generatedRuntime.get().dir('release/assets').asFile
@@ -68,11 +86,11 @@ android {
 }
 
 tasks.named('preBuild') {
-    dependsOn prepareEnvironment
+    dependsOn prepareEnvironment, prepareBaseAssets
 }
 
 tasks.matching { it.name in ['preDebugBuild', 'preSlowBuild'] }.configureEach {
-    dependsOn prepareConfiguration
+    dependsOn prepareConfiguration, prepareDebugRuntimeAssets
 }
 
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
