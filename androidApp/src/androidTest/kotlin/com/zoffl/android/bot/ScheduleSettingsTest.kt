@@ -1,5 +1,7 @@
 package com.zoffl.android.bot
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -13,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.android.bot.TestApp as App
+import com.zoffl.android.bot.gateway.permissions.AppPermission
+import com.zoffl.android.bot.gateway.permissions.AppPermissionState
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.TaskRun
@@ -24,7 +28,10 @@ import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectsState
 import com.zoffl.android.bot.ui.Destination
 import com.zoffl.android.bot.ui.settings.SettingsDestination
+import com.zoffl.android.bot.ui.settings.schedule.ScheduleCadence
+import com.zoffl.android.bot.ui.settings.schedule.formatCadenceText
 import com.zoffl.android.bot.util.Result
+import java.time.Instant
 import org.junit.Rule
 import org.junit.Test
 
@@ -133,5 +140,177 @@ class ScheduleSettingsTest {
 
         pressBack()
         compose.onNodeWithText("Morning briefing").assertIsDisplayed()
+    }
+
+    @Test
+    fun scheduleScreenHandlesDeleteDismissErrorsAndPermissionBanner() {
+        var failDelete = true
+        compose.setContent {
+            App(
+                components = rememberComponents(
+                    TestComponentState(
+                        chat = ChatState.Ready(),
+                        permissions = AppPermissionState(missing = listOf(AppPermission.ExactAlarms)),
+                    ),
+                ),
+                onSend = {},
+                loadScheduledTasks = { Result.Success(listOf(upcomingShellTask)) },
+                cancelScheduledTask = { Result.Failure("boom") },
+                deleteScheduledTask = {
+                    if (failDelete) Result.Failure("boom") else Result.Success(Unit)
+                },
+                initialDestination = Destination.Settings(SettingsDestination.Schedule()),
+            )
+        }
+
+        compose.onAllNodesWithText("Allow exact alarms").onFirst().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Show details for Sync notes").performClick()
+
+        compose.onNodeWithText("Cancel schedule").performClick()
+        compose.onNode(hasText("Cancel schedule") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Could not cancel the scheduled task.").assertIsDisplayed()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Cancel schedule?").assertDoesNotExist()
+
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete task?").assertIsDisplayed()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Delete task?").assertDoesNotExist()
+
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Could not delete the scheduled task.").assertIsDisplayed()
+
+        failDelete = false
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Sync notes").assertDoesNotExist()
+        compose.onNodeWithText("No active scheduled tasks").assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyScheduleAndHistoryShowEmptyStates() {
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
+                onSend = {},
+                loadScheduledTasks = { Result.Success(emptyList()) },
+                initialDestination = Destination.Settings(SettingsDestination.Schedule()),
+            )
+        }
+
+        compose.onNodeWithText("No active scheduled tasks").assertIsDisplayed()
+        compose.onNodeWithText("No past tasks or runs").assertIsDisplayed()
+        compose.onNodeWithText("History").performClick()
+        compose.onNodeWithText("No past tasks or runs yet").assertIsDisplayed()
+    }
+
+    @Test
+    fun scheduleHistorySummaryAndScreenSupportPastOnlyAndRunsOnly() {
+        val pastWithoutRun = ScheduledTask(
+            id = "past-only",
+            name = "Old reminder",
+            schedule = TaskSchedule.At("2030-05-01T08:00:00Z"),
+            action = TaskAction.Pi("Remind me"),
+            cwd = "/workspace",
+            generation = "g1",
+            requestId = "r1",
+            status = "cancelled",
+            nextRunAt = null,
+            lastRun = null,
+        )
+        val tasks = listOf(pastWithoutRun)
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
+                onSend = {},
+                loadScheduledTasks = { Result.Success(tasks) },
+                initialDestination = Destination.Settings(SettingsDestination.Schedule()),
+            )
+        }
+
+        compose.onNodeWithText("1 past task").assertIsDisplayed()
+        compose.onNodeWithText("History").performClick()
+        compose.onNodeWithText("Past tasks").assertIsDisplayed()
+        compose.onNodeWithText("Recent runs").assertDoesNotExist()
+    }
+
+    @Test
+    fun scheduleHistorySummaryAndScreenSupportRunsOnly() {
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
+                onSend = {},
+                loadScheduledTasks = { Result.Success(listOf(runningTask)) },
+                initialDestination = Destination.Settings(SettingsDestination.Schedule()),
+            )
+        }
+
+        compose.onNodeWithText("1 recent run").assertIsDisplayed()
+        compose.onNodeWithText("History").performClick()
+        compose.onNodeWithText("Past tasks").assertDoesNotExist()
+        compose.onNodeWithText("Recent runs").assertIsDisplayed()
+    }
+
+    @Test
+    fun unavailableScheduleAndHistoryRecoverOnRetry() {
+        var failSchedule = true
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
+                onSend = {},
+                loadScheduledTasks = {
+                    if (failSchedule) Result.Failure("unavailable") else Result.Success(listOf(upcomingShellTask))
+                },
+                initialDestination = Destination.Settings(SettingsDestination.Schedule()),
+            )
+        }
+
+        compose.onNodeWithText("Could not load scheduled tasks.").assertIsDisplayed()
+        failSchedule = false
+        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithText("Sync notes").assertIsDisplayed()
+    }
+
+    @Test
+    fun unavailableHistoryRecoversOnRetry() {
+        var failHistory = true
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
+                onSend = {},
+                loadScheduledTasks = {
+                    if (failHistory) Result.Failure("unavailable") else Result.Success(listOf(pastTask))
+                },
+                initialDestination = Destination.Settings(SettingsDestination.ScheduleHistory()),
+            )
+        }
+
+        compose.onNodeWithText("Could not load scheduled tasks.").assertIsDisplayed()
+        failHistory = false
+        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithText("Past tasks").assertIsDisplayed()
+    }
+
+    @Test
+    fun formatCadenceTextRendersAllVariants() {
+        compose.setContent {
+            Column {
+                Text(formatCadenceText(ScheduleCadence.OneTime(Instant.parse("2030-06-01T08:00:00Z"))))
+                Text(formatCadenceText(ScheduleCadence.OneTime(null)))
+                Text(formatCadenceText(ScheduleCadence.EveryMinutes(5)))
+                Text(formatCadenceText(ScheduleCadence.Hourly(7)))
+                Text(formatCadenceText(ScheduleCadence.Daily(9, 15)))
+                Text(formatCadenceText(ScheduleCadence.Weekdays(10, 30)))
+                Text(formatCadenceText(ScheduleCadence.Repeating))
+            }
+        }
+
+        compose.onNodeWithText("One time,", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("One time").assertIsDisplayed()
+        compose.onNodeWithText("Every 5 minutes").assertIsDisplayed()
+        compose.onNodeWithText("Every hour at :07").assertIsDisplayed()
+        compose.onNodeWithText("Every day at 09:15").assertIsDisplayed()
+        compose.onNodeWithText("Weekdays at 10:30").assertIsDisplayed()
+        compose.onNodeWithText("Repeating").assertIsDisplayed()
     }
 }

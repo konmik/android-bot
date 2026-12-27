@@ -24,6 +24,9 @@ import com.zoffl.android.bot.ui.settings.schedule.ScheduleScreenState
 import com.zoffl.android.bot.ui.settings.schedule.ScheduleTaskStatus
 import com.zoffl.android.bot.ui.settings.schedule.ScheduleViewModel
 import com.zoffl.android.bot.ui.settings.schedule.parseScheduleCadence
+import com.zoffl.android.bot.ui.settings.schedule.scheduleRunSummaryOf
+import com.zoffl.android.bot.ui.settings.schedule.scheduleTaskStatusOf
+import com.zoffl.android.bot.ui.settings.schedule.scheduleTaskTitleOf
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import io.mockk.coEvery
@@ -75,16 +78,60 @@ class ScheduleViewModelsTest {
             parseScheduleCadence(TaskSchedule.At("2030-05-01T09:30:00Z")),
         )
         assertEquals(
+            ScheduleCadence.OneTime(null),
+            parseScheduleCadence(TaskSchedule.At("not-a-timestamp")),
+        )
+        assertEquals(
             ScheduleCadence.EveryMinutes(15),
             parseScheduleCadence(TaskSchedule.Cron("*/15 * * * *", "America/New_York")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("*/0 * * * *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("*/60 * * * *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("*/abc * * * *", "UTC")),
         )
         assertEquals(
             ScheduleCadence.Hourly(5),
             parseScheduleCadence(TaskSchedule.Cron("5 * * * *", "UTC")),
         )
         assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("60 * * * *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("-1 * * * *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("abc * * * *", "UTC")),
+        )
+        assertEquals(
             ScheduleCadence.Daily(8, 30),
             parseScheduleCadence(TaskSchedule.Cron("30 8 * * *", "Europe/Berlin")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("60 8 * * *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("30 24 * * *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("bad 8 * * *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("30 bad * * *", "UTC")),
         )
         assertEquals(
             ScheduleCadence.Weekdays(9, 0),
@@ -92,8 +139,76 @@ class ScheduleViewModelsTest {
         )
         assertEquals(
             ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("60 9 * * 1-5", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("0 24 * * 1-5", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
             parseScheduleCadence(TaskSchedule.Cron("0 9 1 * *", "UTC")),
         )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("0 9 * 1 *", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("0 9 * * 0", "UTC")),
+        )
+        assertEquals(
+            ScheduleCadence.Repeating,
+            parseScheduleCadence(TaskSchedule.Cron("0 9 * *", "UTC")),
+        )
+    }
+
+    @Test
+    fun mapsDefaultTitlesTaskStatusesAndRunSummaries() {
+        fun taskWith(name: String?, action: TaskAction) = ScheduledTask(
+            id = "id",
+            name = name,
+            schedule = TaskSchedule.At("2030-05-01T09:00:00Z"),
+            action = action,
+            cwd = "/workspace",
+            generation = "g1",
+            requestId = "r1",
+            status = "scheduled",
+            nextRunAt = "2030-05-01T09:00:00Z",
+        )
+
+        assertEquals(
+            UiText.Literal("Check inbox"),
+            scheduleTaskTitleOf(taskWith(null, TaskAction.Pi("  Check inbox  "))),
+        )
+        assertEquals(
+            UiText.Resource(R.string.schedule_action_command_title),
+            scheduleTaskTitleOf(taskWith("   ", TaskAction.Pi("   "))),
+        )
+        assertEquals(
+            UiText.Resource(R.string.schedule_action_command_title),
+            scheduleTaskTitleOf(taskWith(null, TaskAction.Shell("echo hi"))),
+        )
+        assertEquals(
+            UiText.Resource(R.string.schedule_action_app_title),
+            scheduleTaskTitleOf(taskWith(null, TaskAction.AndroidIntent(IntentLaunchSpec(action = "android.intent.action.VIEW")))),
+        )
+
+        assertEquals(ScheduleTaskStatus.Running, scheduleTaskStatusOf("running"))
+        assertEquals(ScheduleTaskStatus.Scheduled, scheduleTaskStatusOf("scheduled"))
+        assertEquals(ScheduleTaskStatus.Failed, scheduleTaskStatusOf("failed"))
+        assertEquals(ScheduleTaskStatus.Completed, scheduleTaskStatusOf("completed"))
+        assertEquals(ScheduleTaskStatus.Interrupted, scheduleTaskStatusOf("interrupted"))
+        assertEquals(ScheduleTaskStatus.Cancelled, scheduleTaskStatusOf("cancelled"))
+        assertEquals(ScheduleTaskStatus.Completed, scheduleTaskStatusOf("unknown"))
+
+        assertEquals(UiText.Resource(R.string.schedule_run_running_summary), scheduleRunSummaryOf("running"))
+        assertEquals(UiText.Resource(R.string.schedule_run_completed_summary), scheduleRunSummaryOf("scheduled"))
+        assertEquals(UiText.Resource(R.string.schedule_run_failed_summary), scheduleRunSummaryOf("failed"))
+        assertEquals(UiText.Resource(R.string.schedule_run_completed_summary), scheduleRunSummaryOf("completed"))
+        assertEquals(UiText.Resource(R.string.schedule_run_interrupted_summary), scheduleRunSummaryOf("interrupted"))
+        assertEquals(UiText.Resource(R.string.schedule_run_cancelled_summary), scheduleRunSummaryOf("cancelled"))
+        assertEquals(UiText.Resource(R.string.schedule_run_completed_summary), scheduleRunSummaryOf("unknown"))
     }
 
     @Test

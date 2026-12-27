@@ -94,21 +94,32 @@ fun formatScheduleInstantText(instant: Instant): String {
 }
 
 @Composable
-fun formatCadenceText(cadence: ScheduleCadence): String {
+fun formatCadenceText(cadence: ScheduleCadence): String = when (cadence) {
+    is ScheduleCadence.OneTime -> formatOneTimeCadence(cadence.runAt)
+    is ScheduleCadence.EveryMinutes -> pluralStringResource(
+        R.plurals.schedule_cadence_every_minutes,
+        cadence.minutes,
+        cadence.minutes,
+    )
+    is ScheduleCadence.Hourly -> formatHourlyCadence(cadence.minute)
+    else -> formatClockOrRepeatingCadence(cadence)
+}
+
+@Composable
+private fun formatOneTimeCadence(runAt: Instant?): String = runAt?.let {
+    stringResource(R.string.schedule_cadence_one_time_at, formatScheduleInstantText(it))
+} ?: stringResource(R.string.schedule_cadence_one_time)
+
+@Composable
+private fun formatHourlyCadence(minute: Int): String {
+    val locale = LocalLocale.current.platformLocale
+    return stringResource(R.string.schedule_cadence_hourly, "%02d".format(locale, minute))
+}
+
+@Composable
+private fun formatClockOrRepeatingCadence(cadence: ScheduleCadence): String {
     val locale = LocalLocale.current.platformLocale
     return when (cadence) {
-        is ScheduleCadence.OneTime -> cadence.runAt?.let {
-            stringResource(R.string.schedule_cadence_one_time_at, formatScheduleInstantText(it))
-        } ?: stringResource(R.string.schedule_cadence_one_time)
-        is ScheduleCadence.EveryMinutes -> pluralStringResource(
-            R.plurals.schedule_cadence_every_minutes,
-            cadence.minutes,
-            cadence.minutes,
-        )
-        is ScheduleCadence.Hourly -> stringResource(
-            R.string.schedule_cadence_hourly,
-            "%02d".format(locale, cadence.minute),
-        )
         is ScheduleCadence.Daily -> stringResource(
             R.string.schedule_cadence_daily,
             formatTimeOfDay(cadence.hour, cadence.minute, locale),
@@ -117,7 +128,7 @@ fun formatCadenceText(cadence: ScheduleCadence): String {
             R.string.schedule_cadence_weekdays,
             formatTimeOfDay(cadence.hour, cadence.minute, locale),
         )
-        ScheduleCadence.Repeating -> stringResource(R.string.schedule_cadence_repeating)
+        else -> stringResource(R.string.schedule_cadence_repeating)
     }
 }
 

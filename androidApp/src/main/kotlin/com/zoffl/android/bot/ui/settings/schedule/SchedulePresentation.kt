@@ -104,25 +104,27 @@ private fun parseWeekdaysCron(minutePart: String, hourPart: String): ScheduleCad
 private fun parseBoundedInt(value: String, min: Int, max: Int): Int? =
     value.toIntOrNull()?.takeIf { it in min..max }
 
-fun scheduleTaskStatusOf(status: String): ScheduleTaskStatus = when (status) {
-    "running" -> ScheduleTaskStatus.Running
-    "scheduled" -> ScheduleTaskStatus.Scheduled
-    "failed" -> ScheduleTaskStatus.Failed
-    "completed" -> ScheduleTaskStatus.Completed
-    "interrupted" -> ScheduleTaskStatus.Interrupted
-    "cancelled" -> ScheduleTaskStatus.Cancelled
-    else -> ScheduleTaskStatus.Completed
-}
-
-fun scheduleRunSummaryOf(status: String): UiText = UiText.Resource(
-    when (status) {
-        "failed" -> R.string.schedule_run_failed_summary
-        "interrupted" -> R.string.schedule_run_interrupted_summary
-        "running" -> R.string.schedule_run_running_summary
-        "cancelled" -> R.string.schedule_run_cancelled_summary
-        else -> R.string.schedule_run_completed_summary
-    },
+private val taskStatusByKey = mapOf(
+    "running" to ScheduleTaskStatus.Running,
+    "scheduled" to ScheduleTaskStatus.Scheduled,
+    "failed" to ScheduleTaskStatus.Failed,
+    "completed" to ScheduleTaskStatus.Completed,
+    "interrupted" to ScheduleTaskStatus.Interrupted,
+    "cancelled" to ScheduleTaskStatus.Cancelled,
 )
+
+private val runSummaryByKey = mapOf(
+    "failed" to R.string.schedule_run_failed_summary,
+    "interrupted" to R.string.schedule_run_interrupted_summary,
+    "running" to R.string.schedule_run_running_summary,
+    "cancelled" to R.string.schedule_run_cancelled_summary,
+)
+
+fun scheduleTaskStatusOf(status: String): ScheduleTaskStatus =
+    taskStatusByKey[status] ?: ScheduleTaskStatus.Completed
+
+fun scheduleRunSummaryOf(status: String): UiText =
+    UiText.Resource(runSummaryByKey[status] ?: R.string.schedule_run_completed_summary)
 
 fun scheduleTaskTitleOf(task: ScheduledTask): UiText {
     val trimmedName = task.name?.trim().orEmpty()
