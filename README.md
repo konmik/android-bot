@@ -1,40 +1,25 @@
-This is an Android app built with Kotlin and Compose.
+# Ultimate Android Bot
+
+An AI assistant and automation bot for Android. Connect your own AI model provider, create bots for different tasks, search the web, schedule background runs, and let bots use apps on your phone.
 
 https://github.com/user-attachments/assets/446fa167-6322-45d9-80eb-b1bf2fff3da8
 
-### Install runtime dependencies
+## Download
 
-Install Git, Python 3.12 or newer, Node.js 22.19 or newer, pnpm 12.15.0. Run from the repository root:
+Get the latest APK from [GitHub Releases](https://github.com/konmik/myprivatebot/releases/latest).
 
-```powershell
-.\install.ps1
-```
+- Requires **Android 14 or newer**.
+- Download the **arm64-v8a** APK for most Android phones (use **x86_64** for Windows emulators).
+- Allow installing apps from your browser or file manager when Android prompts you.
 
-The installer uses the pinned Pi revision from `C:\external\pi`, cloning the repository there if it is missing. Use `-PiSource <directory>` to select another checkout. Pi runs from its TypeScript sources.
+## Features
 
-Published Android packages provide PRoot and its libraries. The installer downloads the pinned Node.js Linux image and Debian file-tool packages. It installs JavaScript dependencies from the tracked pnpm lockfile. Downloads and the acquisition receipt stay under `build/dependencies`. Gradle assembles runtime assets under `androidApp/build/generated/environment`.
+- **Bring your own AI model**: Connect OpenAI, DeepSeek, or other supported providers with your account or API key.
+- **Bots and projects**: Create separate bots with their own working folders, files, and instructions.
+- **Phone control**: Pair local Android debugging to let bots open apps, tap, swipe, and type for you (runs on a virtual screen by default so your main screen stays uninterrupted).
+- **Web search**: Connect your preferred search engine so bots can look up current information.
+- **Scheduled tasks**: Run one-time or repeating prompts, commands, and app actions in the background, with notifications.
 
-The app uses the pinned model catalog. Before building a debug APK, set `MODEL_API_DEV_KEY` in the ignored root `.env` file.
+## Privacy
 
-### Running the app
-
-Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:
-
-- Android app: `./gradlew :androidApp:assembleDebug`
-
-### Running tests
-
-Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
-
-- Local tests: `./gradlew :androidApp:testDebugUnitTest`
-- Android device tests: `./gradlew :androidApp:connectedDebugAndroidTest`
-
-Run the runtime tests from the repository root:
-
-```powershell
-node --test "tests/runtime/*.test.mjs"
-```
-
-### Release
-
-- `scripts/release/prepare_github_release.py`: Prepares GitHub releases.
+There are no developer servers, no ads, and no app accounts. Your chats, files, and credentials stay on your phone and leave only for the AI, search, or backup services you configure. Basic usage metrics and crash reports are sent to Google Firebase with advertising IDs disabled and without prompts, messages, files, or credentials. Full details are available inside the app under Settings > Data policy.
