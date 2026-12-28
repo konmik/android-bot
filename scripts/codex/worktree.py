@@ -20,14 +20,15 @@ def main():
     source = Path(listing.split("\0", 1)[0].removeprefix("worktree "))
     if root.samefile(source):
         raise ValueError("Run this script in a linked worktree")
-    paths = (Path("build/dependencies"), Path("local.properties"), Path(".env"))
+    dir_paths = (Path("build/dependencies"), Path("tasks"))
+    paths = dir_paths + (Path("local.properties"), Path(".env"))
     links = []
     for relative in paths:
         target = root / relative
         original = source / relative
         present = os.path.lexists(target)
         if present:
-            if relative == paths[0]:
+            if relative in dir_paths:
                 linked = (
                     target.is_junction() or target.is_symlink()
                 ) and target.resolve() == original.resolve()
