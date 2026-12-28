@@ -1,5 +1,7 @@
 This is an Android app built with Kotlin and Compose.
 
+https://github.com/user-attachments/assets/446fa167-6322-45d9-80eb-b1bf2fff3da8
+
 ### Install runtime dependencies
 
 Install Git, Python 3.12 or newer, Node.js 22.19 or newer, pnpm 12.15.0. Run from the repository root:
