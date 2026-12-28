@@ -6,7 +6,7 @@ https://github.com/user-attachments/assets/446fa167-6322-45d9-80eb-b1bf2fff3da8
 
 ## Download
 
-Get the latest APK from [GitHub Releases](https://github.com/konmik/myprivatebot/releases/latest).
+Get the latest APK from [GitHub Releases](https://github.com/konmik/android-bot/releases/latest).
 
 - Requires **Android 14 or newer**.
 - Download the **arm64-v8a** APK for most Android phones (use **x86_64** for Windows emulators).
