@@ -694,10 +694,15 @@ test("logout_provider removes stored credentials and updates catalog", async () 
     };
     const before = await worker.command("get_catalog");
     assert.equal(before.data.providers[0].removable, true);
+    assert.equal(before.data.providers[0].status, "API key saved");
     const after = await worker.command("logout_provider", { provider: "native" });
     assert.equal(after.success, true);
     assert.deepEqual(removed, ["native"]);
     assert.equal(after.data.providers[0].configured, false);
     assert.equal(after.data.providers[0].removable, false);
+    assert.equal(after.data.providers[0].status, null);
+    worker.state.runtime.getProviderAuthStatus = () => ({ configured: true, source: "env", label: "DEEPSEEK_API_KEY" });
+    const envCatalog = await worker.command("get_catalog");
+    assert.equal(envCatalog.data.providers[0].status, "Environment key");
   } finally { await worker.close(); }
 });

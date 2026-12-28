@@ -258,6 +258,7 @@ class SettingsProviderAuthTest {
         compose.runOnIdle { assertEquals(null, requested) }
         compose.onNodeWithText("OpenAI API key").performClick()
         compose.onNodeWithText("Enter OpenAI API key").assertIsDisplayed()
+        compose.onNodeWithText("API key").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.runOnIdle { assertEquals("openai" to "api_key", requested) }
         compose.onNodeWithText("Cancel").performClick()

@@ -286,12 +286,18 @@ private fun ActiveProviderAuthPromptSection(
     onChooseOption: (String) -> Unit,
 ) {
     if (promptState == null) return
+    val label = if (promptState.prompt is AuthPrompt.Input && promptState.prompt.kind == AuthInputKind.Secret) {
+        stringResource(R.string.common_api_key)
+    } else {
+        stringResource(R.string.provider_auth_response_label)
+    }
     ProviderAuthPrompt(
         prompt = promptState.prompt,
         answer = response,
         onEdit = onEditResponse,
         onSubmit = onSubmitResponse,
         onChoose = onChooseOption,
+        label = label,
         enabled = enabled && !promptState.submitting,
     )
 }

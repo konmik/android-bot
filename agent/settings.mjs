@@ -1,6 +1,20 @@
 import { AuthenticationAttempt } from "./redact.mjs";
 import { createModelRuntime, defaultModel, defaultModelEffort, initializeDefaultModel, setDefaultModel, setModelEffort } from "./models.mjs";
 
+function formatAuthStatus(status, activeMethod) {
+  if (!status?.configured) return null;
+  if (status.source === "env" || (typeof status.label === "string" && /^[A-Z][A-Z0-9_]+$/.test(status.label))) {
+    return "Environment key";
+  }
+  if (typeof status.label === "string" && status.label.trim() && status.label !== "stored") {
+    return status.label;
+  }
+  if (status.source === "stored") {
+    return activeMethod === "oauth" ? "Signed in" : "API key saved";
+  }
+  return "Configured";
+}
+
 export async function catalog(runtime, settings, resolveModelScopeWithDiagnostics, thinking, query = {}, context = {}) {
   const { scopedModels, diagnostics } = await resolveModelScopeWithDiagnostics(settings.getEnabledModels() ?? [], runtime);
   const available = runtime.getAvailableSnapshot();
@@ -16,7 +30,7 @@ export async function catalog(runtime, settings, resolveModelScopeWithDiagnostic
   const providers = runtime.getProviders().map(provider => {
     const status = runtime.getProviderAuthStatus(provider.id);
     const activeMethod = status.configured ? runtime.isUsingOAuth(provider.id) ? "oauth" : "api_key" : undefined;
-    const statusText = typeof status.label === "string" ? status.label : typeof status.source === "string" ? status.source : null;
+    const statusText = formatAuthStatus(status, activeMethod);
     const methods = [["apiKey", "api_key"], ["oauth", "oauth"]].flatMap(([key, id]) => {
       const method = provider.auth?.[key];
       return method ? [{ id, name: id === "oauth" ? method.loginLabel ?? method.name : method.name, status: activeMethod === id ? statusText ?? "Configured" : "Not configured", interactive: !!method.login, configured: activeMethod === id }] : [];
