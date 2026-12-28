@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createSettingsSession } from "../../scripts/runtime/environment/settings.mjs";
+import { createSettingsSession } from "../../agent/settings.mjs";
 
 function deferred() {
   let resolve;

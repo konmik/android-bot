@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const sourceUrl = new URL("../../../scripts/runtime/environment/host.mjs", import.meta.url);
+const sourceUrl = new URL("../../../agent/host.mjs", import.meta.url);
 const checker = fileURLToPath(new URL("./check.mjs", import.meta.url));
 const original = await readFile(sourceUrl);
 const source = original.toString("utf8");

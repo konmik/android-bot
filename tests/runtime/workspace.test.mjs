@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { prepareWorkspace } from "../../scripts/runtime/environment/workspace.mjs";
+import { prepareWorkspace } from "../../agent/workspace.mjs";
 
 const bundledInstructions = new URL("../../agent/workspace/AGENTS.md", import.meta.url);
 

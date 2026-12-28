@@ -22,9 +22,8 @@ def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     inputs.file(environmentManifest).optional()
     inputs.files dependencyInputs
     inputs.file new File(scriptRoot, 'bundle_runtime.mjs')
-    inputs.files fileTree(dir: new File(scriptRoot, 'dependencies'), includes: ['*.json', '*.yaml'])
-    inputs.dir rootProject.file('scripts/runtime/environment')
-    inputs.dir rootProject.file('agent')
+    inputs.files fileTree(dir: rootProject.file('agent/dependencies'), includes: ['*.json', '*.yaml'])
+    inputs.files fileTree(dir: rootProject.file('agent'), excludes: ['dependencies/**'])
     outputs.dir generatedEnvironment.map { it.dir('jniLibs') }
     outputs.dir generatedEnvironment.map { it.dir('assets') }
 }

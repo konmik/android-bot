@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SETUP = ROOT / "scripts/install"
+DEPENDENCIES = ROOT / "agent/dependencies"
 CACHE = ROOT / "build/dependencies"
 DEPENDENCY_FILES = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 
@@ -79,7 +80,7 @@ def host_tools_complete(install):
 
 
 def dependencies():
-    inputs = {name: digest(SETUP / "dependencies" / name) for name in DEPENDENCY_FILES}
+    inputs = {name: digest(DEPENDENCIES / name) for name in DEPENDENCY_FILES}
     inputs["acquire_environment.py"] = digest(Path(__file__))
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
     install = CACHE / "dependencies" / key
@@ -91,7 +92,7 @@ def dependencies():
         if digest(target) == previous["sha256"] and host_tools_complete(install):
             return previous
     for name in DEPENDENCY_FILES:
-        shutil.copyfile(SETUP / "dependencies" / name, install / name)
+        shutil.copyfile(DEPENDENCIES / name, install / name)
     command = ["pnpm", "install", "--ignore-scripts", "--frozen-lockfile", "--force"]
     subprocess.run(
         ["cmd", "/c"] + command if os.name == "nt" else command, cwd=install, check=True
@@ -169,11 +170,11 @@ def main():
     args = parser.parse_args()
     pin = json.loads((SETUP / "environment.json").read_text())
     setup_inputs = {
-        name: digest(SETUP / name)
-        for name in (
-            "environment.json",
-            "acquire_environment.py",
-            *("dependencies/" + name for name in DEPENDENCY_FILES),
+        path.relative_to(ROOT).as_posix(): digest(path)
+        for path in (
+            SETUP / "environment.json",
+            SETUP / "acquire_environment.py",
+            *(DEPENDENCIES / name for name in DEPENDENCY_FILES),
         )
     }
     revision = pin["durableRevision"]

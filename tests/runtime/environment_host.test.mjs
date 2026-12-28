@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
-import { createHost } from "../../scripts/runtime/environment/host.mjs";
+import { createHost } from "../../agent/host.mjs";
 
 function setup(t, { holdClose = false, openSession } = {}) {
   const input = new PassThrough();

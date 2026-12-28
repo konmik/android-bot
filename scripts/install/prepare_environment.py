@@ -163,10 +163,8 @@ def main():
         raise ValueError("Run ./install.ps1 before building the app")
     pin = json.loads(manifest_path.read_text())
     for name, expected in pin["setupInputs"].items():
-        if (
-            hashlib.sha256((ROOT / "scripts/install" / name).read_bytes()).hexdigest()
-            != expected
-        ):
+        path = ROOT / name
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise ValueError("Dependency configuration changed; run ./install.ps1")
     commands = json.loads((ROOT / "scripts/install/environment.json").read_text())[
         "requiredCommands"
@@ -207,7 +205,7 @@ def main():
             )
     with tarfile.open(checked(pin["durableDependencies"])) as archive:
         merge(common, archive, "opt/pi/")
-    for path in sorted((ROOT / "scripts/runtime/environment").iterdir()):
+    for path in sorted((ROOT / "agent").iterdir()):
         if path.suffix != ".mjs":
             continue
         common["opt/com.zoffl.android.bot/" + path.name] = ("file", 0o644, path.read_bytes())

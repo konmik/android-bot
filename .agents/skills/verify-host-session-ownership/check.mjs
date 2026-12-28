@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 assert.equal(process.versions.node, "24.22.1", "Run with Node.js 24.22.1.");
 
-const sourceUrl = new URL("../../../scripts/runtime/environment/host.mjs", import.meta.url);
+const sourceUrl = new URL("../../../agent/host.mjs", import.meta.url);
 const source = process.argv[2] === "--source-stdin" ? readFileSync(0, "utf8") : await readFile(sourceUrl, "utf8");
 const sessionIds = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
 const maxStarts = 2;

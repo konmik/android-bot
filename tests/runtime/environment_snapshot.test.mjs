@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MessageIdentities, snapshot as nativeSnapshot } from "../../scripts/runtime/environment/snapshot.mjs";
+import { MessageIdentities, snapshot as nativeSnapshot } from "../../agent/snapshot.mjs";
 
 const idleStatus = { activity: "idle", message: "" };
 const snapshot = (view, now, history, status = idleStatus) => nativeSnapshot(view, status, now, history);

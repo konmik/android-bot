@@ -1,7 +1,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { defaultModel, initializeDefaultModel, flushSettings, modelThinkingLevel, setDefaultModel } from "../../scripts/runtime/environment/models.mjs";
-import { AuthenticationAttempt, createEventRedactor, redact } from "../../scripts/runtime/environment/redact.mjs";
+import { defaultModel, initializeDefaultModel, flushSettings, modelThinkingLevel, setDefaultModel } from "../../agent/models.mjs";
+import { AuthenticationAttempt, createEventRedactor, redact } from "../../agent/redact.mjs";
 
 async function answer(attempt, type, id, value) {
   const request = { type, message: "Provider prompt", ...(type === "select" ? { options: [{ id: value, label: value }] } : {}) };

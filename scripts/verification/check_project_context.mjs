@@ -9,7 +9,7 @@ import { createModels, fauxProvider, fauxAssistantMessage, fauxText, getCurrentS
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 
-const runtimeDirectory = process.env.MYBOT_RUNTIME_DIR ?? fileURLToPath(new URL("../runtime/environment/", import.meta.url));
+const runtimeDirectory = process.env.MYBOT_RUNTIME_DIR ?? fileURLToPath(new URL("../../agent/", import.meta.url));
 const { openConversation } = await import(pathToFileURL(join(runtimeDirectory, "durable.mjs")));
 const { ConversationCommands } = await import(pathToFileURL(join(runtimeDirectory, "session.mjs")));
 const { SessionImages } = await import(pathToFileURL(join(runtimeDirectory, "images.mjs")));

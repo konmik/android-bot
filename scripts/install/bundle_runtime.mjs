@@ -51,7 +51,6 @@ async function main() {
     }
   }
   const roots = [
-    { path: resolve(project, "scripts/runtime/environment"), guest: "/opt/com.zoffl.android.bot" },
     { path: resolve(project, "agent"), guest: "/opt/com.zoffl.android.bot" },
     { path: source, guest: "/opt/pi" },
     { path: resolve(dependencies, "node_modules"), guest: "/opt/pi/node_modules" },
@@ -59,7 +58,7 @@ async function main() {
   mkdirSync(output, { recursive: true });
     const result = await build({
       absWorkingDir: project,
-      entryPoints: [join(project, "scripts/runtime/environment/host.mjs")],
+      entryPoints: [join(project, "agent/host.mjs")],
       outdir: output,
       outExtension: { ".js": ".mjs" },
       entryNames: "[name]",
@@ -79,9 +78,6 @@ async function main() {
       loader: { ".wasm": "file" },
       banner: { js: 'import { createRequire as runtimeCreateRequire } from "node:module"; const require = runtimeCreateRequire(import.meta.url);' },
       plugins: [{ name: "guest-assets", setup(context) {
-        context.onResolve({ filter: /^\.\/(?:\.agents|extensions|workspace)\// }, args => {
-          if (args.resolveDir === join(project, "scripts/runtime/environment")) return { path: resolve(project, "agent", args.path) };
-        });
         context.onLoad({ filter: /\.[cm]?js$/ }, async args => {
           const path = realpathSync(args.path);
           const root = roots.find(entry => path === entry.path || path.startsWith(entry.path + sep));

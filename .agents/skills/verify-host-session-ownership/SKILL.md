@@ -25,9 +25,9 @@ Read these functions before interpreting a result or moving the sync commit:
 
 | Code | What the check covers |
 | --- | --- |
-| `scripts/runtime/environment/host.mjs`: `createHost`, `openConversationSession`, `openSettingsSession` | A shared reservation for conversation and settings opens in one Node process. Closing holds the reservation until the session's async close settles. |
-| `scripts/runtime/environment/durable.mjs`: `openConversation` | Conversation sessions pass an explicit `sessionDir` and per-session `shellEnv`, and wait for queued commands and durable storage before finishing close. |
-| `scripts/runtime/environment/settings.mjs`: `createSettingsSession` | Settings run in-process under the same host reservation and cancel active refresh and login attempts on close. |
+| `agent/host.mjs`: `createHost`, `openConversationSession`, `openSettingsSession` | A shared reservation for conversation and settings opens in one Node process. Closing holds the reservation until the session's async close settles. |
+| `agent/durable.mjs`: `openConversation` | Conversation sessions pass an explicit `sessionDir` and per-session `shellEnv`, and wait for queued commands and durable storage before finishing close. |
+| `agent/settings.mjs`: `createSettingsSession` | Settings run in-process under the same host reservation and cancel active refresh and login attempts on close. |
 
 The checker executes the current host module through Node's VM module loader. It uses Node built-ins.
 

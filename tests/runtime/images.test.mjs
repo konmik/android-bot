@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionImages } from "../../scripts/runtime/environment/images.mjs";
-import { snapshot } from "../../scripts/runtime/environment/snapshot.mjs";
+import { SessionImages } from "../../agent/images.mjs";
+import { snapshot } from "../../agent/snapshot.mjs";
 
 const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
 const guest = "/sessions/chat-1";

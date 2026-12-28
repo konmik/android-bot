@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { ConversationCommands, workingStatus } from "../../scripts/runtime/environment/session.mjs";
+import { ConversationCommands, workingStatus } from "../../agent/session.mjs";
 
 function fixture(busy = true) {
   const settled = Promise.withResolvers();
