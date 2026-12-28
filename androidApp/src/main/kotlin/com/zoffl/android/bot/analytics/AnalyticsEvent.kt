@@ -22,7 +22,16 @@ sealed interface ScheduleAppEvent : AppEvent {
     data class ScheduledTaskFinished(val action: TaskAction, val status: String) : ScheduleAppEvent
 }
 
+enum class AiReportReason {
+    Harmful,
+    Hate,
+    Explicit,
+    Misleading,
+    Other,
+}
+
 sealed interface CoreAppEvent : AppEvent {
+    data class AiContentReported(val reason: AiReportReason) : CoreAppEvent
     data class BackupFinished(val succeeded: Boolean) : CoreAppEvent
     data object BotCreated : CoreAppEvent
     data object BotDeleted : CoreAppEvent
@@ -78,6 +87,7 @@ private fun toScheduleFirebaseEvent(event: ScheduleAppEvent): FirebaseEvent = wh
 }
 
 private fun toCoreFirebaseEvent(event: CoreAppEvent): FirebaseEvent = when (event) {
+    is CoreAppEvent.AiContentReported -> FirebaseEvent("ai_content_reported", mapOf("reason" to event.reason.name.lowercase()))
     is CoreAppEvent.BackupFinished -> FirebaseEvent("backup_finished", mapOf("succeeded" to event.succeeded.toString()))
     CoreAppEvent.BotCreated -> FirebaseEvent("bot_created")
     CoreAppEvent.BotDeleted -> FirebaseEvent("bot_deleted")

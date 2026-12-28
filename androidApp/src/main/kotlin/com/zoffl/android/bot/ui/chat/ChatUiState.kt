@@ -2,6 +2,7 @@ package com.zoffl.android.bot.ui.chat
 
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt
+import com.zoffl.android.bot.gateway.runtime.ChatRole
 import com.zoffl.android.bot.gateway.runtime.CompletedAssistantMessage
 import com.zoffl.android.bot.gateway.runtime.PiActivity
 import com.zoffl.android.bot.gateway.runtime.ThinkingLevel
@@ -38,6 +39,7 @@ data class ChatTopBarState(
     val stopEnabled: Boolean = false,
     val clearEnabled: Boolean = false,
     val hasHistoryToClear: Boolean = false,
+    val hasAssistantMessages: Boolean = false,
     val scheduledRuns: Int = 0,
     val virtualScreenPreview: VirtualScreenPreviewState = VirtualScreenPreviewState.Hidden,
 )
@@ -296,6 +298,7 @@ private fun buildTopBarState(
     stopEnabled = availability.canStop,
     clearEnabled = availability.canClear,
     hasHistoryToClear = data.messages.isNotEmpty() || data.hasOlderMessages,
+    hasAssistantMessages = data.messages.any { it.role == ChatRole.Assistant },
     scheduledRuns = scheduledCount(session),
     virtualScreenPreview = virtualScreenPreview,
 )

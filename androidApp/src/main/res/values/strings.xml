@@ -91,6 +91,16 @@
     <string name="chat_clear">Clear</string>
     <string name="chat_clear_confirm_title">Clear chat?</string>
     <string name="chat_clear_confirm_message">This permanently clears the conversation history and any unsent draft.</string>
+    <string name="chat_report_content">Report AI content</string>
+    <string name="chat_report_dialog_title">Report AI content</string>
+    <string name="chat_report_dialog_message">Select why this AI response should be reviewed.</string>
+    <string name="chat_report_reason_harmful">Harmful or dangerous content</string>
+    <string name="chat_report_reason_hate">Hate speech or harassment</string>
+    <string name="chat_report_reason_explicit">Sexual or explicit content</string>
+    <string name="chat_report_reason_misleading">Misinformation or fraud</string>
+    <string name="chat_report_reason_other">Other</string>
+    <string name="chat_report_submit">Report</string>
+    <string name="chat_report_submitted">Report submitted.</string>
     <string name="chat_status_content_description">%1$s status: %2$s</string>
     <string name="chat_attach_image">Attach image</string>
     <string name="chat_pick_image">Pick image</string>

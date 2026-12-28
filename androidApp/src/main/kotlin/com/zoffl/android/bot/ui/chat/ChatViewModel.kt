@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.analytics.AiReportReason
 import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.analytics.CoreAppEvent
 import com.zoffl.android.bot.crashlytics.CrashReporter
@@ -185,6 +186,10 @@ class ChatViewModel(
 
     fun detachVirtualScreenSurface(surface: Surface) {
         virtualScreenPreview.detachSurface(surface)
+    }
+
+    fun reportAiContent(reason: AiReportReason) {
+        analytics.log(CoreAppEvent.AiContentReported(reason))
     }
 
     override fun onCleared() {

@@ -76,6 +76,7 @@ fun ChatTopBar(
     onDetachPreviewSurface: (Surface) -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
+    onReport: () -> Unit = {},
 ) {
     val background = MaterialTheme.colorScheme.background
     Column(Modifier.fillMaxWidth()) {
@@ -101,6 +102,7 @@ fun ChatTopBar(
                     onTogglePreview = onTogglePreview,
                     onStop = onStop,
                     onClear = onClear,
+                    onReport = onReport,
                 )
             }
             chatTopBarBanner(requestError, state.scheduledRuns)?.let {
@@ -178,6 +180,7 @@ private fun ChatTopBarActions(
     onTogglePreview: () -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
+    onReport: () -> Unit,
 ) {
     val previewVisible = state.virtualScreenPreview !is VirtualScreenPreviewState.Hidden
     val previewColor = if (previewVisible) {
@@ -186,6 +189,11 @@ private fun ChatTopBarActions(
         MaterialTheme.colorScheme.surfaceContainer
     }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (state.hasAssistantMessages) {
+            ChatTopBarButton(onClick = onReport) {
+                Icon(painterResource(R.drawable.ic_chat_report), contentDescription = stringResource(R.string.chat_report_content))
+            }
+        }
         ChatTopBarButton(
             onClick = onTogglePreview,
             modifier = Modifier.semantics { selected = previewVisible },

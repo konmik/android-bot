@@ -319,6 +319,8 @@ fun ChatContent(
     }
 
     var showClearDialog by rememberSaveable(cwd) { mutableStateOf(false) }
+    var showReportDialog by rememberSaveable(cwd) { mutableStateOf(false) }
+    var showReportSubmittedDialog by rememberSaveable(cwd) { mutableStateOf(false) }
     val hasContentToClear = topBar.hasHistoryToClear || hasDraftContent(draftText, attachments)
 
     fun performClear() {
@@ -369,6 +371,7 @@ fun ChatContent(
                     if (!flags.clearEnabled) return@ChatTopBar
                     if (hasContentToClear) showClearDialog = true else performClear()
                 },
+                onReport = { showReportDialog = true },
             )
         },
         composerContent = {
@@ -440,6 +443,30 @@ fun ChatContent(
             dismissButton = {
                 AppOutlinedButton(onClick = { showClearDialog = false }) {
                     Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    if (showReportDialog) {
+        ReportAiContentDialog(
+            onDismiss = { showReportDialog = false },
+            onSubmitted = {
+                showReportDialog = false
+                showReportSubmittedDialog = true
+            },
+            chatModel = chatModel,
+        )
+    }
+
+    if (showReportSubmittedDialog) {
+        AlertDialog(
+            onDismissRequest = { showReportSubmittedDialog = false },
+            title = { Text(stringResource(R.string.chat_report_dialog_title)) },
+            text = { Text(stringResource(R.string.chat_report_submitted)) },
+            confirmButton = {
+                Button(onClick = { showReportSubmittedDialog = false }) {
+                    Text(stringResource(R.string.common_ok))
                 }
             },
         )
