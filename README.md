@@ -14,6 +14,7 @@ Get the latest APK from [GitHub Releases](https://github.com/konmik/android-bot/
 
 ## Features
 
+- **NO ROOT REQUIRED**: Runs a full local Linux environment and controls apps without rooting your phone.
 - **Bring your own AI model**: Connect OpenAI, DeepSeek, or other supported providers with your account or API key.
 - **Bots and projects**: Create separate bots with their own working folders, files, and instructions.
 - **Phone control**: Pair local Android debugging to let bots open apps, tap, swipe, and type for you (runs on a virtual screen by default so your main screen stays uninterrupted).
