@@ -10,7 +10,7 @@ import check_crap
 def report_xml(methods_xml, *, package='com/zoffl/android/bot/app', cls='com/zoffl/android/bot/app/Sample', source='Sample.kt'):
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
-        '<report name="rewrite">'
+        '<report name="androidApp">'
         f'<package name="{package}">'
         f'<class name="{cls}" sourcefilename="{source}">'
         f'{methods_xml}'

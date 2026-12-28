@@ -5,7 +5,7 @@ description: Verify app chat, tool grouping, Markdown, web search, notifications
 
 # Verify the app
 
-The primary surface is `com.zoffl.mybot/.MainActivity`. Read [the feature map](features/README.md) and the requested feature before driving. RPC-only and Compose component tests supplement the real app journey.
+The primary surface is `com.zoffl.android.bot/.MainActivity`. Read [the feature map](features/README.md) and the requested feature before driving. RPC-only and Compose component tests supplement the real app journey.
 
 ## Launch
 

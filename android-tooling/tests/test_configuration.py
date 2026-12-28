@@ -46,50 +46,50 @@ class ConfigurationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             configure(root, componentFactory='org.example.app.wiring.EntryFactory',
-                      modules={'rewrite': {'componentFactory': 'org.example.rewrite.wiring.RewriteFactory'}})
+                      modules={'feature': {'componentFactory': 'org.example.feature.wiring.FeatureFactory'}})
             source = ('package org.example.app.wiring\nimport android.app.AppComponentFactory\n'
                       'import org.koin.mp.KoinPlatform\nclass Service\n'
                       'class EntryFactory : AppComponentFactory() { override fun instantiateService() = Service(KoinPlatform.getKoin().get()) }')
             self.source(root, 'wiring/EntryFactory.kt', source)
-            rewrite = source.replace('org.example.app.wiring', 'org.example.rewrite.wiring').replace('EntryFactory', 'RewriteFactory')
-            path = self.source(root, 'wiring/RewriteFactory.kt', rewrite, module='rewrite')
+            feature = source.replace('org.example.app.wiring', 'org.example.feature.wiring').replace('EntryFactory', 'FeatureFactory')
+            path = self.source(root, 'wiring/FeatureFactory.kt', feature, module='feature')
             self.assertEqual([], injection(root))
-            self.assertEqual([], injection(root, module='rewrite'))
-            path.write_text(rewrite.replace('class RewriteFactory', 'class OtherFactory'), encoding='utf-8')
+            self.assertEqual([], injection(root, module='feature'))
+            path.write_text(feature.replace('class FeatureFactory', 'class OtherFactory'), encoding='utf-8')
             self.assertTrue(any(str(path.relative_to(root)) in error for error in injection(root)))
-            self.assertTrue(injection(root, module='rewrite'))
+            self.assertTrue(injection(root, module='feature'))
 
     def test_repository_result_check_uses_each_modules_configured_result(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             configure(root, resultType='org.example.app.outcomes.Result',
-                      modules={'rewrite': {'resultType': 'org.example.rewrite.outcomes.Result'}})
+                      modules={'feature': {'resultType': 'org.example.feature.outcomes.Result'}})
             source = ('package org.example.app.outcomes\n'
                       'fun load(): Result<Int, String> = Result.Success(1)')
             self.source(root, 'outcomes/Result.kt', source)
-            path = self.source(root, 'outcomes/Result.kt', source.replace('org.example.app', 'org.example.rewrite'), module='rewrite')
+            path = self.source(root, 'outcomes/Result.kt', source.replace('org.example.app', 'org.example.feature'), module='feature')
             self.assertEqual([], failures(root))
-            self.assertEqual([], failures(root, module='rewrite'))
-            path.write_text('package org.example.rewrite.outcomes\n'
+            self.assertEqual([], failures(root, module='feature'))
+            path.write_text('package org.example.feature.outcomes\n'
                             'fun load(): kotlin.Result<Int> = kotlin.Result.success(1)', encoding='utf-8')
-            self.assertTrue(any('org.example.rewrite.outcomes.Result' in error for error in failures(root)))
-            self.assertTrue(failures(root, module='rewrite'))
+            self.assertTrue(any('org.example.feature.outcomes.Result' in error for error in failures(root)))
+            self.assertTrue(failures(root, module='feature'))
 
     def test_repository_atomic_check_uses_each_modules_configured_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             configure(root, atomicWriter='org.example.app.persistence.persistAtomically',
-                      modules={'rewrite': {'atomicWriter': 'org.example.rewrite.persistence.saveAtomically'}})
+                      modules={'feature': {'atomicWriter': 'org.example.feature.persistence.saveAtomically'}})
             source = ('package org.example.app.persistence\nimport android.util.AtomicFile\n'
                       'fun AtomicFile.persistAtomically() { val stream = startWrite(); finishWrite(stream); failWrite(stream) }')
             self.source(root, 'persistence/Writer.kt', source)
-            rewrite = source.replace('org.example.app', 'org.example.rewrite').replace('persistAtomically', 'saveAtomically')
-            path = self.source(root, 'persistence/Writer.kt', rewrite, module='rewrite')
+            feature = source.replace('org.example.app', 'org.example.feature').replace('persistAtomically', 'saveAtomically')
+            path = self.source(root, 'persistence/Writer.kt', feature, module='feature')
             self.assertEqual([], failures(root))
-            self.assertEqual([], failures(root, module='rewrite'))
-            path.write_text(rewrite.replace('saveAtomically', 'writeAtomically'), encoding='utf-8')
-            self.assertTrue(any('org.example.rewrite.persistence.saveAtomically' in error for error in failures(root)))
-            self.assertTrue(failures(root, module='rewrite'))
+            self.assertEqual([], failures(root, module='feature'))
+            path.write_text(feature.replace('saveAtomically', 'writeAtomically'), encoding='utf-8')
+            self.assertTrue(any('org.example.feature.persistence.saveAtomically' in error for error in failures(root)))
+            self.assertTrue(failures(root, module='feature'))
 
     def test_custom_shared_state_and_service_keep_screen_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -110,15 +110,15 @@ class ConfigurationTest(unittest.TestCase):
     def test_repository_screen_check_uses_module_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            configure(root, modules={'rewrite': {'namespace': 'org.example.rewrite', 'uiPackage': 'org.example.rewrite.ui'}})
-            self.source(root, 'HomeScreen.kt', 'package org.example.rewrite.ui.home\n'
-                        'import androidx.compose.runtime.Composable\n@Composable fun HomeScreen() {}', module='rewrite')
-            host = ('package org.example.rewrite.ui\nimport org.example.rewrite.ui.home.HomeScreen\n'
+            configure(root, modules={'feature': {'namespace': 'org.example.feature', 'uiPackage': 'org.example.feature.ui'}})
+            self.source(root, 'HomeScreen.kt', 'package org.example.feature.ui.home\n'
+                        'import androidx.compose.runtime.Composable\n@Composable fun HomeScreen() {}', module='feature')
+            host = ('package org.example.feature.ui\nimport org.example.feature.ui.home.HomeScreen\n'
                     'fun App() { NavDisplay { HomeScreen() } }')
-            path = self.source(root, 'App.kt', host, module='rewrite')
+            path = self.source(root, 'App.kt', host, module='feature')
             self.assertEqual([], screens(root))
-            self.source(root, 'Service.kt', 'package org.example.rewrite.work\nclass Service', module='rewrite')
-            path.write_text(host.replace('fun App()', 'import org.example.rewrite.work.Service\nfun App(service: Service)'),
+            self.source(root, 'Service.kt', 'package org.example.feature.work\nclass Service', module='feature')
+            path.write_text(host.replace('fun App()', 'import org.example.feature.work.Service\nfun App(service: Service)'),
                             encoding='utf-8')
             self.assertTrue(any('domain dependency' in error for error in screens(root)))
 
@@ -144,35 +144,35 @@ class ConfigurationTest(unittest.TestCase):
     def test_stateful_type_configuration_allows_only_the_configured_helper(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            configure(root, modules={'rewrite': {'statefulType': 'org.example.rewrite.util.Stateful'}})
+            configure(root, modules={'feature': {'statefulType': 'org.example.feature.util.Stateful'}})
             self.source(
                 root,
                 'util/Stateful.kt',
-                'package org.example.rewrite.util\nimport kotlinx.coroutines.flow.StateFlow\n'
+                'package org.example.feature.util\nimport kotlinx.coroutines.flow.StateFlow\n'
                 'typealias Update<T> = (T.() -> T) -> Unit\n'
                 'interface Stateful<T> { val state: StateFlow<T>; val update: Update<T> }',
-                module='rewrite',
+                module='feature',
             )
             component = self.source(
                 root,
                 'Component.kt',
-                'package org.example.rewrite\nimport kotlinx.coroutines.flow.StateFlow\n'
-                'import org.example.rewrite.util.Stateful\n'
+                'package org.example.feature\nimport kotlinx.coroutines.flow.StateFlow\n'
+                'import org.example.feature.util.Stateful\n'
                 'data class Snapshot(val count: Int = 0)\n'
                 'class Component(private val holder: Stateful<Snapshot>) { val state: StateFlow<Snapshot> = holder.state }',
-                module='rewrite',
+                module='feature',
             )
-            self.assertEqual([], state_flows(root, module='rewrite'))
+            self.assertEqual([], state_flows(root, module='feature'))
             self.assertEqual([], state_flows(root))
             component.write_text(
-                'package org.example.rewrite\nimport kotlinx.coroutines.flow.StateFlow\n'
-                'import org.example.rewrite.util.Stateful\n'
-                'import org.example.rewrite.util.Update\n'
+                'package org.example.feature\nimport kotlinx.coroutines.flow.StateFlow\n'
+                'import org.example.feature.util.Stateful\n'
+                'import org.example.feature.util.Update\n'
                 'data class Snapshot(val count: Int = 0)\n'
                 'class Component(override val state: StateFlow<Snapshot>, override val update: Update<Snapshot>) : Stateful<Snapshot>',
                 encoding='utf-8',
             )
-            self.assertTrue(state_flows(root, module='rewrite'))
+            self.assertTrue(state_flows(root, module='feature'))
 
     def test_missing_required_binding_names_the_configuration_key(self):
         with tempfile.TemporaryDirectory() as directory:

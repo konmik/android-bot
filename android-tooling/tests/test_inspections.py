@@ -36,23 +36,23 @@ class InspectionCacheTest(unittest.TestCase):
             root = Path(directory) / 'repository'
             common = root / '.git'
             root_calls = self.scan(root, common)
-            module_calls = self.scan(root, common, 'rewrite')
+            module_calls = self.scan(root, common, 'feature')
             self.assertNotEqual(root_calls[0].args[4], module_calls[0].args[4])
 
     def test_sibling_checkouts_do_not_share_writable_caches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             common = root / 'repository' / '.git'
-            first = self.scan(root / 'first', common, 'rewrite')
-            second = self.scan(root / 'second', common, 'rewrite')
+            first = self.scan(root / 'first', common, 'feature')
+            second = self.scan(root / 'second', common, 'feature')
             self.assertNotEqual(first[0].args[4], second[0].args[4])
 
     def test_repeated_scans_and_both_passes_reuse_their_scope_cache(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / 'repository'
             common = root / '.git'
-            first = self.scan(root, common, 'rewrite')
-            second = self.scan(root, common, 'rewrite')
+            first = self.scan(root, common, 'feature')
+            second = self.scan(root, common, 'feature')
             self.assertEqual(2, len(first))
             self.assertEqual(first[0].args[4], first[1].args[4])
             self.assertEqual(first[0].args[4], second[0].args[4])
