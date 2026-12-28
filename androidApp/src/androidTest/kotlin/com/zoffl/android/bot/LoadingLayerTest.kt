@@ -72,6 +72,7 @@ class LoadingLayerTest {
         val sessions = mockk<ProjectChats> {
             every { state } returns projectState
             every { rejectedPrompts } returns emptyFlow()
+            every { setChatOpen(any(), any(), any()) } returns Unit
             coEvery { select(any()) } coAnswers { awaitCancellation() }
         }
         val background = Color.Magenta

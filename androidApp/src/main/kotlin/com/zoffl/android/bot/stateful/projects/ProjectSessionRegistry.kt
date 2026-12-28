@@ -3,6 +3,7 @@ package com.zoffl.android.bot.stateful.projects
 import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt
+import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
@@ -23,7 +24,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,6 +60,7 @@ class ProjectSessionRegistry(
     private val store: ProjectStore,
     private val dispatchers: AppDispatchers,
     private val lock: ProjectLock,
+    private val visibility: AppVisibility,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
@@ -64,7 +68,36 @@ class ProjectSessionRegistry(
 
     private val entries = mutableMapOf<String, ProjectSession>()
     private val entryObservers = mutableMapOf<String, List<Job>>()
+    private val openViewers = mutableMapOf<String, MutableSet<String>>()
     private val backupReservations = mutableMapOf<Long, List<ProjectSession>>()
+
+    init {
+        scope.launch {
+            visibility.state.map { it.visible }.distinctUntilChanged().collect {
+                syncActiveViewers()
+            }
+        }
+    }
+
+    fun setViewerOpen(cwd: String, ownerId: String, open: Boolean) {
+        val target = synchronized(stateLock) {
+            val viewers = openViewers.getOrPut(cwd) { mutableSetOf() }
+            if (open) viewers.add(ownerId) else viewers.remove(ownerId)
+            if (viewers.isEmpty()) openViewers.remove(cwd)
+            entries[cwd]?.let { it to isActiveViewerLocked(cwd) }
+        }
+        target?.let { (session, active) -> session.setActiveViewer(active) }
+    }
+
+    private fun isActiveViewerLocked(cwd: String): Boolean =
+        visibility.state.value.visible && !openViewers[cwd].isNullOrEmpty()
+
+    private fun syncActiveViewers() {
+        val updates = synchronized(stateLock) {
+            entries.map { (cwd, session) -> session to isActiveViewerLocked(cwd) }
+        }
+        updates.forEach { (session, active) -> session.setActiveViewer(active) }
+    }
 
     private val stateful: Stateful<ProjectSessionRegistryState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
@@ -140,7 +173,7 @@ class ProjectSessionRegistry(
                     return@withLock Result.Failure("The conversation belongs to a different folder.")
                 }
                 val entry = ProjectSession(host, device, store, dispatchers, location)
-                synchronized(stateLock) {
+                val activeViewer = synchronized(stateLock) {
                     entries[location.cwd] = entry
                     updateState { copy(sessions = sessions + (location.cwd to entry.state.value)) }
                     entryObservers[location.cwd] = listOf(
@@ -157,7 +190,9 @@ class ProjectSessionRegistry(
                             entry.rejectedPrompts.collect { prompt -> mutableRejected.tryEmit(location.cwd to prompt) }
                         },
                     )
+                    isActiveViewerLocked(location.cwd)
                 }
+                entry.setActiveViewer(activeViewer)
                 Result.Success(entry)
             }
         } finally {

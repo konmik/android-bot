@@ -8,6 +8,7 @@ import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.projects.ProjectLock
+import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.projects.SessionLocation
 import com.zoffl.android.bot.util.Result
@@ -44,7 +45,7 @@ class ConversationSessionFactoryTest {
             }
         }
         val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
-        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), ProjectLock(mockDispatchers()))
+        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), ProjectLock(mockDispatchers()), AppVisibility(mockDispatchers(dispatcher)))
         val workspace = SessionLocation(UUID.randomUUID().toString(), "/workspace", ConversationOrigin.OpenChat)
         val locations = listOf(workspace) + listOf("/projects/calendar", "/other").map { cwd ->
             SessionLocation(UUID.randomUUID().toString(), cwd, ConversationOrigin.Bot)

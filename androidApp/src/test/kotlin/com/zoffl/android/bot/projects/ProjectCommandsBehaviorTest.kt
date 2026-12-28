@@ -20,6 +20,7 @@ import com.zoffl.android.bot.service.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectLock
+import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.util.Result
@@ -287,7 +288,7 @@ class ProjectCommandsBehaviorTest {
             coEvery { openSession(any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
         private val lock = ProjectLock(mockDispatchers())
-        private val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
+        private val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock, AppVisibility(mockDispatchers(dispatcher)))
         val cancelledDirectories = mutableListOf<String>()
         var cancelFailure: String? = null
         private val schedules = mockk<ScheduleTasks> {

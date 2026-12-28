@@ -20,6 +20,7 @@ import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.backup.ProjectBackupState
 import com.zoffl.android.bot.stateful.projects.ProjectLock
+import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.settings.BackupSettings
 import com.zoffl.android.bot.util.Result
@@ -250,7 +251,7 @@ class ProjectBackupBehaviorTest {
         val settingsStore = BackupSettingsStore(app, mockDispatchers(dispatcher))
         val settings = BackupSettings(settingsStore, mockDispatchers())
         val lock = ProjectLock(mockDispatchers())
-        val sessions = ProjectSessionRegistry(mockk(), mockk(), store, mockDispatchers(dispatcher), lock)
+        val sessions = ProjectSessionRegistry(mockk(), mockk(), store, mockDispatchers(dispatcher), lock, AppVisibility(mockDispatchers(dispatcher)))
         val upload = ByteArrayOutputStream()
         val key = serverKey(1)
         val channel = mockk<ChannelSftp>(relaxUnitFun = true) {

@@ -13,6 +13,7 @@ import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectLock
+import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.projects.SessionLocation
 import com.zoffl.android.bot.util.Result
@@ -139,7 +140,7 @@ class ProjectRepositoryTest {
             }
         }
         private val lock = ProjectLock(mockDispatchers())
-        private val registry = ProjectSessionRegistry(mockk(), mockk(), store, mockDispatchers(dispatcher), lock)
+        private val registry = ProjectSessionRegistry(mockk(), mockk(), store, mockDispatchers(dispatcher), lock, AppVisibility(mockDispatchers(dispatcher)))
         val projects = ProjectChats(store, lock, registry, mockk(), mockDispatchers(dispatcher))
     }
 }

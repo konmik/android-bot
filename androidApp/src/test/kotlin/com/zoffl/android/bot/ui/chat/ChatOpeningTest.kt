@@ -52,6 +52,7 @@ class ChatOpeningTest {
         val mock = mockk<ProjectChats> {
             every { this@mockk.state } returns this@ProjectsScenario.state
             every { rejectedPrompts } returns emptyFlow()
+            every { setChatOpen(any(), any(), any()) } returns Unit
             coEvery { select(any()) } coAnswers {
                 val projectFolder = firstArg<String?>()
                 selections += projectFolder
@@ -152,6 +153,7 @@ class ChatOpeningTest {
         val projects = mockk<ProjectChats> {
             every { this@mockk.state } returns state
             every { rejectedPrompts } returns emptyFlow()
+            every { setChatOpen(any(), any(), any()) } returns Unit
             coEvery { select(any()) } coAnswers {
                 withContext(NonCancellable) { released.await() }
                 Result.Success("/projects/project")

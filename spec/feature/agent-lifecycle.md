@@ -21,13 +21,14 @@ The runtime routes commands and events by conversation ID. Each Pi session runs 
 
 ### Inactivity
 
-- Unload a session after 10 minutes of inactivity.
+- Do not unload a session while its chat is open and the app is visible.
+- Unload an inactive session after 10 minutes of inactivity.
 - Keep sessions loaded while they have pending work, including tools, retries, or compaction.
 - Preserve saved history when a session unloads.
 - Restore an unloaded session when the user returns to it or sends another message.
 - Deliver the first message after restoration.
 
-The session coordinator starts the inactivity timer after work finishes and renews it on user interaction. Pi's session task graph prevents unloading while background work remains. An unloaded chat keeps its last displayed messages. Restoration uses the saved conversation ID.
+The session coordinator starts the inactivity timer only when a session has no active viewer in the visible app and no pending work, and cancels the timer if the user returns or interacts with it. Pi's session task graph prevents unloading while background work remains. An unloaded chat keeps its last displayed messages. Restoration uses the saved conversation ID.
 
 ### Explicit closure
 

@@ -135,6 +135,7 @@ fun fixtureReadiness(providers: StateFlow<ProviderState>, device: StateFlow<Devi
 fun mockProjects(state: StateFlow<ProjectChatsState>): ProjectChats = mockk {
     every { this@mockk.state } returns state
     every { rejectedPrompts } returns emptyFlow()
+    every { setChatOpen(any(), any(), any()) } returns Unit
 }
 
 fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, permissions: AppPermissions = mockPermissions()) =

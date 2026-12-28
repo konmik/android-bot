@@ -151,6 +151,13 @@ class ProjectSession(
         maintenance.scheduleIdleCheck(state.value)
     }
 
+    fun setActiveViewer(active: Boolean) {
+        updateLocal { current ->
+            if (current.activeViewer == active) current
+            else current.copy(activeViewer = active, idleRevision = current.idleRevision + 1L)
+        }
+    }
+
     fun reserveBackup(): Boolean {
         val token = UUID.randomUUID().toString()
         stateful.update {

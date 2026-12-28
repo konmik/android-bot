@@ -27,6 +27,7 @@ import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
+import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.device.DeviceState
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.projects.ProjectChats
@@ -304,7 +305,7 @@ class ScheduledSessionTest {
             val storage = AgentStorage(fixture.app, dispatchers)
             val store = ProjectStore(fixture.app, storage, dispatchers)
             val lock = ProjectLock(dispatchers)
-            val registry = ProjectSessionRegistry(host, device, store, dispatchers, lock)
+            val registry = ProjectSessionRegistry(host, device, store, dispatchers, lock, AppVisibility(dispatchers))
             val schedules = fixture.schedules()
             val projects = ProjectChats(store, lock, registry, schedules, dispatchers)
             try {

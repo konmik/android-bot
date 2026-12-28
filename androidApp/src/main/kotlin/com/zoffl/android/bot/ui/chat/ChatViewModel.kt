@@ -18,6 +18,7 @@ import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
 import com.zoffl.android.bot.stateful.device.VirtualScreenPreview
 import com.zoffl.android.bot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.android.bot.stateful.projects.ProjectChats
+import com.zoffl.android.bot.stateful.projects.SessionAvailability
 import com.zoffl.android.bot.stateful.speech.Dictation
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
@@ -79,6 +80,7 @@ class ChatViewModel(
         )
 
     init {
+        projectChats.setChatOpen(cwd, ownerId, true)
         viewModelScope.launch {
             combine(projectChats.state, dictation.state, virtualScreenPreview.state, ::ChatSources).collect { sources ->
                 internals.update { it.copy(sources = sources) }
@@ -91,6 +93,18 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch { openChat() }
+        viewModelScope.launch {
+            projectChats.state
+                .map { projects ->
+                    val session = projects.sessions[cwd]
+                    session != null && session.activeViewer && !session.loaded && session.availability == SessionAvailability.Open
+                }
+                .distinctUntilChanged()
+                .filter { it }
+                .collect {
+                    if (internals.value.openPhase is ChatOpenPhase.Ready) openChat()
+                }
+        }
         viewModelScope.launch {
             projectChats.state.collect { projects ->
                 if (!isChatDictationRouteEligible(cwd, projects)) {
@@ -193,6 +207,7 @@ class ChatViewModel(
     }
 
     override fun onCleared() {
+        projectChats.setChatOpen(cwd, ownerId, false)
         dictation.cancel(ownerId)
         virtualScreenPreview.hide()
     }

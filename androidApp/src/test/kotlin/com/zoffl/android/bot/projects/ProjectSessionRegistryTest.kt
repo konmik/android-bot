@@ -17,6 +17,7 @@ import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.projects.ProjectLock
+import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.projects.SessionAvailability
 import com.zoffl.android.bot.stateful.projects.SessionLocation
@@ -281,6 +282,6 @@ class ProjectSessionRegistryTest {
             }
         }
         val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
-        return ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
+        return ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock, AppVisibility(mockDispatchers(dispatcher)))
     }
 }

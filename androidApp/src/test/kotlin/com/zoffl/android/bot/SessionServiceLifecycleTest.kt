@@ -103,7 +103,7 @@ class SessionServiceLifecycleTest {
         }
         val lock = ProjectLock(mockDispatchers())
         val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
-        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
+        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock, AppVisibility(mockDispatchers(dispatcher)))
         val chats = ProjectChats(store, lock, registry, mockk(), mockDispatchers(dispatcher))
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {
@@ -238,7 +238,7 @@ class SessionServiceLifecycleTest {
         }
         val lock = ProjectLock(mockDispatchers())
         val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
-        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
+        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock, AppVisibility(mockDispatchers(dispatcher)))
         val chats = ProjectChats(store, lock, registry, mockk(), mockDispatchers(dispatcher))
         val providers = mockk<ProviderModelsClient> {
             every { state } returns MutableStateFlow<ProviderState>(Readiness.NotSetUp)

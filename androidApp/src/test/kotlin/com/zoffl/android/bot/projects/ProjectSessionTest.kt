@@ -30,6 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -317,6 +318,41 @@ class ProjectSessionTest {
         session.send(ChatPrompt("Cannot send", emptyList())).assertFailure()
         session.loadOlder().assertFailure()
         session.runScheduledTurn("Cannot schedule").assertFailure()
+    }
+
+    @Test
+    fun activeViewerPreventsIdleUnloadUntilInactiveForTenMinutes() = runTest {
+        val fixture = ProjectSessionTestFixture(testScheduler)
+        val session = fixture.session
+        try {
+            session.setActiveViewer(true)
+            session.open().assertSuccess()
+            runCurrent()
+            assertTrue(session.state.value.loaded)
+            assertTrue(session.state.value.hasConfirmedEmptyHistory)
+
+            advanceTimeBy(900_000L)
+            runCurrent()
+            assertTrue(session.state.value.loaded)
+            assertTrue(session.state.value.hasConfirmedEmptyHistory)
+
+            session.setActiveViewer(false)
+            advanceTimeBy(599_000L)
+            runCurrent()
+            assertTrue(session.state.value.loaded)
+
+            session.setActiveViewer(true)
+            advanceTimeBy(600_000L)
+            runCurrent()
+            assertTrue(session.state.value.loaded)
+
+            session.setActiveViewer(false)
+            advanceTimeBy(600_000L)
+            runCurrent()
+            assertFalse(session.state.value.loaded)
+        } finally {
+            session.retire().assertSuccess()
+        }
     }
 
     @Test

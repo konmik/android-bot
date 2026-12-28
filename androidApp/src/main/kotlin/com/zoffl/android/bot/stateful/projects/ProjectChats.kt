@@ -352,6 +352,8 @@ class ProjectChats(
 
     suspend fun unload(): Result<Unit, String> = registry.unloadAll()
 
+    fun setChatOpen(cwd: String, ownerId: String, open: Boolean) = registry.setViewerOpen(cwd, ownerId, open)
+
     private suspend fun ensureLoadedLocked(): Result<Unit, String> {
         val current = state.value
         if (current.loaded && current.loadError == null) {

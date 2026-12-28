@@ -39,6 +39,7 @@ data class ProjectSessionDetails(
     val activeScheduledId: Long? = null,
     val historyRequests: Int = 0,
     val unloading: Boolean = false,
+    val activeViewer: Boolean = false,
     val backupHeld: Boolean = false,
     val availability: SessionAvailability = SessionAvailability.Open,
     val requiresDeviceAccess: Boolean = false,
@@ -62,6 +63,7 @@ data class ProjectSessionState(
     val loaded: Boolean = false,
     val closing: Boolean = false,
     val unloading: Boolean = false,
+    val activeViewer: Boolean = false,
     val availability: SessionAvailability = SessionAvailability.Open,
     val hasConfirmedEmptyHistory: Boolean = false,
     val botInstructions: String? = null,
@@ -125,7 +127,7 @@ private fun isLoadedAndOpen(s: ProjectSessionState): Boolean =
     s.availability == SessionAvailability.Open && s.loaded && !s.closing
 
 private fun hasNoIdleBlockers(s: ProjectSessionState): Boolean =
-    !s.unloading && s.scheduled == 0 && !s.pending
+    !s.unloading && !s.activeViewer && s.scheduled == 0 && !s.pending
 
 private fun isIdleActivity(activity: ChatPhase?): Boolean =
     activity != ChatPhase.Starting && activity != ChatPhase.Responding && activity != ChatPhase.Finishing
@@ -147,6 +149,7 @@ fun projectSessionState(location: SessionLocation, local: ProjectSessionDetails)
         loaded = isWorkerLoaded(local.workerPhase),
         closing = closing,
         unloading = local.unloading,
+        activeViewer = local.activeViewer,
         availability = local.availability,
         hasConfirmedEmptyHistory = emptyHistory,
         botInstructions = if (emptyHistory) local.botInstructions else null,

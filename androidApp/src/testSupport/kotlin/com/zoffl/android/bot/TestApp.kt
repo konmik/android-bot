@@ -159,6 +159,7 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
     val chats = mockk<ProjectChats> {
         every { state } returns chatState
         every { rejectedPrompts } returns emptyFlow()
+        every { setChatOpen(any(), any(), any()) } returns Unit
         coEvery { initialize() } returns Result.Success(Unit)
         coEvery { create(any(), any()) } coAnswers {
             val name = firstArg<String>()
