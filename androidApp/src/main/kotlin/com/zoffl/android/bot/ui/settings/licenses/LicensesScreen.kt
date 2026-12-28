@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.ComponentLayer
@@ -260,6 +260,22 @@ private fun LicensesLoadedContent(
     }
 }
 
+private val paragraphBreak = Regex("""\n\s*\n+""")
+private val leadingSpaces = Regex("""[ \t]+""")
+
+fun formatLicenseTextForDisplay(text: String): String =
+    text.replace("\r\n", "\n")
+        .trim()
+        .split(paragraphBreak)
+        .map { paragraph ->
+            paragraph.lines()
+                .map { it.trim().replace(leadingSpaces, " ") }
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+        }
+        .filter { it.isNotEmpty() }
+        .joinToString("\n\n")
+
 @Composable
 private fun LicenseTextModal(
     family: LicenseFamily,
@@ -269,6 +285,7 @@ private fun LicenseTextModal(
     val scope = rememberCoroutineScope()
     val copyVersion = remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf<LicenseCopyFeedback?>(null) }
+    val displayText = remember(family.text) { formatLicenseTextForDisplay(family.text) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -276,16 +293,19 @@ private fun LicenseTextModal(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LicenseCopyStatus(feedback)
+                HorizontalDivider()
                 Box(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 ) {
                     SelectionContainer {
                         Text(
-                            family.text,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            displayText,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(vertical = 8.dp),
                         )
                     }
                 }
+                HorizontalDivider()
             }
         },
         dismissButton = {

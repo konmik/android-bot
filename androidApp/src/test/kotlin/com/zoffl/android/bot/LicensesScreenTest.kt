@@ -34,6 +34,7 @@ import com.zoffl.android.bot.stateful.chat.ChatState
 import com.zoffl.android.bot.ui.settings.licenses.LicensesScreen
 import com.zoffl.android.bot.ui.settings.licenses.LicensesUiState
 import com.zoffl.android.bot.ui.settings.licenses.LicensesViewModel
+import com.zoffl.android.bot.ui.settings.licenses.formatLicenseTextForDisplay
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -187,5 +188,15 @@ class LicensesScreenTest {
         compose.onNodeWithText("Koin").assertIsDisplayed()
         pressBack()
         compose.onNodeWithText("App information").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun formatLicenseTextReflowsWrappedLinesAndPreservesParagraphs() {
+        val raw = "                                 Apache License\r\n" +
+            "                           Version 2.0, January 2004\r\n\r\n" +
+            "      \"License\" shall mean the terms and conditions\r\n" +
+            "      for use, reproduction, and distribution."
+        val formatted = formatLicenseTextForDisplay(raw)
+        assertTrue(formatted == "Apache License Version 2.0, January 2004\n\n\"License\" shall mean the terms and conditions for use, reproduction, and distribution.")
     }
 }
