@@ -21,10 +21,13 @@ MANUAL = {
 MESSAGE = 'Declare ViewModels with Koin viewModelOf and obtain them with koinViewModel or the Koin Activity delegate.'
 
 
+IDENT_RE = re.compile(r'\w+|`[^`]+`')
+
+
 def qualified(items, index):
     name = items[index][0].strip('`')
     end = index + 1
-    while end + 1 < len(items) and items[end][0] == '.' and re.fullmatch(r'\w+|`[^`]+`', items[end + 1][0]):
+    while end + 1 < len(items) and items[end][0] == '.' and IDENT_RE.fullmatch(items[end + 1][0]):
         name += '.' + items[end + 1][0].strip('`')
         end += 2
     return name, end
@@ -44,21 +47,41 @@ def reference_name(items, index):
 def source_model(path):
     text = path.read_text(encoding='utf-8')
     items = list(tokens(text))
-    masked = list(re.sub(r'[^\n]', ' ', text))
-    for value, offset in items:
-        masked[offset:offset + len(value)] = value
-    code = ''.join(masked)
     imports = {}
     ignored = []
     package = ''
-    for match in re.finditer(r'(?:^|(?<=;))\s*(import|package)\s+([\w.*]+)(?:\s+as\s+(\w+))?[^\S\n]*;?', code, re.M):
-        ignored.append((match.start(), match.end()))
-        if match[1] == 'package':
-            package = match[2]
-        else:
-            imports[match[3] or match[2].rsplit('.', 1)[-1]] = match[2]
-    for match in re.finditer(r'\btypealias\s+(\w+)\s*=\s*([\w.]+)', code):
-        imports[match[1]] = match[2]
+    length = len(items)
+    index = 0
+    while index < length:
+        value, offset = items[index]
+        if value in ('package', 'import') and index + 1 < length:
+            prev_end = 0 if index == 0 else items[index - 1][1] + len(items[index - 1][0])
+            line_start = text.rfind('\n', 0, offset) + 1
+            if index == 0 or items[index - 1][0] == ';' or prev_end <= line_start:
+                target, end = qualified(items, index + 1)
+                if end + 1 < length and items[end][0] == '.' and items[end + 1][0] == '*':
+                    target += '.*'
+                    end += 2
+                alias = None
+                if value == 'import' and end + 1 < length and items[end][0] == 'as' and items[end + 1][0].isidentifier():
+                    alias = items[end + 1][0]
+                    end += 2
+                stop_offset = items[end - 1][1] + len(items[end - 1][0])
+                if end < length and items[end][0] == ';':
+                    stop_offset = items[end][1] + 1
+                    end += 1
+                ignored.append((offset, stop_offset))
+                if value == 'package':
+                    package = target
+                else:
+                    imports[alias or target.rsplit('.', 1)[-1]] = target
+                index = end
+                continue
+        elif value == 'typealias' and index + 3 < length and items[index + 2][0] == '=':
+            target, end = qualified(items, index + 3)
+            if items[index + 1][0].isidentifier() and target:
+                imports[items[index + 1][0]] = target
+        index += 1
     return text, items, pairs(items), package, imports, ignored
 
 

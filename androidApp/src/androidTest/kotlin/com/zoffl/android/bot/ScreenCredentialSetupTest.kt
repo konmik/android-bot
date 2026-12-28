@@ -21,7 +21,9 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -71,11 +73,11 @@ class ScreenCredentialSetupTest {
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
-        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction().not()).assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.onNodeWithText("First project").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
-        compose.onNodeWithText("Set up screen unlock").performClick()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction()).performClick()
         compose.onNodeWithText("PIN").assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         compose.onNodeWithText("Password")
@@ -115,7 +117,7 @@ class ScreenCredentialSetupTest {
                 },
             )
         }
-        compose.onNodeWithText("Set up screen unlock").performClick()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction()).performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
         closeSoftKeyboard()
         compose.onNodeWithText("Save").performScrollTo().performClick()
@@ -130,7 +132,7 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
-        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction().not()).assertIsDisplayed()
     }
 
     @Test
@@ -153,8 +155,8 @@ class ScreenCredentialSetupTest {
                 },
             )
         }
-        compose.onNodeWithText("Set up screen unlock for device control. Save your phone's PIN or password, or choose \"No PIN or password\".").assertIsDisplayed()
-        compose.onNodeWithText("Set up screen unlock").performClick()
+        compose.onNodeWithText("Scheduled tasks may need to unlock your phone to use apps. Most of the time this runs on a virtual screen, so your main screen stays off and uninterrupted.").assertIsDisplayed()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction()).performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
         compose.onNodeWithText("No PIN or password").performScrollTo().performClick()
         compose.onNodeWithTag("screen-credential-input").assertDoesNotExist()
@@ -176,7 +178,7 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithText("Remove").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction().not()).assertIsDisplayed()
     }
 
     @Test
@@ -189,7 +191,7 @@ class ScreenCredentialSetupTest {
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
-        compose.onNodeWithText("Set up screen unlock").performScrollTo().performClick()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
         compose.runOnIdle {
             assertTrue(compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
@@ -261,7 +263,7 @@ class ScreenCredentialSetupTest {
         compose.waitForIdle()
         compose.runOnIdle { selected.complete(Unit) }
         compose.onNodeWithText("Message").assertDoesNotExist()
-        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction().not()).assertIsDisplayed()
     }
 
     @Test
@@ -315,7 +317,7 @@ class ScreenCredentialSetupTest {
         compose.onNode(hasSetTextAction()).performTextInput("Do not send")
         restoration.emulateSavedInstanceStateRestore()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
-        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+        compose.onNode(hasText("Set up screen unlock") and hasClickAction().not()).assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, selected); assertEquals(0, sent) }
     }
 }

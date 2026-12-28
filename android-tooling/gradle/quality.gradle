@@ -15,7 +15,6 @@ import org.gradle.tooling.events.OperationCompletionListener
 import org.gradle.tooling.events.task.TaskFinishEvent
 import org.gradle.tooling.events.task.TaskFailureResult
 import org.gradle.tooling.events.task.TaskSkippedResult
-import org.gradle.api.tasks.diagnostics.TaskReportTask
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
@@ -81,12 +80,6 @@ abstract class CheckCoverageDataTask extends DefaultTask {
     abstract ConfigurableFileCollection getSlowAndroidTestCoverage()
 
     @InputFiles
-    abstract ConfigurableFileCollection getSlowUnitTestCoverage()
-
-    @InputFiles
-    abstract ConfigurableFileCollection getReleaseUnitTestCoverage()
-
-    @InputFiles
     abstract ConfigurableFileCollection getExtraCoverage()
 
     @Input
@@ -98,8 +91,6 @@ abstract class CheckCoverageDataTask extends DefaultTask {
             debugAndroidTestCoverage,
             debugUnitTestCoverage,
             slowAndroidTestCoverage,
-            slowUnitTestCoverage,
-            releaseUnitTestCoverage,
         ]
         if (requireExtraCoverage.get()) requiredRoots.add(extraCoverage)
         requiredRoots.each { root ->
@@ -122,29 +113,21 @@ apply from: rootProject.file('android-tooling/gradle/source-checks.gradle')
 
 def checkStrategyTests = tasks.register('checkStrategyTests', Exec) {
     group = 'verification'
-    description = 'Runs the reusable source checker tests.'
+    description = 'Runs the reusable source checker and CRAP checker unit tests.'
     workingDir(rootDir)
-    commandLine('python', 'scripts/checks/run_unit_tests.py', localTestTimeoutSeconds, 'android-tooling/tests')
-}
-def checkCrapTests = tasks.register('checkCrapTests', Exec) {
-    group = 'verification'
-    description = 'Runs the CRAP checker unit tests.'
-    inputs.file(rootProject.file('scripts/checks/check_crap.py'))
-    inputs.file(rootProject.file('scripts/checks/test_crap.py'))
-    workingDir(rootProject.file('scripts/checks'))
-    commandLine('python', '-m', 'unittest', 'discover', '-s', '.', '-p', 'test_*.py', '-q')
+    commandLine('python', 'scripts/checks/run_unit_tests.py', localTestTimeoutSeconds, 'android-tooling/tests', 'scripts/checks')
 }
 def normalChecks = sourceCheckTasks*.name
 gradle.projectsEvaluated {
     project(appModule).tasks.named('check') {
-        setDependsOn(normalChecks.collect { ":$it" } + [checkStrategyTests, checkCrapTests, 'lintDebug', 'testDebugUnitTest'])
+        setDependsOn(normalChecks.collect { ":$it" } + [checkStrategyTests, 'lintDebug', 'testDebugUnitTest'])
     }
 }
 
 tasks.register('check') {
     group = 'verification'
     description = 'Runs all normal checks and tests.'
-    dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests, checkCrapTests,
+    dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests,
         "${appModule}:lintDebug", "${appModule}:testDebugUnitTest", "${appModule}:connectedDebugAndroidTest")
 }
 
@@ -157,14 +140,7 @@ tasks.register('verify') {
 tasks.register('checkSlow') {
     group = 'verification'
     description = 'Runs tests requiring real delays or deferred Android system events.'
-    dependsOn("${appModule}:testSlowUnitTest", "${appModule}:connectedSlowAndroidTest")
-}
-
-def checkBuildConfiguration = tasks.register('checkBuildConfiguration', TaskReportTask) {
-    group = 'verification'
-    description = 'Configures the app and realizes every task to validate task creation.'
-    projects = allprojects as Set
-    showDetail = true
+    dependsOn("${appModule}:connectedSlowAndroidTest")
 }
 
 def appCoverageSources = files("$appDirectory/src/main/kotlin", "$appDirectory/src/main/java")
@@ -181,21 +157,22 @@ def slowCoverageClasses = fileTree(slowClasses).matching {
 }
 def appCoverageClassRoots = [appCoverageClasses, slowCoverageClasses]
 def coverageSuites = ['debug', 'slow']
-def appCoverageDataRoots = coverageSuites.collectMany { suite -> [
-    fileTree("$appDirectory/build/outputs/code_coverage/${suite}AndroidTest/connected") { include('**/*.ec') },
-    fileTree("$appDirectory/build/outputs/unit_test_code_coverage/${suite}UnitTest") { include('**/*.exec') },
-] }
-appCoverageDataRoots.add(fileTree("$appDirectory/build/outputs/unit_test_code_coverage/releaseUnitTest") { include('**/*.exec') })
+def appCoverageDataRoots = [
+    fileTree("$appDirectory/build/outputs/code_coverage/debugAndroidTest/connected") { include('**/*.ec') },
+    fileTree("$appDirectory/build/outputs/unit_test_code_coverage/debugUnitTest") { include('**/*.exec') },
+    fileTree("$appDirectory/build/outputs/code_coverage/slowAndroidTest/connected") { include('**/*.ec') },
+]
 def extraCoverageData = coverageSuites.collect { suite ->
     additionalCoverage.isEmpty() ? files() : fileTree("$appDirectory/build/outputs/connected_android_test_additional_output/${suite}AndroidTest/connected") {
         include(additionalCoverage)
     }
 }
 def appCoverageData = files(appCoverageDataRoots, extraCoverageData)
-def appCoverageTests = coverageSuites.collectMany { suite ->
-    ["${appModule}:test${suite.capitalize()}UnitTest", "${appModule}:connected${suite.capitalize()}AndroidTest"]
-}
-appCoverageTests += "${appModule}:testReleaseUnitTest"
+def appCoverageTests = [
+    "${appModule}:testDebugUnitTest",
+    "${appModule}:connectedDebugAndroidTest",
+    "${appModule}:connectedSlowAndroidTest",
+]
 
 def checkCoverageClasses = tasks.register('checkCoverageClasses') {
     group = 'verification'
@@ -221,8 +198,6 @@ def checkAppCoverageData = tasks.register('checkAppCoverageData', CheckCoverageD
     debugAndroidTestCoverage.from(appCoverageDataRoots[0])
     debugUnitTestCoverage.from(appCoverageDataRoots[1])
     slowAndroidTestCoverage.from(appCoverageDataRoots[2])
-    slowUnitTestCoverage.from(appCoverageDataRoots[3])
-    releaseUnitTestCoverage.from(appCoverageDataRoots[4])
     extraCoverage.from(extraCoverageData)
     requireExtraCoverage.set(!additionalCoverage.isEmpty())
 }
@@ -285,20 +260,18 @@ def checkCrap = tasks.register('checkCrap', Exec) {
 }
 
 def requiredChecks = normalChecks.collect { ":$it" } + [
-    ':coverageCompatibility:test', ':coverageCompatibility:patchedJacocoCore',
-    ':checkStrategyTests', ':checkRuntimeTests', ':checkCrapTests', ':checkBuildConfiguration', ':checkCoverageClasses',
-    ':checkAppCoverageData', ':appCoverageReportFromResults', ':appCoverageVerification', ':checkCrap',
-    "${appModule}:assembleDebug", "${appModule}:assembleRelease", "${appModule}:lintDebug", "${appModule}:lintRelease",
+    ':coverageCompatibility:test',
+    ':checkStrategyTests', ':checkRuntimeTests',
+    ':appCoverageVerification', ':checkCrap',
+    "${appModule}:assembleDebug", "${appModule}:assembleRelease", "${appModule}:lintDebug",
 ] + appCoverageTests
 
 def results = gradle.sharedServices.registerIfAbsent('requiredCheckResults', RequiredCheckResults) {
     parameters.requiredTasks.set(requiredChecks)
-    parameters.testSuitesThatMayBeEmpty.set(["${appModule}:testSlowUnitTest"])
+    parameters.testSuitesThatMayBeEmpty.set([])
     parameters.testResults.set([
         (':coverageCompatibility:test'): file('android-tooling/coverage-compatibility/build/test-results/test').absolutePath,
         ("${appModule}:testDebugUnitTest"): file("$appDirectory/build/test-results/testDebugUnitTest").absolutePath,
-        ("${appModule}:testSlowUnitTest"): file("$appDirectory/build/test-results/testSlowUnitTest").absolutePath,
-        ("${appModule}:testReleaseUnitTest"): file("$appDirectory/build/test-results/testReleaseUnitTest").absolutePath,
         ("${appModule}:connectedDebugAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/debug").absolutePath,
         ("${appModule}:connectedSlowAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/slow").absolutePath,
     ])

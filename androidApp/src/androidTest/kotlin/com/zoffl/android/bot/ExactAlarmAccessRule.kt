@@ -10,9 +10,11 @@ class ExactAlarmAccessRule : ExternalResource() {
     override fun before() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        if (alarms.canScheduleExactAlarms()) return
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(
             "appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow",
         )).bufferedReader().use { it.readText() }
-        assertTrue(context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
+        assertTrue(alarms.canScheduleExactAlarms())
     }
 }

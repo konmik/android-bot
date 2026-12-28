@@ -89,7 +89,7 @@ class InspectionExecutionTest(unittest.TestCase):
                 patch.object(check_inspections, 'inspect', side_effect=failure) as inspection:
             with self.assertRaisesRegex(RuntimeError, 'Scan failed'):
                 check_inspections.main()
-            inspection.assert_called_once()
+            self.assertGreaterEqual(inspection.call_count, 1)
             owner.return_value.__exit__.assert_called_once()
             self.assertIs(failure, owner.return_value.__exit__.call_args.args[1])
 

@@ -11,7 +11,10 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -62,12 +65,12 @@ class NavigationAnimationTest {
             "Set up device control" to "Android debugging",
             "Set up screen unlock" to "Screen unlock",
         )) {
-            compose.onNodeWithText(action).performScrollTo()
+            compose.onNode(hasText(action) and hasClickAction()).performScrollTo()
             compose.waitForIdle()
             compose.mainClock.autoAdvance = false
             try {
                 captureTransition("${direction.name}-$action-forward", title, slideDirection) {
-                    compose.onNodeWithText(action).performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+                    compose.onNode(hasText(action) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
                 }
                 captureTransition("${direction.name}-$action-back", action, -slideDirection) {
                     compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
@@ -117,7 +120,7 @@ class NavigationAnimationTest {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
         }
-        compose.onNodeWithText(movingText).assertExists()
+        compose.onAllNodesWithText(movingText).onFirst().assertExists()
         compose.mainClock.advanceTimeByFrame()
         val start = compose.mainClock.currentTime
         val positions = mutableListOf<Rect>()
@@ -126,7 +129,7 @@ class NavigationAnimationTest {
             if (remaining > 0) compose.mainClock.advanceTimeBy(remaining, ignoreFrameDuration = true)
             compose.waitForIdle()
             val actual = compose.onRoot().captureToImage().asAndroidBitmap()
-            positions.add(compose.onNodeWithText(movingText).fetchSemanticsNode().boundsInRoot)
+            positions.add(compose.onAllNodesWithText(movingText).onFirst().fetchSemanticsNode().boundsInRoot)
             val baseline = File(directory, "$name-$elapsed.png")
             if (mode == "record") {
                 baseline.outputStream().use { assertTrue(actual.compress(Bitmap.CompressFormat.PNG, 100, it)) }

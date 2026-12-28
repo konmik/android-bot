@@ -2,7 +2,8 @@ version: "1.0"
 linter: qodana-jvm-android
 projectJDK: "21"
 bootstrap: >-
-  java -jar gradle/wrapper/gradle-wrapper.jar
+  test -f androidApp/build/generated/source/buildConfig/debug/com/zoffl/android/bot/BuildConfig.java
+  || java -jar gradle/wrapper/gradle-wrapper.jar
   :androidApp:generateDebugBuildConfig
   -x :androidApp:prepareEnvironment
   -x :androidApp:prepareConfiguration
