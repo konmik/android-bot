@@ -85,24 +85,25 @@ dependencies {
 
 val defaultApplicationId = "com.zoffl.android.bot"
 val resolvedApplicationId = providers.gradleProperty("verificationApplicationId").getOrElse(defaultApplicationId)
-val localGoogleServicesPath = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+val localProperties = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
     .asText
-    .map { text ->
-        Properties().apply { load(StringReader(text)) }
-            .getProperty("googleServicesFile")
-            .orEmpty()
-            .trim()
-    }
-    .filter { it.isNotEmpty() }
-val configuredGoogleServicesPath = providers.gradleProperty("googleServicesFile")
-    .map { it.trim() }
-    .filter { it.isNotEmpty() }
-    .orElse(providers.environmentVariable("GOOGLE_SERVICES_JSON").map { it.trim() }.filter { it.isNotEmpty() })
-    .orElse(localGoogleServicesPath)
-    .orNull
+    .map { text -> Properties().apply { load(StringReader(text)) } }
+
+fun resolveLocalSetting(propertyName: String, envName: String): String? =
+    providers.gradleProperty(propertyName)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .orElse(providers.environmentVariable(envName).map { it.trim() }.filter { it.isNotEmpty() })
+        .orElse(localProperties.map { it.getProperty(propertyName).orEmpty().trim() }.filter { it.isNotEmpty() })
+        .orNull
+
+val configuredGoogleServicesPath = resolveLocalSetting("googleServicesFile", "GOOGLE_SERVICES_JSON")
 val activeGoogleServicesFile = configuredGoogleServicesPath
     ?.takeIf { resolvedApplicationId == defaultApplicationId }
     ?.let(::File)
+val releaseKeystoreFile = resolveLocalSetting("releaseKeystoreFile", "RELEASE_KEYSTORE_FILE")?.let(::File)?.takeIf(File::isFile)
+val releaseKeystorePasswordFile = resolveLocalSetting("releaseKeystorePasswordFile", "RELEASE_KEYSTORE_PASSWORD_FILE")?.let(::File)?.takeIf(File::isFile)
+val releaseKeyAlias = resolveLocalSetting("releaseKeyAlias", "RELEASE_KEY_ALIAS") ?: "release"
 val crashlyticsCollectionOverride = providers.gradleProperty("crashlyticsCollectionEnabled")
     .map { it.toBooleanStrict() }
     .orNull
@@ -140,6 +141,17 @@ android {
             merges += "META-INF/DEPENDENCIES"
         }
     }
+    signingConfigs {
+        if (releaseKeystoreFile != null && releaseKeystorePasswordFile != null) {
+            val password = releaseKeystorePasswordFile.readText().trim()
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = password
+                keyAlias = releaseKeyAlias
+                keyPassword = password
+            }
+        }
+    }
     buildTypes {
         debug {
             configure<CrashlyticsExtension> {
@@ -152,7 +164,10 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             manifestPlaceholders["crashlyticsCollectionEnabled"] = activeGoogleServicesFile != null && (crashlyticsCollectionOverride ?: true)
             manifestPlaceholders["analyticsCollectionEnabled"] = activeGoogleServicesFile != null && (analyticsCollectionOverride ?: true)
             configure<CrashlyticsExtension> {
