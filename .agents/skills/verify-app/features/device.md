@@ -1,6 +1,6 @@
 # Device control
 
-The app opens Device control and Android debugging setup from Settings. A paired wireless debugging connection lets the agent capture screenshots and control the phone through its `phone` tool.
+The app opens Device control and Android debugging setup from Settings. A paired wireless debugging connection lets the agent capture screenshots and control the phone through the `device-control` skill (`scripts/control.mjs`) via `bash`.
 
 ## Sub-features
 
@@ -23,7 +23,7 @@ Run `python $verify drive --run $run --feature device`. It navigates Chat `Back`
 
 Retain `device-<id>/actions.jsonl`, result, process proof, Settings/Device control/setup XML and PNGs, and `activity.txt`.
 
-For a phone screenshot journey, require an already paired, connected device and an active registered conversation. Ask the model to call the `phone` tool with empty actions. Retain its screenshot tool result. Pairing, hidden-display control (`--hidden`), coordinate actions, `Virtual screen preview`, and the active-control `Stop` action need separate explicit journeys; merely viewing setup does not prove them.
+For a phone screenshot journey, require an already paired, connected device and an active registered conversation. Ask the model to run `scripts/control.mjs screenshot` via `bash`. Retain its screenshot tool result. Pairing, virtual-screen (default) vs main-screen (`--main-screen`) control, coordinate actions, `Virtual screen preview`, and the active-control `Stop` action need separate explicit journeys; merely viewing setup does not prove them.
 
 ## Gotchas
 

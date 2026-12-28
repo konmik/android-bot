@@ -312,8 +312,8 @@ def chat_entry(tree):
     required = [
         label
         for label in (
-            "Grant Permissions",
-            "Choose a model to start chatting",
+            "Grant permissions",
+            "Choose a model",
             "Set up device control",
             "Set up screen unlock",
             "Set up web search",
@@ -735,7 +735,7 @@ def verify_notification(instance, output):
         shell("pm", "revoke", PACKAGE, permission)
         shell("am", "start", "-W", "-n", PACKAGE + "/com.zoffl.android.bot.MainActivity")
         sync_owned_pid()
-        instance.wait_for(lambda current: "Grant Permissions" in texts(current), timeout=20)
+        instance.wait_for(lambda current: "Grant permissions" in texts(current), timeout=20)
         deadline = time.monotonic() + 30
         denied_process = None
         while time.monotonic() < deadline:
@@ -748,7 +748,7 @@ def verify_notification(instance, output):
             raise RuntimeError("Agent process did not start after revoking notification permission")
         background(denied_process, "denied", visible=False)
         shell("am", "start", "-W", "-n", PACKAGE + "/com.zoffl.android.bot.MainActivity")
-        instance.wait_for(lambda current: "Grant Permissions" in texts(current), timeout=20)
+        instance.wait_for(lambda current: "Grant permissions" in texts(current), timeout=20)
         retained(instance, denied_process)
     finally:
         try:
