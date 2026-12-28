@@ -23,3 +23,9 @@ Get the latest APK from [GitHub Releases](https://github.com/konmik/android-bot/
 ## Privacy
 
 There are no developer servers, no ads, and no app accounts. Your chats, files, and credentials stay on your phone and leave only for the AI, search, or backup services you configure. Basic usage metrics and crash reports are sent to Google Firebase with advertising IDs disabled and without prompts, messages, files, or credentials. Full details are available inside the app under Settings > Data policy.
+
+## Built with Pi
+
+<a href="https://pi.dev"><img alt="Pi" src="https://pi.dev/logo-auto.svg" width="96"></a>
+
+Powered by [Pi](https://pi.dev).
