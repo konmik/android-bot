@@ -126,6 +126,9 @@ android {
         manifestPlaceholders["analyticsCollectionEnabled"] = activeGoogleServicesFile != null && (analyticsCollectionOverride ?: false)
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
         resValue("string", "app_name", rootProject.name)
         buildConfigField("String", "APP_NAME", "\"${rootProject.name}\"")
         versionCode = 3

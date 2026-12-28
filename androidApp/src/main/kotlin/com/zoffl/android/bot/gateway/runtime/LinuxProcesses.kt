@@ -87,7 +87,6 @@ class LinuxProcesses(
             "LANG" to "C.UTF-8",
             "APP_NAME" to BuildConfig.APP_NAME,
         )
-        if (File(native, "libproot_loader32.so").isFile) environment["PROOT_LOADER_32"] = "$native/libproot_loader32.so"
         return environment
     }
 

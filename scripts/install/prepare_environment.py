@@ -20,7 +20,6 @@ OUTPUT = ROOT / "androidApp/build/generated/environment"
 COMMANDS = {
     "bin/proot": "libproot_exec.so",
     "libexec/proot/loader": "libproot_loader.so",
-    "libexec/proot/loader32": "libproot_loader32.so",
 }
 
 
@@ -366,6 +365,8 @@ def main():
                 entries.append(entry)
         temporary_archive.replace(archive_path)
         native = output / "jniLibs" / abi
+        if native.exists():
+            shutil.rmtree(native)
         native.mkdir(parents=True, exist_ok=True)
         for package in architecture["proot"]:
             with deb_archive(checked(package)) as archive:
@@ -378,10 +379,7 @@ def main():
                         name = COMMANDS.get(
                             path, library_name(PurePosixPath(path).name)
                         )
-                        if path not in (
-                            "libexec/proot/loader",
-                            "libexec/proot/loader32",
-                        ):
+                        if path != "libexec/proot/loader":
                             payload, _ = normalize_elf(payload)
                         (native / name).write_bytes(payload)
                     elif path.startswith("share/doc/"):

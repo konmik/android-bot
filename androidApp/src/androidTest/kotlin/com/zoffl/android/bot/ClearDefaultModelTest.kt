@@ -75,7 +75,6 @@ class ClearDefaultModelTest {
                     "APP_NAME" to BuildConfig.APP_NAME, "PHONE_SOCKET" to "/device-control/control.sock",
                     "PHONE_OWNER" to owner, "PHONE_DISPLAY_POLICY" to DisplayPolicy.VirtualOnly.name,
                 )
-                if (File(native, "libproot_loader32.so").isFile) env["PROOT_LOADER_32"] = "$native/libproot_loader32.so"
                 val args = listOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.absolutePath,
                     "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/:/$HOST_MOUNT_DIRECTORY",
                     "-b", "${storage.workspaceDirectory()}:/workspace", "-b", "${storage.projectsDirectory()}:/projects",
