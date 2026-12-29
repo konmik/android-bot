@@ -37,6 +37,7 @@ Release signing keys are stored in `C:/g/_p/MyPrivateBot/`.
 ## Editing Constraints
 
 - Mutable state in static context is forbidden.
+- Dependencies declared in Koin must only be instantiated through Koin and never instantiated in place.
 - Side effects in `update` lambdas are strictly forbidden.
 - Never represent the absence of data with empty data. Use `null` instead.
 - Keep properties free of IO and heavy computations. Use explicit functions for that work.

@@ -18,17 +18,18 @@ import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.InstalledApps
 import com.zoffl.android.bot.gateway.device.readBoundedLine
-import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.ioDispatcher
 import com.zoffl.android.bot.util.log
 import java.io.BufferedReader
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -45,8 +46,10 @@ import org.json.JSONException
 import org.json.JSONObject
 
 @SuppressLint("PrivateApi")
-class HiddenAppServer(private val imeClassName: String = "com.zoffl.android.bot.AdbInputMethod") {
-    private val ioDispatcher = AppDispatchers().io
+class HiddenAppServer(
+    private val ioDispatcher: CoroutineDispatcher,
+    private val imeClassName: String = "com.zoffl.android.bot.AdbInputMethod",
+) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val commandMutex = Mutex()
     private val previewMutex = Mutex()
@@ -396,6 +399,6 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.android.bot.
 
     companion object {
         @JvmStatic
-        fun main(args: Array<String>) = HiddenAppServer().run(args)
+        fun main(args: Array<String>) = HiddenAppServer(ioDispatcher()).run(args)
     }
 }

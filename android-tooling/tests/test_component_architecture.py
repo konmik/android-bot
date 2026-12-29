@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'checks'))
 from check_component_architecture import (
+    APP_DISPATCHERS_INSTANTIATION_MESSAGE,
     DEFERRED_MESSAGE,
     DISPATCHERS_MESSAGE,
     JSON_MESSAGE,
@@ -67,6 +68,22 @@ class ComponentArchitectureTest(unittest.TestCase):
         }, module='app')
         self.assertEqual(1, len(errors), errors)
         self.assertIn(DISPATCHERS_MESSAGE, errors[0])
+
+    def test_rejects_in_place_app_dispatchers_instantiation(self):
+        errors = self.check_sources({
+            'app/src/main/kotlin/com/example/Work.kt': (
+                'package com.example\n'
+                'import com.example.util.AppDispatchers\n'
+                'val io = AppDispatchers().io\n'
+            ),
+            'app/src/main/kotlin/com/example/di/CoroutineModule.kt': (
+                'package com.example.di\n'
+                'import com.example.util.AppDispatchers\n'
+                'fun create() = AppDispatchers()\n'
+            ),
+        }, module='app')
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn(APP_DISPATCHERS_INSTANTIATION_MESSAGE, errors[0])
 
     def test_rejects_local_json_factory_and_json_trees(self):
         errors = self.check_sources({

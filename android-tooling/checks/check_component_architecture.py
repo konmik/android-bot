@@ -20,6 +20,7 @@ JSON_TREE_NAMES = {
 }
 DEFERRED_MESSAGE = 'Use suspend operations and StateFlow instead of Deferred.'
 DISPATCHERS_MESSAGE = 'Inject AppDispatchers and use its io dispatcher.'
+APP_DISPATCHERS_INSTANTIATION_MESSAGE = 'Inject AppDispatchers through Koin instead of instantiating it in place.'
 JSON_MESSAGE = 'Use the shared appJson instance.'
 JSON_TREE_MESSAGE = 'Serialize JSON with @Serializable data classes instead of raw JSON trees.'
 
@@ -44,7 +45,7 @@ def json_construction(values, start, end):
     return end < len(values) and values[end] in {'(', '{'}
 
 
-def violations(text, kotlin, shared_initializer, dispatcher_owner):
+def violations(text, kotlin, shared_initializer, dispatcher_owner, is_di_module=False):
     items = list(tokens(text, templates=kotlin, nested_comments=kotlin))
     values = [value.strip('`') for value, _ in items]
     package, imports, headers_indices, _ = headers(items)
@@ -66,6 +67,11 @@ def violations(text, kotlin, shared_initializer, dispatcher_owner):
 
     for index, (token, offset) in enumerate(items):
         name = token.strip('`')
+        if not is_di_module and name == 'AppDispatchers' and index not in headers_indices:
+            prev = values[index - 1] if index > 0 else ''
+            nxt = values[index + 1] if index + 1 < len(values) else ''
+            if nxt == '(' and prev not in {'class', 'constructor', 'fun', '::'}:
+                yield offset, APP_DISPATCHERS_INSTANTIATION_MESSAGE
         if not dispatcher_owner and name in {'IO', 'getIO'}:
             separator = index - 1
             if values[index - 2:index] in (['?', '.'], [':', ':']):
@@ -105,7 +111,8 @@ def check(root, *, module=None):
         kotlin = path.suffix.lower() != '.java'
         shared_initializer = path.name == 'AppJson.kt'
         dispatcher_owner = path.name == 'AppDispatchers.kt'
-        for offset, message in violations(text, kotlin, shared_initializer, dispatcher_owner):
+        is_di_module = path.parent.name == 'di' and path.name.endswith('Module.kt')
+        for offset, message in violations(text, kotlin, shared_initializer, dispatcher_owner, is_di_module):
             line = text.count('\n', 0, offset) + 1
             column = offset - text.rfind('\n', 0, offset)
             errors.append(f'{relative}:{line}:{column}: {message}')
