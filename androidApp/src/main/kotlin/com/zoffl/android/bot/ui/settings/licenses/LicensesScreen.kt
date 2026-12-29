@@ -98,15 +98,15 @@ fun filterLicenseGroups(
 ): List<LicenseAccordionGroup> {
     val trimmed = query.trim()
     val result = ArrayList<LicenseAccordionGroup>()
-    for (group in groups) {
-        val title = layerDisplayName(group.layer, resources)
-        val items = if (trimmed.isEmpty()) {
-            group.items
+    for ((layer, items) in groups) {
+        val title = layerDisplayName(layer, resources)
+        val filtered = if (trimmed.isEmpty()) {
+            items
         } else {
-            group.items.filter { matchesComponent(it, title, trimmed) }
+            items.filter { matchesComponent(it, title, trimmed) }
         }
-        if (items.isNotEmpty()) {
-            result.add(LicenseAccordionGroup(key = group.layer.name, title = title, items = items))
+        if (filtered.isNotEmpty()) {
+            result.add(LicenseAccordionGroup(key = layer.name, title = title, items = filtered))
         }
     }
     return result
@@ -114,7 +114,7 @@ fun filterLicenseGroups(
 
 private fun StringBuilder.appendTrimmedParagraph(text: String?) {
     val trimmed = text?.trim()
-    if (trimmed != null && trimmed.isNotEmpty()) {
+    if (!trimmed.isNullOrEmpty()) {
         append("\n\n")
         append(trimmed)
     }
@@ -181,7 +181,7 @@ private fun LicensesLoadedContent(
 ) {
     val resources = LocalResources.current
     var query by rememberSaveable { mutableStateOf("") }
-    var customOpenGroups by rememberSaveable(stateSaver = nullableStringSetSaver()) { mutableStateOf<Set<String>?>(null) }
+    var customOpenGroups by rememberSaveable(stateSaver = nullableStringSetSaver()) { mutableStateOf(null) }
     var searchCollapsedGroups by remember(query) { mutableStateOf(emptySet<String>()) }
     var expandedComponentId by rememberSaveable { mutableStateOf<String?>(null) }
     var dialogFamilyId by rememberSaveable { mutableStateOf<String?>(null) }

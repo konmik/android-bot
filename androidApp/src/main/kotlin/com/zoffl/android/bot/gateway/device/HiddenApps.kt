@@ -187,7 +187,7 @@ class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatcher
     }
 
     private suspend fun flushClears(): Result<Unit, DeviceError> {
-        for ((released, version) in clearVersions.entries.toList()) {
+        for ([released, version] in clearVersions.entries.toList()) {
             transport.clearTarget(released).handleFailure { return Result.Failure(it) }
             clearVersions.remove(released, version)
         }
@@ -233,8 +233,7 @@ class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatcher
 
     private fun isConnectionActive(generation: Long): Boolean {
         val status = transport.status()
-        if (generation != status.generation) return false
-        return status is AdbTransportStatus.Connected
+        return generation == status.generation && status is AdbTransportStatus.Connected
     }
 
     private fun isTargetTakenOver(owner: String, connectionGen: Long, targetGen: Long): Boolean {
@@ -242,10 +241,8 @@ class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatcher
         return matchesTakeover(taken, connectionGen, targetGen)
     }
 
-    private fun matchesTakeover(taken: Pair<Long, Long>, connectionGen: Long, targetGen: Long): Boolean {
-        if (taken.first != connectionGen) return false
-        return matchesTargetGeneration(taken.second, targetGen)
-    }
+    private fun matchesTakeover(taken: Pair<Long, Long>, connectionGen: Long, targetGen: Long): Boolean =
+        taken.first == connectionGen && matchesTargetGeneration(taken.second, targetGen)
 
     private fun matchesTargetGeneration(takenTargetGen: Long, targetGen: Long): Boolean =
         takenTargetGen == targetGen

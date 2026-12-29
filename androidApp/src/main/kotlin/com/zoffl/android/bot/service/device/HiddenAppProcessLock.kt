@@ -11,24 +11,28 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.channels.FileLock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 
-class HiddenAppProcessLock {
+class HiddenAppProcessLock(private val ioDispatcher: CoroutineDispatcher) {
     private var processLockFile: RandomAccessFile? = null
     private var processLock: FileLock? = null
     private var processPidFile: File? = null
 
-    suspend fun acquire(callbackMode: Boolean): Result<Unit, DeviceError> {
+    suspend fun acquire(callbackMode: Boolean): Result<Unit, DeviceError> = withContext(ioDispatcher) {
         val userId = Process.myUid() / 100000
         val lockPath = "/data/local/tmp/com.zoffl.android.bot-device-control-$userId.lock"
         val pidFile = File("/data/local/tmp/com.zoffl.android.bot-device-control-$userId.pid")
         processPidFile = pidFile
-        val file = RandomAccessFile(lockPath, "rw")
-        processLockFile = file
+        val file = runInterruptible(ioDispatcher) {
+            RandomAccessFile(lockPath, "rw").also { processLockFile = it }
+        }
         Os.chmod(lockPath, 384)
-        waitForProcessLock(file, pidFile, callbackMode).handleFailure { return Result.Failure(it) }
+        waitForProcessLock(file, pidFile, callbackMode).handleFailure { return@withContext Result.Failure(it) }
         writeProcessPid(pidFile)
-        return Result.Success(Unit)
+        Result.Success(Unit)
     }
 
     fun release() {
@@ -57,10 +61,13 @@ class HiddenAppProcessLock {
         pidFile: File,
         callbackMode: Boolean,
         waitedMs: Long,
-    ): Boolean = if (tryAcquireProcessLock(file)) {
-        false
-    } else {
-        continueWaitingForProcessLock(callbackMode, pidFile, waitedMs)
+    ): Boolean {
+        val acquired = file.channel.tryLock()
+        if (acquired != null) {
+            processLock = acquired
+            return false
+        }
+        return continueWaitingForProcessLock(callbackMode, pidFile, waitedMs)
     }
 
     private fun continueWaitingForProcessLock(
@@ -70,12 +77,6 @@ class HiddenAppProcessLock {
     ): Boolean {
         maybeSignalStaleHelper(callbackMode, pidFile, waitedMs)
         return waitedMs < 5_000L
-    }
-
-    private fun tryAcquireProcessLock(file: RandomAccessFile): Boolean {
-        val acquired = file.channel.tryLock() ?: return false
-        processLock = acquired
-        return true
     }
 
     private fun maybeSignalStaleHelper(callbackMode: Boolean, pidFile: File, waitedMs: Long) {
@@ -126,13 +127,16 @@ class HiddenAppProcessLock {
         if (isSignalablePid(pid)) pid else null
 
     private fun isSignalablePid(pid: Int): Boolean =
-        if (pid > 1) isOtherProcessPid(pid) else false
+        (pid > 1) and isOtherProcessPid(pid)
 
     private fun isOtherProcessPid(pid: Int): Boolean = pid != Process.myPid()
 
     private fun isHelperProcess(pid: Int): Boolean {
         val cmdlineFile = File("/proc/$pid/cmdline")
-        return if (cmdlineFile.exists()) cmdlineFile.readText().contains("HiddenAppServer") else false
+        return when {
+            cmdlineFile.exists() -> cmdlineFile.readText().contains("HiddenAppServer")
+            else -> false
+        }
     }
 
     private fun removeOwnPidFile(pidFile: File) {

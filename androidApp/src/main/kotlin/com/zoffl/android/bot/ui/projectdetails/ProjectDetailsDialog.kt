@@ -21,8 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,7 +76,10 @@ fun ProjectDetailsDialog(
     ),
 ) {
     val state by model.state.collectAsState()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     val scope = rememberCoroutineScope()
     val readyState = state as? ProjectDetailsUiState.Ready
     var showConfirmation by rememberSaveable(destination.projectFolder, readyState != null) { mutableStateOf(false) }
@@ -216,8 +220,8 @@ private fun ProjectDetailsReadyContent(
                     SettingsRow(title = stringResource(R.string.project_details_disk_images), summary = "")
                 }
                 is ProjectDiskUsageState.Loaded -> {
-                    for (row in disk.rows) {
-                        SettingsRow(title = stringResource(row.labelRes), summary = row.value.asString())
+                    for ((labelRes, value) in disk.rows) {
+                        SettingsRow(title = stringResource(labelRes), summary = value.asString())
                     }
                 }
             }

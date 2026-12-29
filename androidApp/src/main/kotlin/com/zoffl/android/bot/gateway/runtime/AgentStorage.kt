@@ -78,10 +78,8 @@ class AgentStorage(context: Context, private val dispatchers: AppDispatchers) {
         return Result.Success(segments)
     }
 
-    private fun hasValidContainerPathChars(cwd: String): Boolean {
-        if (!cwd.startsWith('/') || '\\' in cwd) return false
-        return hasNoControlChars(cwd)
-    }
+    private fun hasValidContainerPathChars(cwd: String): Boolean =
+        cwd.startsWith('/') && '\\' !in cwd && hasNoControlChars(cwd)
 
     private fun hasNoControlChars(cwd: String): Boolean {
         for (ch in cwd) {

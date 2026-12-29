@@ -47,7 +47,7 @@ class BackupConnectionViewModel(private val store: BackupSettings) : ViewModel()
 
     init {
         viewModelScope.launch {
-            captureResult({ Unit }) { store.load() }
+            captureResult({}) { store.load() }
         }
     }
 

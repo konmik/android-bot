@@ -36,7 +36,7 @@ fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
 }
 
 @Composable
-private fun uiTextOrEmpty(text: UiText?): String = if (text != null) text.asString() else ""
+private fun uiTextOrEmpty(text: UiText?): String = text?.asString() ?: ""
 
 @Composable
 private fun RamUsageCategory(section: RamSectionState) {

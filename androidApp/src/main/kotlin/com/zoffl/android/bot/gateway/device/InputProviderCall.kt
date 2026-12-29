@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.gateway.device
 
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.AttributionSource
 import android.hardware.HardwareBuffer
@@ -42,6 +43,7 @@ class HiddenInputProviderGateway(private val ioDispatcher: CoroutineDispatcher) 
         }
     }
 
+    @SuppressLint("PrivateApi")
     private fun openProvider(uri: Uri, tag: String): Result<ExternalProviderHandle, DeviceError> = try {
         val authority = uri.authority ?: return providerUnavailable()
         val managerInterface = Class.forName("android.app.IActivityManager")
@@ -159,6 +161,7 @@ class HiddenInputProviderGateway(private val ioDispatcher: CoroutineDispatcher) 
         String::class.java,
     ).invoke(manager, authority, userId, token, tag)
 
+    @SuppressLint("PrivateApi")
     private fun findContentProviderCallMethod(): Method = Class.forName("android.content.IContentProvider").getMethod(
         "call",
         AttributionSource::class.java,

@@ -169,7 +169,7 @@ class HiddenAppCommandExecutor(
         operation == "visible-launch" || isNonBackPress(operation, args)
 
     private fun isNonBackPress(operation: String, args: JSONObject?): Boolean =
-        if (operation == "press") isNonBackAction(args) else false
+        operation == "press" && isNonBackAction(args)
 
     private fun isNonBackAction(args: JSONObject?): Boolean =
         optStringArg(args, "action") != "back"
@@ -209,8 +209,8 @@ class HiddenAppCommandExecutor(
 
     private fun encodeInstalledApp(app: InstalledApp): JSONObject {
         val launchers = JSONArray()
-        for (launcher in app.launchers) {
-            launchers.put(JSONObject().put("name", launcher.name).put("component", launcher.component))
+        for ((name, component) in app.launchers) {
+            launchers.put(JSONObject().put("name", name).put("component", component))
         }
         return JSONObject().put("name", app.name).put("package", app.packageName).put("launchers", launchers)
     }
@@ -218,7 +218,7 @@ class HiddenAppCommandExecutor(
     private fun optStringArg(args: JSONObject?, key: String): String =
         if (args == null) "" else stringOrEmpty(args.optString(key))
 
-    private fun stringOrEmpty(value: String?): String = if (value == null) "" else value
+    private fun stringOrEmpty(value: String?): String = value ?: ""
 
     private suspend fun executeHiddenLaunch(owner: String, args: JSONObject?): Result<JSONObject, DeviceError> {
         val spec = parseIntentSpec(args ?: JSONObject()).getOrElse { return Result.Failure(it) }

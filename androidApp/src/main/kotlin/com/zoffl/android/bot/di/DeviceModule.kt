@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.di
 
 import com.zoffl.android.bot.gateway.chat.CameraCaptures
-import com.zoffl.android.bot.gateway.chat.ChatImageLoader
 import com.zoffl.android.bot.gateway.chat.StoredChatImages
 import com.zoffl.android.bot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.android.bot.gateway.device.AdbDiscovery

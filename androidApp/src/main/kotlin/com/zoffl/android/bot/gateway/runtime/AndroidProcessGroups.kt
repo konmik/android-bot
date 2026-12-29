@@ -10,6 +10,9 @@ import com.zoffl.android.bot.util.getOrElse
 import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -85,7 +88,7 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
         try {
             val operation = withContext(dispatchers.io) {
                 captureResult({ it.message ?: "Could not start the Linux process." }) {
-                    val gate = "printf '%s\\n' \"\$\$\" && IFS= read -r start && [ \"\$start\" = run ] && exec \"\$@\""
+                    val gate = $$"printf '%s\\n' \"$$\" && IFS= read -r start && [ \"$start\" = run ] && exec \"$@\""
                     val builder = ProcessBuilder(listOf("/system/bin/setsid", "/system/bin/sh", "-c", gate, "linux") + arguments)
                     builder.environment().apply { clear(); putAll(environment) }
                     val child = Child(builder.start(), dispatchers.io)
@@ -131,7 +134,7 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
         private class FailureTracker(var first: String? = null)
 
         suspend fun claim(): Result<Unit, String> {
-            val identity = withTimeoutOrNull(5_000) { nextLine() }
+            val identity = withTimeoutOrNull(5.seconds) { nextLine() }
                 ?: return Result.Failure("Linux process startup timed out.")
             val parsed = parseClaimedGroup(identity)
             if (parsed is Result.Failure) return parsed
@@ -267,7 +270,7 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
         private suspend fun terminateGroupAndProcess(tracker: FailureTracker) {
             val id = group
             sendTermSignal(id, tracker)
-            val stopped = awaitStopped(id, 500)
+            val stopped = awaitStopped(id, 500.milliseconds)
             recordResultFailure(tracker, stopped)
             if (!isConfirmedStopped(stopped)) forceKillGroupAndProcess(id, tracker)
             if (tracker.first == null) group = null
@@ -284,7 +287,7 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
         private suspend fun forceKillGroupAndProcess(id: Int?, tracker: FailureTracker) {
             if (id != null) recordResultFailure(tracker, signal(id, OsConstants.SIGKILL))
             if (process.isAlive) process.destroyForcibly()
-            recordKillOutcome(awaitStopped(id, 5_000), tracker)
+            recordKillOutcome(awaitStopped(id, 5.seconds), tracker)
         }
 
         private fun recordKillOutcome(killed: Result<Boolean, String>, tracker: FailureTracker) {
@@ -320,13 +323,13 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
             if (tracker.first == null) tracker.first = message
         }
 
-        private suspend fun awaitStopped(id: Int?, timeout: Long): Result<Boolean, String> =
+        private suspend fun awaitStopped(id: Int?, timeout: Duration): Result<Boolean, String> =
             withTimeoutOrNull(timeout) { pollUntilStopped(id) } ?: Result.Success(false)
 
         private suspend fun pollUntilStopped(id: Int?): Result<Boolean, String> {
             while (true) {
                 stopCheckResult(id)?.let { return it }
-                delay(20)
+                delay(20.milliseconds)
             }
         }
 

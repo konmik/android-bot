@@ -63,12 +63,12 @@ private fun selectedChatCwd(projects: ProjectsState): String? {
 
 private fun selectedChatState(cwd: String?, registry: ProjectSessionRegistryState): ChatState {
     val session = if (cwd != null) registry.sessions[cwd] else null
-    return if (session != null) session.chat else ChatState.NotStarted(ChatConversationData(cwd = cwd))
+    return session?.chat ?: ChatState.NotStarted(ChatConversationData(cwd = cwd))
 }
 
 private fun hasSessionActivity(registry: ProjectSessionRegistryState, phase: ChatPhase): Boolean {
-    for (session in registry.sessions.values) {
-        if (session.activity == phase) return true
+    for ([_, _, _, activity] in registry.sessions.values) {
+        if (activity == phase) return true
     }
     return false
 }
@@ -106,13 +106,13 @@ private fun normalizeConversationCwd(cwd: String): String {
 
 private fun existingFolders(projects: ProjectsState): Set<String> {
     val folders = mutableSetOf<String>()
-    for (project in projects.projects) folders.add(project.folder)
+    for ([_, folder] in projects.projects) folders.add(folder)
     return folders
 }
 
 private fun containsProject(projects: List<Project>, folder: String): Boolean {
-    for (item in projects) {
-        if (item.folder == folder) return true
+    for ([_, itemFolder] in projects) {
+        if (itemFolder == folder) return true
     }
     return false
 }

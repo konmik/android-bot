@@ -166,7 +166,7 @@ class ScheduledSessionTest {
                 }
                 val store = mockk<ProjectStore> {
                     coEvery { load() } returns Result.Success(StoredProjectsSnapshot())
-                    coEvery { ensureOpenChatSessionId() } returns Result.Success("open-chat")
+                    coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("open-chat")
                     coEvery { ensureSessionIdForCwd("/projects/calendar") } returns Result.Success("canonical-session")
                 }
                 val schedules = fixture.schedules()

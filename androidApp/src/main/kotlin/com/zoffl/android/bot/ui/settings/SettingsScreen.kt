@@ -7,7 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
-import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
@@ -66,7 +65,7 @@ fun SettingsScreen(
         popTransitionSpec = { motion.transition(layoutDirection, pop = true) },
         predictivePopTransitionSpec = { motion.transition(layoutDirection, pop = true) },
         backStack = backStack,
-        sceneStrategies = listOf(DialogSceneStrategy<NavKey>(), SinglePaneSceneStrategy<NavKey>()),
+        sceneStrategies = listOf(DialogSceneStrategy(), SinglePaneSceneStrategy()),
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
         entryProvider = entryProvider {
             entry<SettingsDestination.Home> { SettingsHomeScreen(::navigate) }

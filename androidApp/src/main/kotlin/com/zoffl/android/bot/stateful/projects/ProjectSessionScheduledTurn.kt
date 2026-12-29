@@ -3,7 +3,6 @@ package com.zoffl.android.bot.stateful.projects
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.chat.data
-import com.zoffl.android.bot.stateful.chat.displayPolicy
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import java.util.UUID

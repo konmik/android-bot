@@ -4,6 +4,7 @@ import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -34,7 +35,7 @@ class AgentHostGateway(
         var failure: String? = null
     }
 
-    private class Session(val key: HostSessionKey, val host: Host, val sessionId: String, val settings: Boolean) {
+    private class Session(val host: Host, val sessionId: String, val settings: Boolean) {
         val events = Channel<String>(64)
         var collectorBound = false
         var closedAwaited = false
@@ -113,7 +114,7 @@ class AgentHostGateway(
     ): Result<HostOpenBooking<Session>, String> {
         if (!enqueue(host, command)) return Result.Failure("The agent host command queue is full.")
         val key = HostSessionKey(nextKey.incrementAndGet())
-        val session = Session(key, host, sessionId, settings)
+        val session = Session(host, sessionId, settings)
         reservations[sessionId] = session
         sessions[key] = session
         return Result.Success(HostOpenBooking.Admitted(key))
@@ -350,7 +351,7 @@ class AgentHostGateway(
         session.phase = SessionPhase.Closing
         if (session.host.stopping) return
         session.deadline = scope.launch {
-            delay(10_000)
+            delay(10.seconds)
             synchronized(lock) {
                 if (session.phase == SessionPhase.Closing) stopHost(session.host, "The agent session did not close in time.")
             }

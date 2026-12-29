@@ -25,7 +25,7 @@ class AgentHostFilesystemRuntimeTest {
         val device = dependencies.get<AndroidDeviceControl>()
         val launcher = dependencies.get<LinuxProcesses>()
         val directory = File(storage.temporaryDirectory(), "debian-package-${UUID.randomUUID()}")
-        testDeviceSocketServer().status().assertSuccess()
+        testDeviceSocketServer().state.value.status.assertSuccess()
         val owner = device.register(DisplayPolicy.VirtualOnly)
 
         try {

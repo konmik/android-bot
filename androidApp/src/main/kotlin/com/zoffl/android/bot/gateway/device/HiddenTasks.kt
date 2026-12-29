@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.gateway.device
 
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.ComponentName
@@ -23,6 +24,7 @@ data class RunningTaskSummary(
     val origActivity: ComponentName? = null,
 )
 
+@SuppressLint("PrivateApi")
 class HiddenTasks private constructor(
     private val service: Any,
     private val getTasks: Method,
@@ -58,14 +60,14 @@ class HiddenTasks private constructor(
         }
     }
 
-    fun removeTasksOnDisplay(displayId: Int) {
+    fun removeTasksOnDisplay(targetDisplayId: Int) {
         val current = tasksBlocking()
         if (current !is Result.Success) return
         val removeTask = captureResult({}) { taskManagerClass.getMethod("removeTask", Int::class.javaPrimitiveType) }
         if (removeTask !is Result.Success) return
-        for (task in current.value) {
-            if (task.displayId == displayId) {
-                captureResult({}) { removeTask.value.invoke(service, task.taskId) }
+        for ((taskId, displayId) in current.value) {
+            if (displayId == targetDisplayId) {
+                captureResult({}) { removeTask.value.invoke(service, taskId) }
             }
         }
     }
@@ -153,10 +155,8 @@ class HiddenTasks private constructor(
             return fillTaskArguments(types)
         }
 
-        private fun startsWithIntParameter(types: Array<Class<*>>): Boolean {
-            if (types.isEmpty()) return false
-            return types[0] == Int::class.javaPrimitiveType
-        }
+        private fun startsWithIntParameter(types: Array<Class<*>>): Boolean =
+            types.isNotEmpty() && types[0] == Int::class.javaPrimitiveType
 
         private fun fillTaskArguments(types: Array<Class<*>>): Array<Any?>? {
             val values = arrayOfNulls<Any>(types.size)

@@ -9,6 +9,7 @@ import com.zoffl.android.bot.util.appJson
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
+import com.zoffl.android.bot.util.map
 import java.io.BufferedReader
 import java.io.File
 import java.io.OutputStream
@@ -95,10 +96,8 @@ class AgentInstaller(
     private fun readyRootOrNull(root: File): File? =
         if (isReadyRoot(root)) root else null
 
-    private fun isReadyRoot(root: File): Boolean {
-        if (!Files.isDirectory(root.toPath(), NOFOLLOW_LINKS)) return false
-        return File(root, ".ready").isFile
-    }
+    private fun isReadyRoot(root: File): Boolean =
+        Files.isDirectory(root.toPath(), NOFOLLOW_LINKS) && File(root, ".ready").isFile
 
     private fun synchronizeTimezone(root: File, timezone: String): Result<Unit, String> =
         captureResult({ it.message ?: "Could not update the agent timezone." }) {
@@ -134,7 +133,7 @@ class AgentInstaller(
         val manifest = (manifestResult as Result.Success).value
         val selectedResult = selectArchitecture(manifest)
         if (selectedResult is Result.Failure) return selectedResult
-        val (abi, architecture) = (selectedResult as Result.Success).value
+        val [abi, architecture] = (selectedResult as Result.Success).value
         val environments = app.filesDir.toPath().resolve("linux/environments")
         runInterruptible(dispatchers.io) { Files.createDirectories(environments) }
         val rootPath = environments.resolve("${manifest.environmentId}-$abi")
@@ -183,8 +182,7 @@ class AgentInstaller(
         if (Files.exists(rootPath, NOFOLLOW_LINKS)) {
             return Result.Failure("The installed agent environment is incomplete.")
         }
-        val extracted = extractToRoot(environments, rootPath, architecture)
-        return if (extracted is Result.Failure) extracted else Result.Success(root)
+        return extractToRoot(environments, rootPath, architecture).map { root }
     }
 
     private fun isAlreadyInstalled(root: File, expectedSha: String): Boolean {
@@ -244,10 +242,8 @@ class AgentInstaller(
         return Result.Success(Unit)
     }
 
-    private fun hasRequiredExecutables(stageDir: File): Boolean {
-        if (!File(stageDir, "usr/local/bin/node").isFile) return false
-        return File(stageDir, "bin/bash").isFile
-    }
+    private fun hasRequiredExecutables(stageDir: File): Boolean =
+        File(stageDir, "usr/local/bin/node").isFile && File(stageDir, "bin/bash").isFile
 
     private suspend fun promoteStage(stage: Path, stageDir: File, root: Path, sha256: String) {
         runInterruptible(dispatchers.io) {
@@ -264,8 +260,7 @@ class AgentInstaller(
         val entriesResult = readIndexEntries(architecture)
         if (entriesResult is Result.Failure) return entriesResult
         val entries = (entriesResult as Result.Success).value
-        val valid = validateEntryTree(entries, architecture)
-        return if (valid is Result.Failure) valid else Result.Success(entries)
+        return validateEntryTree(entries, architecture).map { entries }
     }
 
     private fun readIndexEntries(architecture: EnvironmentArchitecture): Result<List<EnvironmentEntry>, String> {
@@ -317,8 +312,8 @@ class AgentInstaller(
     }
 
     private fun createStageDirectories(entries: List<EnvironmentEntry>, stage: Path) {
-        for (entry in entries) {
-            if (entry.kind == "directory") Files.createDirectories(stage.resolve(entry.path))
+        for ((path, kind) in entries) {
+            if (kind == "directory") Files.createDirectories(stage.resolve(path))
         }
     }
 
@@ -387,13 +382,8 @@ class AgentInstaller(
         return if (bytes == expectedSize) Result.Success(Unit) else Result.Failure("Incomplete agent payload.")
     }
 
-    private fun countFileEntries(entries: List<EnvironmentEntry>): Int {
-        var total = 0
-        for (entry in entries) {
-            if (entry.kind == "file") total++
-        }
-        return total
-    }
+    private fun countFileEntries(entries: List<EnvironmentEntry>): Int =
+        entries.count { it.kind == "file" }
 
     private suspend fun applyStageMetadata(entries: List<EnvironmentEntry>, stage: Path): Result<Unit, String> {
         val context = currentCoroutineContext()
@@ -425,25 +415,17 @@ class AgentInstaller(
     private fun isUnsafePath(path: String): Boolean =
         '\\' in path || path.split('/').any { it in UNSAFE_PATH_SEGMENTS }
 
-    private fun linkEscapesInstallation(path: String, target: String): Boolean {
-        if (isEmptyOrRootTarget(target)) return true
-        return resolvedLinkEscapes(path, Path.of(target))
-    }
+    private fun linkEscapesInstallation(path: String, target: String): Boolean =
+        isEmptyOrRootTarget(target) || resolvedLinkEscapes(path, Path.of(target))
 
-    private fun isEmptyOrRootTarget(target: String): Boolean {
-        if (target.isEmpty()) return true
-        return target.startsWith('/')
-    }
+    private fun isEmptyOrRootTarget(target: String): Boolean =
+        target.isEmpty() || target.startsWith('/')
 
-    private fun resolvedLinkEscapes(path: String, resolved: Path): Boolean {
-        if (resolved.isAbsolute) return true
-        return normalizedLinkEscapes(Path.of(path).resolveSibling(resolved).normalize())
-    }
+    private fun resolvedLinkEscapes(path: String, resolved: Path): Boolean =
+        resolved.isAbsolute || normalizedLinkEscapes(Path.of(path).resolveSibling(resolved).normalize())
 
-    private fun normalizedLinkEscapes(normalized: Path): Boolean {
-        if (normalized.startsWith("..")) return true
-        return normalized.toString().isEmpty()
-    }
+    private fun normalizedLinkEscapes(normalized: Path): Boolean =
+        normalized.startsWith("..") || normalized.toString().isEmpty()
 
     private fun deleteDirectorySafely(directory: Path) {
         captureResult({}) { deleteDirectory(directory) }

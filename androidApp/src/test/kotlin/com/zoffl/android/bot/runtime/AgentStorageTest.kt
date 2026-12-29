@@ -57,9 +57,9 @@ class AgentStorageTest {
         }
         try {
             val store = ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
-            val first = store.ensureOpenChatSessionId().assertSuccess()
+            val first = store.ensureSessionIdForCwd("/workspace").assertSuccess()
             assertEquals(first, UUID.fromString(first).toString())
-            assertEquals(first, ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).ensureOpenChatSessionId().assertSuccess())
+            assertEquals(first, ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).ensureSessionIdForCwd("/workspace").assertSuccess())
         } finally {
             preferences.edit().clear().commit()
             directory.deleteRecursively()

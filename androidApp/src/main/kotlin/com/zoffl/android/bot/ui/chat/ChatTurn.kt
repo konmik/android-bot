@@ -26,10 +26,7 @@ private fun startsNewChatTurn(
     messageKey: String,
     userMessageKeys: Set<String>,
     previousUserMessageKey: String?,
-): Boolean {
-    if (messageKey !in userMessageKeys) return false
-    return isDifferentKey(messageKey, previousUserMessageKey)
-}
+): Boolean = messageKey in userMessageKeys && isDifferentKey(messageKey, previousUserMessageKey)
 
 private fun isDifferentKey(messageKey: String, previousUserMessageKey: String?): Boolean =
     messageKey != previousUserMessageKey

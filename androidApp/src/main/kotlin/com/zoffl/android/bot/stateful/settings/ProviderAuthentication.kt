@@ -12,7 +12,6 @@ import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.map
-import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -112,7 +111,6 @@ private fun projectActiveCoordinatorAuth(connected: Boolean, current: AuthIntern
     )
 }
 
-@OptIn(ExperimentalUuidApi::class)
 class ProviderAuthentication(
     private val coordinator: ProviderSessionCoordinator,
     dispatchers: AppDispatchers,
@@ -421,10 +419,8 @@ class ProviderAuthentication(
         return active.takeIf { matchesOptionalSession(it, sessionToken) }
     }
 
-    private fun matchesOptionalSession(active: AuthInternals.Active, sessionToken: String?): Boolean {
-        if (sessionToken == null) return true
-        return active.sessionToken == sessionToken
-    }
+    private fun matchesOptionalSession(active: AuthInternals.Active, sessionToken: String?): Boolean =
+        sessionToken == null || active.sessionToken == sessionToken
 
     private fun canSubmitPrompt(activePrompt: AuthPromptInternals, answer: String, select: Boolean): Boolean =
         !activePrompt.submitting && matchesSubmissionPrompt(activePrompt.prompt, answer, select)

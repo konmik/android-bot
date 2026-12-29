@@ -16,6 +16,7 @@ import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -50,7 +51,7 @@ class ScreenCredentials(
         if (mutableState.value != Readiness.Loading) return
         currentCoroutineContext().ensureActive()
         val job = scope.launch {
-            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS) {
+            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS.milliseconds) {
                 operations.withLock {
                     if (mutableState.value == Readiness.Loading) refreshLocked()
                 }
@@ -64,7 +65,7 @@ class ScreenCredentials(
         currentCoroutineContext().ensureActive()
         var result: Result<Unit, String> = Result.Failure("Could not save the screen credential.")
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS) {
+            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS.milliseconds) {
                 operations.withLock {
                     val saved = captureResult("Could not save the screen credential.") {
                         store.save(kind, secret)
@@ -86,7 +87,7 @@ class ScreenCredentials(
         currentCoroutineContext().ensureActive()
         var result: Result<Unit, String> = Result.Failure("Could not remove the screen credential.")
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS) {
+            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS.milliseconds) {
                 operations.withLock {
                     val removed = captureResult("Could not remove the screen credential.") {
                         store.delete()

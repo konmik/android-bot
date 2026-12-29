@@ -11,8 +11,6 @@ data class HostSessionKey(val value: Long)
 data class HostRetentionId(val value: Long)
 
 class HostCommand<T>(val serializer: KSerializer<T>, val value: T) {
-    fun encodePayload(): String = appJson.encodeToString(serializer, value)
-
     fun encodeEnvelope(sessionId: String): String = appJson.encodeToString(
         WireHostCommandEnvelope.serializer(serializer),
         WireHostCommandEnvelope(sessionId = sessionId, command = value),

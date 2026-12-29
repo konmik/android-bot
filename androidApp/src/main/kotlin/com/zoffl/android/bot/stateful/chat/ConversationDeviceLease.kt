@@ -136,10 +136,8 @@ class ConversationDeviceLease(
             snapshot
         }
 
-    private fun isRegisteredBound(state: ConversationDeviceLeaseState): Boolean {
-        if (state !is ConversationDeviceLeaseState.Bound) return false
-        return isPhase(state.phase, ConversationLeasePhase.Registered)
-    }
+    private fun isRegisteredBound(state: ConversationDeviceLeaseState): Boolean =
+        state is ConversationDeviceLeaseState.Bound && isPhase(state.phase, ConversationLeasePhase.Registered)
 
     private fun isPhase(actual: ConversationLeasePhase, expected: ConversationLeasePhase): Boolean =
         actual == expected
@@ -195,10 +193,8 @@ class ConversationDeviceLease(
     ): ConversationDeviceLeaseState =
         if (isFinishingOwner(state, finishedOwner)) state.copy(phase = ConversationLeasePhase.Registered) else state
 
-    private fun isFinishingOwner(state: ConversationDeviceLeaseState.Bound, finishedOwner: String): Boolean {
-        if (state.phase != ConversationLeasePhase.Finishing) return false
-        return state.owner == finishedOwner
-    }
+    private fun isFinishingOwner(state: ConversationDeviceLeaseState.Bound, finishedOwner: String): Boolean =
+        state.phase == ConversationLeasePhase.Finishing && state.owner == finishedOwner
 
     suspend fun close(sessionResult: Result<Unit, String>): Result<Unit, String> {
         val previous = beginClosing(sessionResult)
@@ -273,5 +269,5 @@ class ConversationDeviceLease(
     private fun mergeCloseResult(
         sessionResult: Result<Unit, String>,
         released: Result<Unit, String>,
-    ): Result<Unit, String> = if (sessionResult is Result.Failure) sessionResult else released
+    ): Result<Unit, String> = sessionResult as? Result.Failure ?: released
 }

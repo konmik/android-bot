@@ -9,8 +9,6 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.descriptors.PrimitiveKind
-import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
@@ -69,7 +67,6 @@ object IntentExtraValueSerializer : KSerializer<IntentExtraValue> {
     }
 }
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WireIntentSpec(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val uri: String? = null,
@@ -299,10 +296,11 @@ fun skipJsonWhitespace(source: String, start: Int): Int {
 fun scanJsonStringEnd(source: String, start: Int): Int {
     var i = start + 1
     while (i < source.length) {
-        val c = source[i]
-        if (c == '\\') i += 2
-        else if (c == '"') return i + 1
-        else i++
+        when (source[i]) {
+            '\\' -> i += 2
+            '"' -> return i + 1
+            else -> i++
+        }
     }
     return -1
 }

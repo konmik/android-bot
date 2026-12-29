@@ -11,8 +11,8 @@ import com.zoffl.android.bot.gateway.device.HiddenCaptureResult
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
 import com.zoffl.android.bot.gateway.device.HiddenDisplayLaunch
 import com.zoffl.android.bot.gateway.device.IntentLaunchSpec
-import com.zoffl.android.bot.gateway.device.validateHiddenLaunchReply
-import com.zoffl.android.bot.gateway.device.validateScreenUnlockReply
+import com.zoffl.android.bot.gateway.device.validateHiddenLaunchEnvelope
+import com.zoffl.android.bot.gateway.device.validateScreenUnlockEnvelope
 import com.zoffl.android.bot.gateway.settings.CredentialKind
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
@@ -366,7 +366,7 @@ class HiddenAppsConnectionTest {
             coEvery { bindOwner(any(), any()) } coAnswers { nextReply("bind-owner").map {} }
             coEvery { launchHidden(any(), any()) } coAnswers {
                 nextReply("launch").flatMap { obj ->
-                    validateHiddenLaunchReply(obj.toString()).map { gen ->
+                    validateHiddenLaunchEnvelope("""{"result":$obj}""").map { gen ->
                         val displayId = (obj["displayId"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: 1
                         val taskId = (obj["taskId"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: -1
                         HiddenDisplayLaunch(HiddenDisplayGeometry(displayId, 0, 100, 200), taskId, true, gen)
@@ -389,7 +389,7 @@ class HiddenAppsConnectionTest {
                 nextReply("display").map { HiddenDisplayGeometry(0, 0, 100, 200) }
             }
             coEvery { unlockScreen(any(), any(), any()) } coAnswers {
-                nextReply("unlock-screen").flatMap { validateScreenUnlockReply(it.toString()) }
+                nextReply("unlock-screen").flatMap { validateScreenUnlockEnvelope("""{"result":$it}""") }
             }
             coEvery { disconnect(any()) } answers {
                 val expectedGeneration = firstArg<Long?>()

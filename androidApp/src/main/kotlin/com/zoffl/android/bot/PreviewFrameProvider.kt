@@ -33,13 +33,12 @@ class PreviewFrameProvider(
     }
 
     private fun renderPreviewBundle(buffer: HardwareBuffer?): Bundle {
-        val rendered = if (buffer == null) false else buffer.use(::renderBuffer)
+        val rendered = buffer?.use(::renderBuffer) ?: false
         return Bundle().apply { putBoolean("rendered", rendered) }
     }
 
-    private fun renderBuffer(frame: HardwareBuffer): Boolean {
-        if (Thread.currentThread().isInterrupted) return false
-        return try {
+    private fun renderBuffer(frame: HardwareBuffer): Boolean =
+        !Thread.currentThread().isInterrupted && try {
             runBlocking(dispatchers.io) {
                 previewSurface.renderHardwareBuffer(frame)
             }
@@ -47,7 +46,6 @@ class PreviewFrameProvider(
             Thread.currentThread().interrupt()
             false
         }
-    }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
         throw UnsupportedOperationException()

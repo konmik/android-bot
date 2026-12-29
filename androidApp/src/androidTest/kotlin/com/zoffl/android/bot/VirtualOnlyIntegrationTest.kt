@@ -51,7 +51,7 @@ class VirtualOnlyIntegrationTest {
         assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
-        testDeviceSocketServer().status().assertSuccess()
+        testDeviceSocketServer().state.value.status.assertSuccess()
         if (testAdbConnection().state.value !is AdbConnectionState.Connected) helperCoverage.connect(port, automation).assertSuccess()
         withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
         val secret = "8274"

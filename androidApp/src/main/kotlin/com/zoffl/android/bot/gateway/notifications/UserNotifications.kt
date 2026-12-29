@@ -87,13 +87,11 @@ class UserNotifications(private val app: Application, private val dispatchers: A
     fun notificationProjectFolder(intent: Intent): String? {
         if (!isNotificationIntent(intent.data)) return null
         val folder = intent.getStringExtra(PROJECT_FOLDER) ?: return null
-        return if (folder.isNotBlank()) folder else null
+        return folder.ifBlank { null }
     }
 
-    private fun isNotificationIntent(data: Uri?): Boolean {
-        if (data == null) return false
-        return hasNotificationOrigin(data) && data.lastPathSegment != null
-    }
+    private fun isNotificationIntent(data: Uri?): Boolean =
+        data != null && hasNotificationOrigin(data) && data.lastPathSegment != null
 
     private fun hasNotificationOrigin(data: Uri): Boolean =
         data.scheme == "com.zoffl.android.bot" && data.authority == "notification"

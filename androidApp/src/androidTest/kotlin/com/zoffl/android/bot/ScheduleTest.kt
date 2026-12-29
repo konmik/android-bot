@@ -313,7 +313,7 @@ class ScheduleTest {
         try {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceSocketServer().status().assertSuccess()
+            testDeviceSocketServer().state.value.status.assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)).assertSuccess()
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()

@@ -145,7 +145,7 @@ class ScheduleTasks(
             val path = canonicalScheduleDirectory(it.cwd)
             path == directory || path.startsWith("$directory/")
         }
-        for (task in matching) revokeLocked(task.id, delete = true).getOrElse { return@withLock Result.Failure(it) }
+        for ((id) in matching) revokeLocked(id, delete = true).getOrElse { return@withLock Result.Failure(it) }
         Result.Success(Unit)
     }
 
@@ -283,7 +283,7 @@ class ScheduleTasks(
         allowed: Boolean,
     ): Result<Map<String, ScheduledTask>, String> {
         val restored = current.toMutableMap()
-        for ((id, original) in current) {
+        for ([id, original] in current) {
             val updated = restoreSingleTask(original, now, allowed).getOrElse { return Result.Failure(it) }
             restored[id] = updated
         }
@@ -365,7 +365,7 @@ class ScheduleTasks(
     }
 
     private fun recoverInterruptedTasks(tasks: Map<String, ScheduledTask>): Map<String, ScheduledTask> =
-        tasks.mapValues { (_, task) -> recoverInterruptedTask(task) }
+        tasks.mapValues { [_, task] -> recoverInterruptedTask(task) }
 
     private fun recoverInterruptedTask(task: ScheduledTask): ScheduledTask {
         val run = task.lastRun

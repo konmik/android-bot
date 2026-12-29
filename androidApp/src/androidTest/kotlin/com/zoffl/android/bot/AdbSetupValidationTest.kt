@@ -148,7 +148,8 @@ class AdbSetupValidationTest {
         val pair = checkNotNull(awaitPairingNotification().pairingCodeAction())
         reply(pair, "000000")
         compose.waitUntil(5_000) {
-            pairingNotification()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == "Pairing with this phone..."
+            pairingNotification()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ==
+                app.getString(R.string.adb_pairing_status_pairing)
         }
         val cancel = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }
         compose.onNodeWithText("Start pairing").performClick()

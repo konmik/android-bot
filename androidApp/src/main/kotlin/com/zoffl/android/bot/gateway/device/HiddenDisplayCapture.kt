@@ -176,10 +176,8 @@ private suspend fun guardUnavailableFailure(
     is Result.Failure -> guarded
 }
 
-private fun isUnavailableTextInput(error: DeviceError, isTextInput: Boolean): Boolean {
-    if (!isTextInput) return false
-    return error.code == "display_unavailable"
-}
+private fun isUnavailableTextInput(error: DeviceError, isTextInput: Boolean): Boolean =
+    isTextInput and (error.code == "display_unavailable")
 
 private fun validateInputDisplay(
     displayId: Int,
@@ -292,15 +290,10 @@ private fun shouldContinueFreshFrameWait(
     active: HiddenDisplayTarget,
     deadline: Long,
     lastResult: Result<Unit, DeviceError>,
-): Boolean {
-    if (lastResult is Result.Failure) return false
-    return needsFreshFrameWait(active, deadline)
-}
+): Boolean = lastResult !is Result.Failure && needsFreshFrameWait(active, deadline)
 
-private fun needsFreshFrameWait(active: HiddenDisplayTarget, deadline: Long): Boolean {
-    if (active.hasFreshFrame()) return false
-    return isBeforeDeadline(deadline)
-}
+private fun needsFreshFrameWait(active: HiddenDisplayTarget, deadline: Long): Boolean =
+    (!active.hasFreshFrame()) and isBeforeDeadline(deadline)
 
 private fun isBeforeDeadline(deadline: Long): Boolean =
     SystemClock.uptimeMillis() < deadline

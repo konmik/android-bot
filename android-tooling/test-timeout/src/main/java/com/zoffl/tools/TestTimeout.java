@@ -7,10 +7,12 @@ import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.NullMarked;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
 
+@NullMarked
 public final class TestTimeout implements TestExecutionListener {
     private final long timeoutMillis = Long.parseLong(System.getProperty("localTestTimeoutMillis"));
     private final Timer timer = new Timer("test-timeout", true);

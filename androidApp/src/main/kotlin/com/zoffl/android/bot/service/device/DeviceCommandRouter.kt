@@ -296,10 +296,8 @@ class DeviceCommandRouter(
         return false
     }
 
-    private fun isAllowedScheduleRoot(cwd: String): Boolean {
-        if (!cwd.startsWith('/')) return false
-        return topScheduleRoot(cwd) in ALLOWED_SCHEDULE_ROOTS
-    }
+    private fun isAllowedScheduleRoot(cwd: String): Boolean =
+        cwd.startsWith('/') && topScheduleRoot(cwd) in ALLOWED_SCHEDULE_ROOTS
 
     private fun topScheduleRoot(cwd: String): String =
         "/" + cwd.substring(1).substringBefore('/')
@@ -428,7 +426,7 @@ class DeviceCommandRouter(
 
     private suspend fun runBatch(owner: String, op: IncomingDeviceOperation.Batch, timeoutMs: Long): Result<DeviceResult, DeviceError> {
         val policy = deviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it) }
-        for (item in op.steps) validateControlPolicy(policy, item.step, item.hidden).handleFailure { return Result.Failure(it) }
+        for ((step, hidden) in op.steps) validateControlPolicy(policy, step, hidden).handleFailure { return Result.Failure(it) }
         return deviceControl.executeBatch(owner, op.steps, timeoutMs).map(DeviceResult::BatchResults)
     }
 

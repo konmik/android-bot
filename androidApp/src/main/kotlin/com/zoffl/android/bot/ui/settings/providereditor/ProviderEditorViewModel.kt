@@ -65,7 +65,7 @@ class ProviderEditorViewModel(
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            combine(session.state, authentication.state, ::Pair).collect { (providerState, authState) ->
+            combine(session.state, authentication.state, ::Pair).collect { [providerState, authState] ->
                 internals.update { it.copy(providerState = providerState, authState = authState) }
             }
         }
@@ -128,17 +128,15 @@ class ProviderEditorViewModel(
     }
 
     private suspend fun previewApiKeyIfNeeded(): Result<AuthPrompt?, UiText> {
-        if (!shouldPreviewApiKey()) return Result.Success(null)
+        val catalog = internals.value.providerState.catalog()
+        if (!shouldPreviewApiKey(catalog)) return Result.Success(null)
         return captureResult({ authErrorText(it.message) }) {
             authentication.previewPrompt(providerId, "api_key")
         }.flatMap { it }
     }
 
-    private fun shouldPreviewApiKey(): Boolean {
-        val catalog = internals.value.providerState.catalog() ?: return false
-        if (catalog.connectedDraftId == draftId) return false
-        return hasInteractiveApiKeyMethod(findProvider(catalog, providerId))
-    }
+    private fun shouldPreviewApiKey(catalog: ProviderCatalog?): Boolean =
+        catalog != null && catalog.connectedDraftId != draftId && hasInteractiveApiKeyMethod(findProvider(catalog, providerId))
 
     private fun finishInitialLoad(preview: Result<AuthPrompt?, UiText>) {
         val prepared = if (preview is Result.Success) preview.value else null
@@ -438,7 +436,7 @@ class ProviderEditorViewModel(
     }
 
     private suspend fun runDiscardTask(initialNeedsDiscard: Boolean) {
-        val result = captureResult({ Unit }) { performDiscardWork(initialNeedsDiscard) }
+        val result = captureResult({}) { performDiscardWork(initialNeedsDiscard) }
         when (result) {
             is Result.Success -> applyDiscardOutcome(result.value)
             is Result.Failure -> failDiscarding(UiText.Resource(R.string.provider_auth_failed), resolveShouldDiscard(initialNeedsDiscard))

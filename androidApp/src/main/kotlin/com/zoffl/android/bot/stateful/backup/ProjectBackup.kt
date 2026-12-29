@@ -69,9 +69,7 @@ class ProjectBackup(
     }
 
     suspend fun run(): Result<String, String> {
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is ProjectBackupState.Running) current else ProjectBackupState.Running
-        }
+        val previous = mutableState.getAndUpdate { ProjectBackupState.Running }
         if (previous is ProjectBackupState.Running) return Result.Failure("A backup is already running.")
         return try {
             val result = settings.load().flatMap { connection -> createAndUploadBackup(connection) }
@@ -102,7 +100,7 @@ class ProjectBackup(
 
     private suspend fun runBackupWithCleanup(connection: BackupConnection): Result<String, String> {
         val artifact = createArchiveUnderLocks().getOrElse { return Result.Failure(it) }
-        var cleanup: Result<Unit, String> = Result.Success(Unit)
+        val cleanup: Result<Unit, String>
         val uploaded = try {
             sftp.upload(connection, artifact).map { artifact.name }
         } finally {

@@ -124,8 +124,7 @@ class AndroidAdbSetup(
 
     private suspend fun isConnectedOrRestored(generation: Long): Boolean {
         val status = connection.state.first { it !is AdbConnectionState.Connecting }
-        if (status is AdbConnectionState.Connected) return true
-        return tryRestoreHelper(generation)
+        return status is AdbConnectionState.Connected || tryRestoreHelper(generation)
     }
 
     private fun isGenerationActive(generation: Long): Boolean =
@@ -145,8 +144,8 @@ class AndroidAdbSetup(
     private suspend fun collectDiscoveredEndpoints(generation: Long) {
         discovery.endpoints("_adb-tls-connect._tcp.")
             .combine(connection.state.map { it is AdbConnectionState.Connected }.distinctUntilChanged()) { result, connected -> result to connected }
-            .takeWhile { (result, connected) -> result is Result.Success && !connected }
-            .collectLatest { (result, _) -> connectDiscoveredEndpoints(result, generation) }
+            .takeWhile { [result, connected] -> result is Result.Success && !connected }
+            .collectLatest { [result, _] -> connectDiscoveredEndpoints(result, generation) }
     }
 
     private suspend fun connectDiscoveredEndpoints(result: Result<List<AdbEndpoint>, String>, generation: Long) {
@@ -182,7 +181,7 @@ class AndroidAdbSetup(
         if (!shouldContinueAutoConnect(generation)) Result.Success(Unit) else connection.connect(endpoint.port)
 
     private fun isEndpointConnected(connected: Result<Unit, String>): Boolean =
-        if (connected is Result.Success) isTransportConnected() else false
+        (connected is Result.Success) and isTransportConnected()
 
     private fun isTransportConnected(): Boolean =
         connection.state.value is AdbConnectionState.Connected
@@ -217,6 +216,7 @@ class AndroidAdbSetup(
         }
     }
 
+    @Suppress("unused")
     suspend fun disconnect(): Result<Unit, String> {
         if (!state.value.started) return Result.Failure("Device control has not started.")
         val saved = startLock.withLock {

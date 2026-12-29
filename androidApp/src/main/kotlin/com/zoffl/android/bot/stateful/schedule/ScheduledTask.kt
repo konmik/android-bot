@@ -76,10 +76,8 @@ class CronExpression private constructor(
         }
     }
 
-    private fun matches(date: LocalDate): Boolean {
-        if (date.monthValue !in months) return false
-        return matchesDay(date)
-    }
+    private fun matches(date: LocalDate): Boolean =
+        date.monthValue in months && matchesDay(date)
 
     private fun matchesDay(date: LocalDate): Boolean {
         val dom = date.dayOfMonth in days
@@ -190,6 +188,6 @@ class CronExpression private constructor(
             return Result.Success(start..end step step)
         }
 
-        private fun inBounds(value: Int, low: Int, high: Int): Boolean = value >= low && value <= high
+        private fun inBounds(value: Int, low: Int, high: Int): Boolean = value in low..high
     }
 }

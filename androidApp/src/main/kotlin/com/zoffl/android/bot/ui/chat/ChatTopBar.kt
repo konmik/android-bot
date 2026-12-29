@@ -145,7 +145,7 @@ private fun ChatModelSubtitle(modelName: String?, thinkingLevel: ThinkingLevel) 
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
         ) {
-            lastModelSubtitle?.let { (name, level) ->
+            lastModelSubtitle?.let { [name, level] ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

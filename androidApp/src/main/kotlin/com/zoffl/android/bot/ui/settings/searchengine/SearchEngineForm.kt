@@ -15,23 +15,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.search.SearchEngine
@@ -189,12 +191,16 @@ private fun SearchEngineApiKeyField(
     onApiKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
 ) {
-    OutlinedTextField(
-        value = apiKey,
-        onValueChange = onApiKeyChange,
+    val textState = remember { TextFieldState(apiKey) }
+    if (textState.text.toString() != apiKey) {
+        textState.setTextAndPlaceCursorAtEnd(apiKey)
+    }
+    OutlinedSecureTextField(
+        state = textState,
         label = { Text(stringResource(R.string.common_api_key)) },
         supportingText = if (!requiresKey) ({ Text(stringResource(R.string.search_engine_optional)) }) else null,
-        visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+        textObfuscationMode = if (keyVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+        inputTransformation = { onApiKeyChange(asCharSequence().toString()) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         trailingIcon = {
             AppIconButton(onClick = onToggleKeyVisibility, enabled = !busy) {
@@ -204,7 +210,6 @@ private fun SearchEngineApiKeyField(
                 )
             }
         },
-        singleLine = true,
         enabled = !busy,
         modifier = Modifier.fillMaxWidth(),
     )

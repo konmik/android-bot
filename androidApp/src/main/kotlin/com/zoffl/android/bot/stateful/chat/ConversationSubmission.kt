@@ -100,7 +100,7 @@ private fun expectedSubmittedText(prompt: ChatPrompt): String =
 
 private fun promptImageMimeTypes(prompt: ChatPrompt): List<String> {
     val types = mutableListOf<String>()
-    for (image in prompt.images) types.add(image.mimeType)
+    for ([_, mimeType] in prompt.images) types.add(mimeType)
     return types
 }
 

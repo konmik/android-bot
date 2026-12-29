@@ -8,7 +8,6 @@ import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -105,10 +103,7 @@ fun shouldCancelAfterDecision(
     decision: PermissionLaunchDecision?,
     runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>?,
     settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>?,
-): Boolean {
-    if (decision == null) return false
-    return !executePermissionDecision(activity, decision, runtimeLauncher, settingsLauncher)
-}
+): Boolean = decision != null && !executePermissionDecision(activity, decision, runtimeLauncher, settingsLauncher)
 
 private suspend fun runPermissionStep(
     activity: Activity,
@@ -126,7 +121,6 @@ private suspend fun runPermissionStep(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainScreen(
     onOpenChat: () -> Unit,
@@ -148,13 +142,12 @@ fun MainScreen(
     var settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>? = null
 
     fun launchPermissionStep(step: suspend (Set<AppPermission>) -> PermissionLaunchDecision?) {
-        val currentActivity = activity
-        if (currentActivity == null) {
+        if (activity == null) {
             model.cancelPermissionGrant()
             return
         }
         scope.launch {
-            runPermissionStep(currentActivity, step, runtimeLauncher, settingsLauncher, model::cancelPermissionGrant)
+            runPermissionStep(activity, step, runtimeLauncher, settingsLauncher, model::cancelPermissionGrant)
         }
     }
 
@@ -200,21 +193,19 @@ fun MainScreen(
                     item {
                         ListItem(
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                            headlineContent = { Text(stringResource(R.string.main_open_chat)) },
                             leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
                             modifier = Modifier.clickable(onClick = onOpenChat),
-                        )
+                        ) { Text(stringResource(R.string.main_open_chat)) }
                     }
                     items(current.projects, key = { it.folder }) { project ->
                         ListItem(
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                            headlineContent = { Text(project.name) },
                             leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
                             modifier = Modifier.combinedClickable(
                                 onClick = { onSelectProject(Destination.Chat(project.folder)) },
                                 onLongClick = { onInspectProject(Destination.ProjectDetails(project.folder)) },
                             ),
-                        )
+                        ) { Text(project.name) }
                     }
                 }
                 is MainUiState.Setup -> {

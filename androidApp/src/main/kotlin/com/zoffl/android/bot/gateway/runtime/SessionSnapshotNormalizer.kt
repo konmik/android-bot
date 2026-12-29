@@ -107,10 +107,8 @@ private class JsonNormalizer(private val source: String) {
         }
     }
 
-    private fun isObjectValueFor(frame: JsonFrame, key: String): Boolean {
-        if (!frame.isObject || frame.expectKey) return false
-        return frame.activeKey == key
-    }
+    private fun isObjectValueFor(frame: JsonFrame, key: String): Boolean =
+        frame.isObject && !frame.expectKey && frame.activeKey == key
 
     private fun trackedKeyName(token: String): String? {
         if (token == "\"content\"") return "content"
@@ -126,10 +124,11 @@ fun normalizeSessionSnapshotJson(source: String): String {
 private fun scanStringEnd(source: String, start: Int): Int {
     var i = start + 1
     while (i < source.length) {
-        val c = source[i]
-        if (c == '\\') i += 2
-        else if (c == '"') return i + 1
-        else i++
+        when (source[i]) {
+            '\\' -> i += 2
+            '"' -> return i + 1
+            else -> i++
+        }
     }
     return -1
 }

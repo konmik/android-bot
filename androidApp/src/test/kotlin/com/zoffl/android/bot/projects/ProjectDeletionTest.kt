@@ -52,7 +52,7 @@ class ProjectDeletionTest {
         )
         val store = mockk<ProjectStore> {
             coEvery { load() } returns Result.Success(stored)
-            coEvery { ensureOpenChatSessionId() } returns Result.Success("workspace-session")
+            coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
             coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
             coEvery { checkProjectDirectory("alpha") } returns Result.Success(Unit)
             coEvery { checkFolderSessionsWithin("/projects/alpha") } returns Result.Success(Unit)

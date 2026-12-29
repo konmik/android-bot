@@ -78,11 +78,11 @@ fun filterPolicySections(
 private fun StringBuilder.appendSectionText(section: DataPolicySection) {
     append("\n\n")
     append(section.title.uppercase(Locale.ROOT))
-    for (entry in section.items) {
+    for ((label, text) in section.items) {
         append("\n- ")
-        append(entry.label)
+        append(label)
         append(": ")
-        append(entry.text)
+        append(text)
     }
 }
 
@@ -256,7 +256,7 @@ private fun DataPolicyFilterChips(
 
 @Composable
 private fun DataPolicySectionCard(section: DataPolicySection) {
-    val (badgeBackground, badgeForeground) = badgeColors(section.category)
+    val [badgeBackground, badgeForeground] = badgeColors(section.category)
     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

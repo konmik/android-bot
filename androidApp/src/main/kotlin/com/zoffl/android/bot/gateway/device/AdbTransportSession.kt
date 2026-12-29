@@ -18,6 +18,8 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -170,10 +172,8 @@ class AdbClientPool(private val identityStore: AdbIdentityStore) {
 
     suspend fun isConnected(): Boolean = adbLock.withLock { isManagerConnected(adbManager) }
 
-    private fun isManagerConnected(manager: AdbConnectionManager?): Boolean {
-        if (manager == null) return false
-        return manager.isConnected
-    }
+    private fun isManagerConnected(manager: AdbConnectionManager?): Boolean =
+        manager?.isConnected == true
 
     suspend fun connect(port: Int?, allowAuthorizationPrompt: Boolean): Result<AdbConnectionManager, String> = adbLock.withLock {
         reuseConnectedAdbManager()?.let { return@withLock Result.Success(it) }
@@ -296,47 +296,16 @@ suspend fun runAdbSessionWriteLoop(
     }
 }
 
-suspend fun runAdbSessionReadLoop(
-    active: AdbSession,
-    ioDispatcher: CoroutineDispatcher,
-    onLine: (AdbSession, String) -> Boolean,
-    onRetire: (AdbSession) -> Unit,
-) {
-    try {
-        readSessionLines(active, ioDispatcher, onLine)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-    } finally {
-        onRetire(active)
+fun adbSessionLines(active: AdbSession, ioDispatcher: CoroutineDispatcher): Flow<String> = flow {
+    while (true) {
+        when (
+            val result = readBoundedLine(active.reader(), 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher)
+        ) {
+            is Result.Failure -> continue
+            is Result.Success -> {
+                val line = result.value ?: break
+                emit(line)
+            }
+        }
     }
-}
-
-private suspend fun readSessionLines(
-    active: AdbSession,
-    ioDispatcher: CoroutineDispatcher,
-    onLine: (AdbSession, String) -> Boolean,
-) {
-    while (stepSessionRead(active, ioDispatcher, onLine)) {
-    }
-}
-
-private suspend fun stepSessionRead(
-    active: AdbSession,
-    ioDispatcher: CoroutineDispatcher,
-    onLine: (AdbSession, String) -> Boolean,
-): Boolean = when (
-    val result = readBoundedLine(active.reader(), 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher)
-) {
-    is Result.Failure -> true
-    is Result.Success -> handleSessionReadLine(active, result.value, onLine)
-}
-
-private fun handleSessionReadLine(
-    active: AdbSession,
-    line: String?,
-    onLine: (AdbSession, String) -> Boolean,
-): Boolean {
-    if (line == null) return false
-    return onLine(active, line)
 }

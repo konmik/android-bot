@@ -78,12 +78,12 @@ class ProjectCommandsBehaviorTest {
         backup.writeText("""{"/projects/notes":"notes-session","/projects/notes/nested":"nested-session","/projects/notes-other":"sibling-session"}""")
         val ids = ProjectStore(app, storage, mockDispatchers(dispatcher))
         assertEquals("notes-session", ids.ensureSessionIdForCwd("/projects/notes").assertSuccess())
-        assertEquals("nested-session", ids.sessionIdForCwd("/projects/notes/nested").assertSuccess())
+        assertEquals("nested-session", ids.sessionIdsForCwd("/projects/notes/nested").assertSuccess().firstOrNull())
         ids.removeFolderSessionIds("/projects/notes").assertSuccess()
         val restored = ProjectStore(app, storage, mockDispatchers(dispatcher))
-        assertNull(restored.sessionIdForCwd("/projects/notes").assertSuccess())
-        assertNull(restored.sessionIdForCwd("/projects/notes/nested").assertSuccess())
-        assertEquals("sibling-session", restored.sessionIdForCwd("/projects/notes-other").assertSuccess())
+        assertNull(restored.sessionIdsForCwd("/projects/notes").assertSuccess().firstOrNull())
+        assertNull(restored.sessionIdsForCwd("/projects/notes/nested").assertSuccess().firstOrNull())
+        assertEquals("sibling-session", restored.sessionIdsForCwd("/projects/notes-other").assertSuccess().firstOrNull())
         assertEquals("sibling-session", restored.ensureSessionIdForCwd("/projects/notes-other").assertSuccess())
     }
 
@@ -99,12 +99,12 @@ class ProjectCommandsBehaviorTest {
         val sibling = ids.ensureSessionIdForCwd("/projects/notes-other").assertSuccess()
         val restored = ProjectStore(app, storage, mockDispatchers(dispatcher))
         assertEquals(manual, restored.ensureSessionIdForCwd("/projects/notes").assertSuccess())
-        assertEquals(nested, restored.sessionIdForCwd("/projects/notes/nested").assertSuccess())
+        assertEquals(nested, restored.sessionIdsForCwd("/projects/notes/nested").assertSuccess().firstOrNull())
         restored.removeFolderSessionIds("/projects/notes").assertSuccess()
         val afterDeletion = ProjectStore(app, storage, mockDispatchers(dispatcher))
-        assertNull(afterDeletion.sessionIdForCwd("/projects/notes").assertSuccess())
-        assertNull(afterDeletion.sessionIdForCwd("/projects/notes/nested").assertSuccess())
-        assertEquals(sibling, afterDeletion.sessionIdForCwd("/projects/notes-other").assertSuccess())
+        assertNull(afterDeletion.sessionIdsForCwd("/projects/notes").assertSuccess().firstOrNull())
+        assertNull(afterDeletion.sessionIdsForCwd("/projects/notes/nested").assertSuccess().firstOrNull())
+        assertEquals(sibling, afterDeletion.sessionIdsForCwd("/projects/notes-other").assertSuccess().firstOrNull())
     }
 
     @Test
@@ -224,15 +224,15 @@ class ProjectCommandsBehaviorTest {
             val calendarSession = fixture.projects.forDirectory("/projects/calendar/nested").assertSuccess().id
             val notesSession = fixture.projects.forDirectory("/projects/notes/nested").assertSuccess().id
             val beforeDeletion = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, mockDispatchers(fixture.dispatcher))
-            assertEquals(calendarSession, beforeDeletion.sessionIdForCwd("/projects/calendar/nested").assertSuccess())
-            assertEquals(notesSession, beforeDeletion.sessionIdForCwd("/projects/notes/nested").assertSuccess())
+            assertEquals(calendarSession, beforeDeletion.sessionIdsForCwd("/projects/calendar/nested").assertSuccess().firstOrNull())
+            assertEquals(notesSession, beforeDeletion.sessionIdsForCwd("/projects/notes/nested").assertSuccess().firstOrNull())
             fixture.deleteCommand(calendar.folder).assertSuccess()
             assertFalse(removed.exists())
             assertTrue(retained.isFile)
             assertEquals(listOf(notes), fixture.projects.state.value.projects.projects)
             val folders = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, mockDispatchers(fixture.dispatcher))
-            assertNull(folders.sessionIdForCwd("/projects/calendar/nested").assertSuccess())
-            assertEquals(notesSession, folders.sessionIdForCwd("/projects/notes/nested").assertSuccess())
+            assertNull(folders.sessionIdsForCwd("/projects/calendar/nested").assertSuccess().firstOrNull())
+            assertEquals(notesSession, folders.sessionIdsForCwd("/projects/notes/nested").assertSuccess().firstOrNull())
         }
     }
 

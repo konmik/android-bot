@@ -72,7 +72,7 @@ class AndroidDeviceControl(
     private val stateful: Stateful<DeviceState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = readiness(connection.state.value, setup.state.value, leases.state.value),
-        reduce = { (transport, setupState, leaseState) -> readiness(transport, setupState, leaseState) },
+        reduce = { [transport, setupState, leaseState] -> readiness(transport, setupState, leaseState) },
         combined = combine(connection.state, setup.state, leases.state, ::Triple),
     )
     val state: StateFlow<DeviceState> = stateful.state
@@ -160,7 +160,7 @@ class AndroidDeviceControl(
 
     suspend fun executeBatch(owner: String, steps: List<BatchStep>, timeoutMs: Long): Result<List<BatchStepResult>, DeviceError> {
         currentCoroutineContext().ensureActive()
-        val (held, policy) = acquire(owner).getOrElse { return Result.Failure(it) }
+        val [held, policy] = acquire(owner).getOrElse { return Result.Failure(it) }
         if (!actionLock.tryLock()) return busy()
         return runBatchWithActionLock(held, policy, steps, timeoutMs)
     }
@@ -271,7 +271,7 @@ class AndroidDeviceControl(
 
     private suspend fun finishBatchOperation(operation: Job?) {
         withContext(NonCancellable) {
-            if (operation != null) operation.cancelAndJoin()
+            operation?.cancelAndJoin()
             synchronized(runtimeLock) {
                 if (activeOperation === operation) activeOperation = null
             }
@@ -307,7 +307,7 @@ class AndroidDeviceControl(
     private fun invalidate(held: DeviceLeaseState.Held) {
         if (!leases.invalidate(held)) return
         syncState()
-        val (op, prevCleanup) = cancelActiveOperation(held.leaseId)
+        val [op, prevCleanup] = cancelActiveOperation(held.leaseId)
         val cleanup = scope.launch { runInvalidationCleanup(listOfNotNull(prevCleanup, op), held.owner) }
         synchronized(runtimeLock) { activeCleanup = cleanup }
     }
@@ -332,7 +332,7 @@ class AndroidDeviceControl(
     }
 
     private suspend fun release(owner: String, action: DeviceOwnerReleaseAction) {
-        val (previousLease, target) = leases.beginRelease(owner, action)
+        val [previousLease, target] = leases.beginRelease(owner, action)
         syncState()
         if (target != null) {
             runTargetRelease(owner, target)
@@ -342,7 +342,7 @@ class AndroidDeviceControl(
     }
 
     private suspend fun runTargetRelease(owner: String, target: DeviceLeaseState.Releasing) {
-        val (op, prevCleanup) = cancelActiveOperation(target.leaseId)
+        val [op, prevCleanup] = cancelActiveOperation(target.leaseId)
         val cleanup = scope.launch { executeReleaseCleanup(listOfNotNull(prevCleanup, op), owner, target) }
         synchronized(runtimeLock) { activeCleanup = cleanup }
         cleanup.join()
@@ -371,7 +371,7 @@ class AndroidDeviceControl(
     }
 
     private fun isOwnerReleasing(lease: DeviceLeaseState?, owner: String): Boolean =
-        if (lease is DeviceLeaseState.Releasing) lease.owner == owner else false
+        lease is DeviceLeaseState.Releasing && lease.owner == owner
 
     private fun acquire(owner: String): Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError> {
         val transport = connection.state.value
@@ -404,7 +404,7 @@ class AndroidDeviceControl(
         return Result.Success(display)
     }
 
-    private suspend fun resolveStepDisplay(
+    private fun resolveStepDisplay(
         owner: String,
         policy: DisplayPolicy,
         step: ControlStep,

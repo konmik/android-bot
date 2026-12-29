@@ -285,20 +285,14 @@ private fun isTailVisibleOrResized(
     tailInViewNow: Boolean,
     resizedAtBottom: Boolean,
     scrollRequest: Pair<Int, Int>?,
-): Boolean {
-    if (tailInViewNow) return true
-    return didScrollForResize(resizedAtBottom, scrollRequest)
-}
+): Boolean = tailInViewNow || didScrollForResize(resizedAtBottom, scrollRequest)
 
 private fun isAtTailForwardLayout(
     stickToBottomNow: Boolean,
     tailInViewNow: Boolean,
     resizedAtBottom: Boolean,
     scrollRequest: Pair<Int, Int>?,
-): Boolean {
-    if (stickToBottomNow) return true
-    return isTailVisibleOrResized(tailInViewNow, resizedAtBottom, scrollRequest)
-}
+): Boolean = stickToBottomNow || isTailVisibleOrResized(tailInViewNow, resizedAtBottom, scrollRequest)
 
 fun computePreviouslyAtTail(
     useReverseHistoryLayout: Boolean,

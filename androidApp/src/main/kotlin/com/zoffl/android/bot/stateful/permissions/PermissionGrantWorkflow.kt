@@ -41,10 +41,9 @@ private fun shouldOpenAppDetails(
     permission: AppPermission,
     permissionsState: AppPermissionState,
     shouldShowRationale: Boolean,
-): Boolean {
-    if (permission in permissionsState.runtimeGranted) return true
-    return !shouldShowRationale && permission in permissionsState.requested
-}
+): Boolean =
+    permission in permissionsState.runtimeGranted ||
+        (!shouldShowRationale && permission in permissionsState.requested)
 
 private fun decidePermissionLaunch(
     permission: AppPermission,

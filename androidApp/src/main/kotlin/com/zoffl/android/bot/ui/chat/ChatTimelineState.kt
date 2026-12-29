@@ -154,7 +154,7 @@ private fun phoneToolSteps(
     details: ChatToolCallDetails.Phone,
     previousScreenshotTool: ChatTool?,
 ): List<ToolStep> = buildList {
-    for ((index, action) in details.actions.withIndex()) {
+    for ([index, action] in details.actions.withIndex()) {
         add(phoneActionStep(tool, index, action, previousScreenshotTool))
     }
     if (details.includesScreenshot || tool.images.isNotEmpty()) {
@@ -210,7 +210,7 @@ private fun phoneActionStep(
     screenshotTool: ChatTool?,
 ): ToolStep {
     if (action is PhoneToolAction.Tap) return tapActionStep(tool, index, action, screenshotTool)
-    val (label, groupingKey) = phoneActionLabel(action)
+    val [label, groupingKey] = phoneActionLabel(action)
     return ToolStep(
         tool = tool,
         index = index,
@@ -271,7 +271,7 @@ private fun groupHeader(group: List<ToolStep>): ToolStepHeaderState {
 }
 
 private fun String?.nonBlankOrNull(): String? =
-    if (this != null && isNotBlank()) this else null
+    if (!isNullOrBlank()) this else null
 
 private fun ToolStep.stepAttachments(): List<ChatImage> =
     if (kind == ToolStepKind.Screenshot || kind == ToolStepKind.Click) emptyList() else tool.images

@@ -226,6 +226,17 @@ def transfer_source(podman, image, volume, root, output, *, include_tests):
         raise RuntimeError("Transferring the current checkout failed.")
 
 
+def format_finding(result, level):
+    locations = result.get("locations") or []
+    location = locations[0].get("physicalLocation", {}) if locations else {}
+    uri = location.get("artifactLocation", {}).get("uri", "<unknown>")
+    line = location.get("region", {}).get("startLine")
+    place = f"{uri}:{line}" if line is not None else uri
+    rule = result.get("ruleId")
+    tag = f"[{rule}] ({level})" if rule else f"({level})"
+    return f"{place}: {tag} {result.get('message', {}).get('text', '')}"
+
+
 def inspect(podman, image, root, output, cache_key, module, *, include_tests):
     config = "qodana.yaml" if include_tests else "qodana-unused.yaml"
     pass_name = "all" if include_tests else "main"
@@ -274,6 +285,7 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
         if not isinstance(analyses, list) or not analyses:
             raise RuntimeError("Qodana returned no analysis runs.")
         counts = collections.Counter()
+        reported = []
         for analysis in analyses:
             if not analysis.get("invocations") or any(
                 not invocation.get("executionSuccessful", False) for invocation in analysis["invocations"]
@@ -286,12 +298,11 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
                     continue
                 level = result.get("level", "warning")
                 counts[level] += 1
-                if level == "error":
-                    location = result["locations"][0]["physicalLocation"]
-                    print(f"{location['artifactLocation']['uri']}:{location['region']['startLine']}: "
-                          f"{result['message']['text']}", flush=True)
-        print(f"Inspections: {counts['error']} errors, {counts['warning']} warnings, {counts['note']} notes.", flush=True)
-        return 1 if counts["error"] else 0
+                reported.append(format_finding(result, level))
+        for line in reported:
+            print(line, flush=True)
+        print(f"Inspections ({config}): {counts['error']} errors, {counts['warning']} warnings, {counts['note']} notes.", flush=True)
+        return 1 if sum(counts.values()) else 0
     finally:
         subprocess.run([*podman, "rm", "--force", container], stdout=subprocess.DEVNULL)
         subprocess.run([*podman, "volume", "rm", "--force", results, ide], stdout=subprocess.DEVNULL)

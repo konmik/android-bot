@@ -127,8 +127,8 @@ fun List<ChatMessage>.toChatItems(): List<ChatItem> {
 
 private fun indexToolCalls(messages: List<ChatMessage>): Map<String, ChatContent.ToolCall> {
     val calls = LinkedHashMap<String, ChatContent.ToolCall>()
-    for (message in messages) {
-        indexMessageToolCalls(message.content, calls)
+    for ([_, content] in messages) {
+        indexMessageToolCalls(content, calls)
     }
     return calls
 }
@@ -152,32 +152,24 @@ private fun indexToolResults(messages: List<ChatMessage>): Map<String?, ChatMess
 private fun messageKeyOf(message: ChatMessage, index: Int): String =
     if (message.id != null) "message:${message.id}" else "local:$index"
 
-private fun toolId(call: ChatContent.ToolCall?, result: ChatMessage?, key: String): String {
-    if (call != null) return call.id
-    return if (result != null && result.toolCallId != null) result.toolCallId else key
-}
+private fun toolId(call: ChatContent.ToolCall?, result: ChatMessage?, key: String): String =
+    call?.id ?: result?.toolCallId ?: key
 
 private fun nonBlankOrNull(value: String?): String? =
-    if (value != null && value.isNotBlank()) value else null
+    if (!value.isNullOrBlank()) value else null
 
-private fun resultToolName(result: ChatMessage?): String {
-    val name = if (result != null) result.toolName else null
-    return name ?: ""
-}
+private fun resultToolName(result: ChatMessage?): String = result?.toolName ?: ""
 
-private fun toolName(call: ChatContent.ToolCall?, result: ChatMessage?): String {
-    val fromCall = nonBlankOrNull(if (call != null) call.name else null)
-    if (fromCall != null) return fromCall
-    return resultToolName(result)
-}
+private fun toolName(call: ChatContent.ToolCall?, result: ChatMessage?): String =
+    nonBlankOrNull(call?.name) ?: resultToolName(result)
 
-private fun callArguments(call: ChatContent.ToolCall?): String = if (call != null) call.arguments else ""
+private fun callArguments(call: ChatContent.ToolCall?): String = call?.arguments ?: ""
 
-private fun callDetails(call: ChatContent.ToolCall?): ChatToolCallDetails? = if (call != null) call.details else null
+private fun callDetails(call: ChatContent.ToolCall?): ChatToolCallDetails? = call?.details
 
 private fun resultOutput(result: ChatMessage?): String? = if (result != null) chatMessageText(result) else null
 
-private fun resultScreenshotSize(result: ChatMessage?): ScreenshotSize? = if (result != null) result.screenshotSize else null
+private fun resultScreenshotSize(result: ChatMessage?): ScreenshotSize? = result?.screenshotSize
 
 private fun toolImages(result: ChatMessage?): List<ChatImage> {
     if (result == null) return emptyList()

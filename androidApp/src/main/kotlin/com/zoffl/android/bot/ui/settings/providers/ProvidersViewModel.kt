@@ -102,8 +102,8 @@ private fun defaultModelNameOf(catalog: ProviderCatalog, selected: ModelRef?): U
 
 private fun defaultProviderNameOf(catalog: ProviderCatalog, selected: ModelRef?): String? {
     if (selected == null) return null
-    for (provider in catalog.providers) {
-        if (provider.id == selected.provider) return provider.name
+    for ((id, name) in catalog.providers) {
+        if (id == selected.provider) return name
     }
     return selected.provider
 }

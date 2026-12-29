@@ -49,7 +49,7 @@ class SessionService(
     private val host: AgentHostGateway,
     private val socketServer: DeviceSocketServer,
     private val dispatchers: AppDispatchers,
-    private val visibility: AppVisibility,
+    visibility: AppVisibility,
     private val crashReporter: CrashReporter,
 ) : Service() {
     companion object {

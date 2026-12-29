@@ -139,7 +139,7 @@ class ProjectDetailsViewModel(
 
     init {
         viewModelScope.launch {
-            combine(projects.state, schedules.state, ::Pair).collect { (projectState, scheduleState) ->
+            combine(projects.state, schedules.state, ::Pair).collect { [projectState, scheduleState] ->
                 mutableState.update { current ->
                     val diskUsage = (current as? ProjectDetailsUiState.Ready)?.diskUsage ?: ProjectDiskUsageState.Loading
                     reduceProjectDetailsState(current, projectState, scheduleState, diskUsage, folder)

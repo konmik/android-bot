@@ -107,7 +107,7 @@ fun App(
             transitionSpec = { motion.transition(layoutDirection) },
             popTransitionSpec = { motion.transition(layoutDirection, pop = true) },
             predictivePopTransitionSpec = { motion.transition(layoutDirection, pop = true) },
-            sceneStrategies = listOf(overlaySceneStrategy<NavKey>(), DialogSceneStrategy<NavKey>(), SinglePaneSceneStrategy<NavKey>()),
+            sceneStrategies = listOf(overlaySceneStrategy(), DialogSceneStrategy(), SinglePaneSceneStrategy()),
             entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
             entryProvider = entryProvider {
                 entry<Destination.Main> {

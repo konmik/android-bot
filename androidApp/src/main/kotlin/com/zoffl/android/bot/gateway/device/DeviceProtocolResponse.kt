@@ -8,7 +8,6 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import kotlin.reflect.KClass
 import kotlinx.serialization.EncodeDefault
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -24,7 +23,6 @@ private data class WireDeviceSuccessResponse(
     val result: WireDeviceResult,
 )
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class WireDeviceErrorBody(
     val code: String,
@@ -55,7 +53,6 @@ private data class WireAppResponse(
 @Serializable
 private data class WireAppsResult(val apps: List<WireAppResponse>) : WireDeviceResult
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class WireSearchConfigResult(
     val engine: String,
@@ -169,7 +166,6 @@ private data class WireStatusResult(val connected: Boolean, val active: Boolean,
 @Serializable
 private data class WireReleasedResult(val released: Boolean = true) : WireDeviceResult
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class WireLaunchedResult(
     val hidden: Boolean,
@@ -194,7 +190,6 @@ private data class WireCapturedResult(
 @Serializable
 private data class WireWaitIdleResult(val idle: Boolean = true) : WireDeviceResult
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class WireCompletedResult(@EncodeDefault(EncodeDefault.Mode.NEVER) val unused: Unit? = null) : WireDeviceResult
 

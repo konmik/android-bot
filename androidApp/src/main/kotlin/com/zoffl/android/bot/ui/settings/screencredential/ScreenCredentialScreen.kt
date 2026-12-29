@@ -76,7 +76,7 @@ private val screenLockChoices = listOf(
 )
 
 private fun isCredentialInputValid(kind: CredentialKind, inputLength: Int): Boolean =
-    kind == CredentialKind.None || (inputLength >= 4 && inputLength <= 64)
+    kind == CredentialKind.None || inputLength in 4..64
 
 private fun canSaveCredential(busy: Boolean, kind: CredentialKind, inputLength: Int): Boolean =
     !busy && isCredentialInputValid(kind, inputLength)

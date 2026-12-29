@@ -100,7 +100,7 @@ class DeviceControlSettingsTest {
             }
         }
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
-        compose.onNodeWithText("Pairing with this phone...").assertDoesNotExist()
+        compose.onNodeWithText(InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.adb_pairing_status_pairing)).assertDoesNotExist()
         compose.runOnIdle {
             pairing.value = PairingStatus.Waiting("token", R.string.adb_pairing_status_enter_code, showOnScreen = true, kind = AdbSetupStatusKind.Error)
         }

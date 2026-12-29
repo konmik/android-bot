@@ -19,7 +19,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.android.bot.stateful.chat.ChatState
 import com.zoffl.android.bot.stateful.chat.withData
 import com.zoffl.android.bot.gateway.chat.CameraCaptures
-import com.zoffl.android.bot.gateway.chat.ChatImageLoader
+import com.zoffl.android.bot.di.ChatImageLoader
 import com.zoffl.android.bot.gateway.chat.StoredChatImages
 import com.zoffl.android.bot.gateway.chat.ChatImage
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt

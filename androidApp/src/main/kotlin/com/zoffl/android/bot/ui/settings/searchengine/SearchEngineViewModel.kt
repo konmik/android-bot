@@ -106,7 +106,7 @@ private fun resolveDeleteDescription(
     source: SearchState,
 ): UiText? {
     if (adding) return null
-    val (preferences, defaultEngine) = deleteSettingsSource(source) ?: return null
+    val [preferences, defaultEngine] = deleteSettingsSource(source) ?: return null
     val replacement = replacementSearchEngine(preferences, engineId)
     return deleteDescriptionText(engineId, defaultEngine, replacement, engineId in preferences.configuredKeys)
 }

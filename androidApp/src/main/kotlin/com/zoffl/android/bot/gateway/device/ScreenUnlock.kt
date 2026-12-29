@@ -108,10 +108,8 @@ class ScreenUnlock(
         return null
     }
 
-    private suspend fun ensureAwake(): Boolean {
-        if (screen.isAwake()) return true
-        return screen.wake() && await(screen::isAwake)
-    }
+    private suspend fun ensureAwake(): Boolean =
+        screen.isAwake() || (screen.wake() && await(screen::isAwake))
 
     private suspend fun dismissOrEnterCredential(
         kind: CredentialKind,
@@ -148,7 +146,7 @@ class ScreenUnlock(
     }
 
     private suspend fun shouldSubmitCredential(kind: CredentialKind, hadSubmitBeforeInput: Boolean): Boolean =
-        if (hadSubmitBeforeInput) true else needsManualSubmit(kind)
+        hadSubmitBeforeInput || needsManualSubmit(kind)
 
     private suspend fun prepareCredentialControls(kind: CredentialKind, phase: PhaseTracker): Result<Unit, UnlockPhase> {
         phase.current = UnlockPhase.Connect
@@ -163,13 +161,11 @@ class ScreenUnlock(
         return if (focusIfPassword(kind)) Result.Success(Unit) else Result.Failure(phase.current)
     }
 
-    private suspend fun focusIfPassword(kind: CredentialKind): Boolean {
-        if (kind != CredentialKind.Password) return true
-        return focusPasswordField()
-    }
+    private suspend fun focusIfPassword(kind: CredentialKind): Boolean =
+        kind != CredentialKind.Password || focusPasswordField()
 
     private suspend fun focusPasswordField(): Boolean =
-        if (screen.focusPassword()) await(screen::passwordFocused) else false
+        screen.focusPassword() && await(screen::passwordFocused)
 
     private suspend fun needsManualSubmit(kind: CredentialKind): Boolean =
         kind == CredentialKind.Password || screen.hasPinSubmit()
@@ -183,7 +179,7 @@ class ScreenUnlock(
         if (kind == CredentialKind.Pin) enterPinDigits(secret) else enterPasswordIfSelected(kind, secret)
 
     private suspend fun enterPasswordIfSelected(kind: CredentialKind, secret: CharArray): Boolean =
-        if (kind == CredentialKind.Password) screen.setPassword(secret) else false
+        kind == CredentialKind.Password && screen.setPassword(secret)
 
     private suspend fun enterPinDigits(secret: CharArray): Boolean {
         var ok = true
@@ -194,7 +190,7 @@ class ScreenUnlock(
     }
 
     private suspend fun pressDigitIfOk(ok: Boolean, digit: Char): Boolean =
-        if (ok) screen.pressDigit(digit) else false
+        ok && screen.pressDigit(digit)
 
     private suspend fun submitCredentialIfNeeded(
         kind: CredentialKind,

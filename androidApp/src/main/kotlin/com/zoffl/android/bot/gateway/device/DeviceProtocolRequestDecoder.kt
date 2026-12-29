@@ -199,10 +199,8 @@ private fun parseOptionalAppsLimit(limit: Int?): Result<Int?, DeviceError> {
 private fun validateAppsLimit(limit: Int): Result<Int?, DeviceError> =
     if (isValidAppsLimit(limit)) Result.Success(limit) else invalidDeviceArgument("Invalid limit")
 
-private fun isValidAppsLimit(limit: Int): Boolean {
-    if (limit < 1) return false
-    return isAtMostMaxAppsLimit(limit)
-}
+private fun isValidAppsLimit(limit: Int): Boolean =
+    limit >= 1 && isAtMostMaxAppsLimit(limit)
 
 private fun isAtMostMaxAppsLimit(limit: Int): Boolean = limit <= 200
 
@@ -232,7 +230,7 @@ private fun buildNotificationOperation(
 }
 
 private fun requireNonBlankArg(value: String?, field: String): Result<String, DeviceError> =
-    if (value != null && value.isNotBlank()) Result.Success(value)
+    if (!value.isNullOrBlank()) Result.Success(value)
     else Result.Failure(DeviceError("invalid_argument", "$field must be a nonempty string."))
 
 private fun projectOpParsers(): Map<String, (WireProjectRequestArgs) -> Result<IncomingDeviceOperation.Authorized, DeviceError>> = mapOf(

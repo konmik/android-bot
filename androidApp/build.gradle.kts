@@ -90,12 +90,9 @@ val localProperties = providers.fileContents(rootProject.layout.projectDirectory
     .map { text -> Properties().apply { load(StringReader(text)) } }
 
 fun resolveLocalSetting(propertyName: String, envName: String): String? =
-    providers.gradleProperty(propertyName)
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .orElse(providers.environmentVariable(envName).map { it.trim() }.filter { it.isNotEmpty() })
-        .orElse(localProperties.map { it.getProperty(propertyName).orEmpty().trim() }.filter { it.isNotEmpty() })
-        .orNull
+    providers.gradleProperty(propertyName).orNull?.trim()?.takeIf(String::isNotEmpty)
+        ?: providers.environmentVariable(envName).orNull?.trim()?.takeIf(String::isNotEmpty)
+        ?: localProperties.orNull?.getProperty(propertyName)?.trim()?.takeIf(String::isNotEmpty)
 
 val configuredGoogleServicesPath = resolveLocalSetting("googleServicesFile", "GOOGLE_SERVICES_JSON")
 val activeGoogleServicesFile = configuredGoogleServicesPath

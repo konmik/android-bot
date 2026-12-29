@@ -3,6 +3,7 @@ package com.zoffl.android.bot.gateway.runtime
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.flatMap
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +42,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
             val job = scope.launch(start = CoroutineStart.LAZY) { serve(savedId, cwd, owner, displayPolicy) }
             run = job
             startupDeadline = scope.launch {
-                delay(60_000)
+                delay(60.seconds)
                 synchronized(lock) { if (startupDeadline != null) stop("Could not start the session.") }
             }
             job
@@ -127,7 +128,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
 
     private suspend fun closeSessionWithTimeout(acquired: HostSessionKey): Result<Unit, String> {
         host.closeSession(acquired)
-        return withTimeoutOrNull(5_000) { host.awaitClosed(acquired) }
+        return withTimeoutOrNull(5.seconds) { host.awaitClosed(acquired) }
             ?: Result.Failure("Closing the agent session timed out.")
     }
 
@@ -166,7 +167,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
     private fun scheduleRequestDeadline(id: String, expected: PendingRequest, timeout: String?) {
         if (timeout == null) return
         expected.deadline = scope.launch {
-            delay(60_000)
+            delay(60.seconds)
             expirePendingRequest(id, expected, timeout)
         }
     }

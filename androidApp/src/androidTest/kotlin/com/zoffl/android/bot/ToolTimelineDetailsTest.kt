@@ -23,7 +23,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.android.bot.gateway.chat.ChatImage
-import com.zoffl.android.bot.gateway.chat.ChatImageLoader
+import com.zoffl.android.bot.di.ChatImageLoader
 import com.zoffl.android.bot.gateway.runtime.parseScreenshotSize
 import com.zoffl.android.bot.gateway.runtime.parseToolCallDetails
 import com.zoffl.android.bot.stateful.chat.ChatTool

@@ -65,7 +65,7 @@ class ProjectBackupBehaviorTest {
         val fixture = Fixture(testScheduler).prepare()
         fixture.settings.save(BackupConnection("backup.example.test", "2222", "backup-user", "secret", "/archives")).assertSuccess()
         val source = File(fixture.storage.workspaceDirectory(), "notes.txt").apply { writeText("Keep these notes") }
-        val identity = fixture.store.ensureOpenChatSessionId().assertSuccess()
+        val identity = fixture.store.ensureSessionIdForCwd("/workspace").assertSuccess()
         val name = fixture.backup.run().assertSuccess()
         assertEquals(ProjectBackupState.Saved(name), fixture.backup.state.value)
         verify { anyConstructed<JSch>().getSession("backup-user", "backup.example.test", 2222) }

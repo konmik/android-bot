@@ -84,10 +84,8 @@ class ProviderModelsClient(
         return pickAndSetProviderDefault(provider)
     }
 
-    private fun isCatalogSettled(source: ProviderState): Boolean {
-        if (source is Readiness.Loading) return false
-        return source.catalog()?.refreshing != true
-    }
+    private fun isCatalogSettled(source: ProviderState): Boolean =
+        source !is Readiness.Loading && source.catalog()?.refreshing != true
 
     private suspend fun pickAndSetProviderDefault(provider: String): Result<Unit, UiText> {
         val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(UiText.Literal(it)) }
@@ -107,5 +105,6 @@ class ProviderModelsClient(
     private fun missingProviderModelError(choices: ProviderCatalog): UiText =
         choices.refreshError?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_editor_error_no_image_models)
 
+    @Suppress("unused")
     fun close() = coordinator.close()
 }

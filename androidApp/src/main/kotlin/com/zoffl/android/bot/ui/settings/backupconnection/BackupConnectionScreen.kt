@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,8 +30,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.BackupConnection
@@ -224,34 +226,54 @@ private fun BackupFieldEditor(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var value by remember(field, initialValue) { mutableStateOf(initialValue) }
+    val textState = remember(field, initialValue) { TextFieldState(initialValue) }
     val focusRequester = remember(field) { FocusRequester() }
     var focusRequested by remember(field) { mutableStateOf(false) }
     val fieldLabel = stringResource(backupFieldLabelRes(field))
+    val fieldModifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onPlaced {
+        if (!focusRequested) {
+            focusRequested = true
+            focusRequester.requestFocus()
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(fieldLabel) },
-        text = {
-            OutlinedTextField(
-                value = value,
-                onValueChange = { value = it },
-                label = { Text(fieldLabel) },
-                shape = MaterialTheme.shapes.extraSmall,
-                keyboardOptions = KeyboardOptions(keyboardType = backupFieldKeyboardType(field)),
-                visualTransformation = if (field == BackupConnectionField.Password) PasswordVisualTransformation() else VisualTransformation.None,
-                singleLine = true,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onPlaced {
-                    if (!focusRequested) {
-                        focusRequested = true
-                        focusRequester.requestFocus()
-                    }
-                },
-            )
-        },
+        text = { BackupDialogTextField(field, textState, fieldLabel, enabled, fieldModifier) },
         confirmButton = {
-            AppOutlinedButton(onClick = { onConfirm(value) }, enabled = enabled) { Text(stringResource(R.string.common_ok)) }
+            AppOutlinedButton(onClick = { onConfirm(textState.text.toString()) }, enabled = enabled) { Text(stringResource(R.string.common_ok)) }
         },
         dismissButton = { AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )
+}
+
+@Composable
+private fun BackupDialogTextField(
+    field: BackupConnectionField,
+    textState: TextFieldState,
+    fieldLabel: String,
+    enabled: Boolean,
+    modifier: Modifier,
+) {
+    if (field == BackupConnectionField.Password) {
+        OutlinedSecureTextField(
+            state = textState,
+            label = { Text(fieldLabel) },
+            shape = MaterialTheme.shapes.extraSmall,
+            keyboardOptions = KeyboardOptions(keyboardType = backupFieldKeyboardType(field)),
+            textObfuscationMode = TextObfuscationMode.Hidden,
+            enabled = enabled,
+            modifier = modifier,
+        )
+    } else {
+        OutlinedTextField(
+            state = textState,
+            label = { Text(fieldLabel) },
+            shape = MaterialTheme.shapes.extraSmall,
+            keyboardOptions = KeyboardOptions(keyboardType = backupFieldKeyboardType(field)),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            enabled = enabled,
+            modifier = modifier,
+        )
+    }
 }

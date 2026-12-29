@@ -265,24 +265,16 @@ private fun isSubmittedUserImage(
     role: ChatRole,
     submittedPlacement: SubmittedTurnPlacement?,
     itemKey: String,
-): Boolean {
-    if (role != ChatRole.User) return false
-    return matchesItemKey(submittedTurnKey(submittedPlacement), itemKey)
-}
+): Boolean = role == ChatRole.User && matchesItemKey(submittedTurnKey(submittedPlacement), itemKey)
 
-private fun shouldMeasureUnreservedImage(trackReveal: Boolean, submittedUserImage: Boolean): Boolean {
-    if (trackReveal) return true
-    return submittedUserImage
-}
+private fun shouldMeasureUnreservedImage(trackReveal: Boolean, submittedUserImage: Boolean): Boolean =
+    trackReveal or submittedUserImage
 
 private fun shouldMeasureChatImage(
     inReservedTurn: Boolean,
     trackReveal: Boolean,
     submittedUserImage: Boolean,
-): Boolean {
-    if (inReservedTurn) return true
-    return shouldMeasureUnreservedImage(trackReveal, submittedUserImage)
-}
+): Boolean = inReservedTurn or shouldMeasureUnreservedImage(trackReveal, submittedUserImage)
 
 private fun chatImageAlignment(role: ChatRole): Alignment =
     if (role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart

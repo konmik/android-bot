@@ -101,6 +101,7 @@ class HiddenVirtualDisplayFactory(
         }
     }
 
+    @SuppressLint("PrivateApi")
     private fun buildVirtualDevice(association: Int): Result<Any, DeviceError> {
         val manager = createVirtualDeviceManager()
             ?: return Result.Failure(DeviceError("hidden_launch_failed", "Hidden apps require Android virtual device support."))
@@ -112,15 +113,17 @@ class HiddenVirtualDisplayFactory(
         return Result.Success(created)
     }
 
+    @SuppressLint("PrivateApi")
     private fun createVirtualDeviceManager(): Any? {
         val serviceClass = Class.forName("android.companion.virtual.IVirtualDeviceManager")
         val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
-            .invoke(null, "virtualdevice") as IBinder? ?: return null
+            .invoke(null, "virtualdevice") as? IBinder ?: return null
         val service = Class.forName($$"android.companion.virtual.IVirtualDeviceManager$Stub")
             .getMethod("asInterface", IBinder::class.java).invoke(null, binder)
         return VirtualDeviceManager::class.java.getConstructor(serviceClass, Context::class.java).newInstance(service, context)
     }
 
+    @SuppressLint("PrivateApi")
     private fun buildVirtualDeviceParams(): Any? {
         val builderClass = Class.forName($$"android.companion.virtual.VirtualDeviceParams$Builder")
         val builder = builderClass.getConstructor().newInstance()

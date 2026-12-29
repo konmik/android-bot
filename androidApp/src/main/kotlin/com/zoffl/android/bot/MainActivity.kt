@@ -9,7 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
-import com.zoffl.android.bot.gateway.chat.ChatImageLoader
+import com.zoffl.android.bot.di.ChatImageLoader
 import com.zoffl.android.bot.gateway.notifications.UserNotifications
 import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks

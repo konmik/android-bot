@@ -5,10 +5,10 @@ plugins {
 java {
     toolchain { languageVersion = JavaLanguageVersion.of(21) }
 }
-tasks.withType(JavaCompile).configureEach { options.release = 11 }
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
 
 dependencies {
-    implementation platform('org.junit:junit-bom:5.14.5')
-    implementation 'org.junit.platform:junit-platform-launcher'
-    runtimeOnly 'org.junit.vintage:junit-vintage-engine'
+    implementation platform(libs.junit.bom)
+    implementation libs.junit.platform.launcher
+    runtimeOnly libs.junit.vintage.engine
 }

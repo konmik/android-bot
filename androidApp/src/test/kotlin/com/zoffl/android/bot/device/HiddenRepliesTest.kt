@@ -5,8 +5,8 @@ import com.zoffl.android.bot.result.assertSuccess
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.zoffl.android.bot.gateway.device.DeviceError
-import com.zoffl.android.bot.gateway.device.validateHiddenLaunchReply
-import com.zoffl.android.bot.gateway.device.validateScreenUnlockReply
+import com.zoffl.android.bot.gateway.device.validateHiddenLaunchEnvelope
+import com.zoffl.android.bot.gateway.device.validateScreenUnlockEnvelope
 
 class HiddenRepliesTest {
     @Test
@@ -30,12 +30,12 @@ class HiddenRepliesTest {
             """{"displayId":-1,"taskId":1}""" to "Android did not create a hidden display.",
             """{"displayId":0}""" to "Android did not return an app task.",
         )) {
-            val error = validateHiddenLaunchReply(source).assertFailure()
+            val error = validateHiddenLaunchEnvelope("""{"result":$source}""").assertFailure()
             assertEquals(source, DeviceError("hidden_launch_failed", message), error)
         }
         for (source in listOf("""{"displayId":1,"taskId":1,"generation":1}""", """{"displayId":"2","taskId":"3","generation":"1"}""",
             """{"displayId":2147483647,"taskId":0,"generation":1}""", """{"displayId":1,"taskId":-1,"generation":1}""")) {
-            validateHiddenLaunchReply(source).assertSuccess()
+            validateHiddenLaunchEnvelope("""{"result":$source}""").assertSuccess()
         }
     }
 
@@ -51,7 +51,7 @@ class HiddenRepliesTest {
             """{"displayId":1,"taskId":1,"generation":-1}""",
             """{"displayId":1,"taskId":1,"generation":9223372036854775808}""")) {
             assertEquals(DeviceError("hidden_launch_failed", "Android did not return a hidden display generation."),
-                validateHiddenLaunchReply(source).assertFailure())
+                validateHiddenLaunchEnvelope("""{"result":$source}""").assertFailure())
         }
     }
 
@@ -60,10 +60,10 @@ class HiddenRepliesTest {
         for (source in listOf("{}", """{"unlocked":null}""", """{"unlocked":false}""", """{"unlocked":1}""",
             """{"unlocked":{}}""", """{"unlocked":[]}""", """{"unlocked":"TRUE"}""")) {
             assertEquals(source, DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."),
-                validateScreenUnlockReply(source).assertFailure())
+                validateScreenUnlockEnvelope("""{"result":$source}""").assertFailure())
         }
         for (source in listOf("""{"unlocked":true}""", """{"unlocked":"true"}""")) {
-            validateScreenUnlockReply(source).assertSuccess()
+            validateScreenUnlockEnvelope("""{"result":$source}""").assertSuccess()
         }
     }
 }

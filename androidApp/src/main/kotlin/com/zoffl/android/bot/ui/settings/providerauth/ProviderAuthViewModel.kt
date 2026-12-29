@@ -64,7 +64,7 @@ class ProviderAuthViewModel(
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            combine(session.state, authentication.state, ::Pair).collect { (providerState, authState) ->
+            combine(session.state, authentication.state, ::Pair).collect { [providerState, authState] ->
                 internals.update { it.copy(providerState = providerState, authState = authState) }
             }
         }
@@ -197,7 +197,7 @@ class ProviderAuthViewModel(
         draftId != null && (startedOrDirty || connectedDraft)
 
     private suspend fun runCancelTask(initialNeedsDiscard: Boolean) {
-        val result = captureResult({ Unit }) { performCancelWork(initialNeedsDiscard) }
+        val result = captureResult({}) { performCancelWork(initialNeedsDiscard) }
         when (result) {
             is Result.Success -> applyCancelDiscardOutcome(result.value)
             is Result.Failure -> failCancelling(hasDraftToDiscard(initialNeedsDiscard, hasConnectedDraft()))

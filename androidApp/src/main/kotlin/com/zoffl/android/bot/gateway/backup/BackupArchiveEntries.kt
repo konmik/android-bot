@@ -12,7 +12,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.ensureActive
 
 private val sidecarSuffixes = listOf("-journal", "-wal", "-shm")
@@ -25,27 +25,27 @@ private class ScannedDirectory(
     val databases: MutableSet<Path> = mutableSetOf(),
 )
 
-suspend fun writeBackupDirectory(
+fun writeBackupDirectory(
     directory: Path,
     name: String,
     exists: Boolean,
     archive: ZipOutputStream,
     scratch: Path,
+    context: CoroutineContext,
 ): Result<Unit, String> {
-    currentCoroutineContext().ensureActive()
+    context.ensureActive()
     archive.putNextEntry(ZipEntry("$name/"))
     archive.closeEntry()
     if (!exists) return Result.Success(Unit)
-    val scanned = scanDirectory(directory, name)
+    val scanned = scanDirectory(directory, name, context)
     if (scanned is Result.Failure) return scanned
     val entries = (scanned as Result.Success).value
-    val filesWritten = writeDirectoryFiles(name, entries, archive, scratch)
+    val filesWritten = writeDirectoryFiles(name, entries, archive, scratch, context)
     if (filesWritten is Result.Failure) return filesWritten
-    return writeSubdirectories(name, entries.directories, archive, scratch)
+    return writeSubdirectories(name, entries.directories, archive, scratch, context)
 }
 
-private suspend fun scanDirectory(directory: Path, name: String): Result<ScannedDirectory, String> {
-    val context = currentCoroutineContext()
+private fun scanDirectory(directory: Path, name: String, context: CoroutineContext): Result<ScannedDirectory, String> {
     val scanned = ScannedDirectory()
     Files.newDirectoryStream(directory).use { children ->
         for (child in children) {
@@ -93,86 +93,105 @@ private fun addDatabaseSidecars(database: Path, sidecars: MutableSet<Path>) {
     }
 }
 
-private suspend fun writeDirectoryFiles(
+private fun writeDirectoryFiles(
     name: String,
     scanned: ScannedDirectory,
     archive: ZipOutputStream,
     scratch: Path,
+    context: CoroutineContext,
 ): Result<Unit, String> {
     val sidecars = databaseSidecars(scanned.databases)
     for (file in scanned.files) {
         if (file in sidecars) continue
-        val written = writeDirectoryFile(name, file, file in scanned.databases, archive, scratch)
+        val written = writeDirectoryFile(name, file, file in scanned.databases, archive, scratch, context)
         if (written is Result.Failure) return written
     }
     return Result.Success(Unit)
 }
 
-private suspend fun writeDirectoryFile(
+private fun writeDirectoryFile(
     name: String,
     file: Path,
     isDb: Boolean,
     archive: ZipOutputStream,
     scratch: Path,
+    context: CoroutineContext,
 ): Result<Unit, String> {
     archive.putNextEntry(ZipEntry("$name/${file.fileName}"))
-    val result = writeEntryPayload(file, isDb, archive, scratch)
+    val result = writeEntryPayload(file, isDb, archive, scratch, context)
     if (result is Result.Failure) return result
     archive.closeEntry()
     return Result.Success(Unit)
 }
 
-private suspend fun writeEntryPayload(
+private fun writeEntryPayload(
     file: Path,
     isDb: Boolean,
     archive: ZipOutputStream,
     scratch: Path,
+    context: CoroutineContext,
 ): Result<Unit, String> {
-    if (isDb) return writeDatabase(file, archive, scratch)
-    copy(file, archive)
+    if (isDb) return writeDatabase(file, archive, scratch, context)
+    copy(file, archive, context)
     return Result.Success(Unit)
 }
 
-private suspend fun writeSubdirectories(
+private fun writeSubdirectories(
     name: String,
     directories: List<Path>,
     archive: ZipOutputStream,
     scratch: Path,
+    context: CoroutineContext,
 ): Result<Unit, String> {
     for (child in directories) {
-        val result = writeBackupDirectory(child, "$name/${child.fileName}", true, archive, scratch)
+        val result = writeBackupDirectory(child, "$name/${child.fileName}", true, archive, scratch, context)
         if (result is Result.Failure) return result
     }
     return Result.Success(Unit)
 }
 
-private suspend fun writeDatabase(database: Path, archive: ZipOutputStream, scratch: Path): Result<Unit, String> {
+private fun writeDatabase(
+    database: Path,
+    archive: ZipOutputStream,
+    scratch: Path,
+    context: CoroutineContext,
+): Result<Unit, String> {
     val snapshot = scratch.resolve("snapshot.db")
     return try {
-        val copied = copyDatabaseWithSidecars(database, snapshot, scratch)
+        val copied = copyDatabaseWithSidecars(database, snapshot, scratch, context)
         if (copied is Result.Failure) return copied
         if (!finalizeDatabaseSnapshot(snapshot)) return Result.Failure("Could not finish the database snapshot.")
-        copy(snapshot, archive)
+        copy(snapshot, archive, context)
         Result.Success(Unit)
     } finally {
         deleteDatabaseSnapshots(scratch)
     }
 }
 
-private suspend fun copyDatabaseWithSidecars(database: Path, snapshot: Path, scratch: Path): Result<Unit, String> {
-    Files.newOutputStream(snapshot).use { copy(database, it) }
+private fun copyDatabaseWithSidecars(
+    database: Path,
+    snapshot: Path,
+    scratch: Path,
+    context: CoroutineContext,
+): Result<Unit, String> {
+    Files.newOutputStream(snapshot).use { copy(database, it, context) }
     for (suffix in journalSidecarSuffixes) {
-        val result = copyDatabaseSidecar(database, suffix, scratch)
+        val result = copyDatabaseSidecar(database, suffix, scratch, context)
         if (result is Result.Failure) return result
     }
     return Result.Success(Unit)
 }
 
-private suspend fun copyDatabaseSidecar(database: Path, suffix: String, scratch: Path): Result<Unit, String> {
+private fun copyDatabaseSidecar(
+    database: Path,
+    suffix: String,
+    scratch: Path,
+    context: CoroutineContext,
+): Result<Unit, String> {
     val source = database.resolveSibling("${database.fileName}$suffix")
     val attrs = backupFileAttributes(source) ?: return Result.Success(Unit)
     if (!attrs.isRegularFile) return Result.Failure("Invalid database sidecar.")
-    Files.newOutputStream(scratch.resolve("snapshot.db$suffix")).use { copy(source, it) }
+    Files.newOutputStream(scratch.resolve("snapshot.db$suffix")).use { copy(source, it, context) }
     return Result.Success(Unit)
 }
 
@@ -186,7 +205,16 @@ private fun finalizeDatabaseSnapshot(snapshot: Path): Boolean {
     }
 }
 
-private fun deleteDatabaseSnapshots(scratch: Path) {
+inline fun <T> runUninterrupted(action: () -> T): T {
+    val interrupted = Thread.interrupted()
+    return try {
+        action()
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+}
+
+private fun deleteDatabaseSnapshots(scratch: Path) = runUninterrupted {
     captureResult({}) {
         Files.newDirectoryStream(scratch, "snapshot.db*").use { entries ->
             for (entry in entries) {
@@ -201,8 +229,7 @@ private fun isDatabase(file: Path): Boolean = Files.newInputStream(file, NOFOLLO
     input.readNBytes(header.size).contentEquals(header)
 }
 
-private suspend fun copy(source: Path, destination: OutputStream) {
-    val context = currentCoroutineContext()
+private fun copy(source: Path, destination: OutputStream, context: CoroutineContext) {
     Files.newInputStream(source, NOFOLLOW_LINKS).use { input ->
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         while (true) {

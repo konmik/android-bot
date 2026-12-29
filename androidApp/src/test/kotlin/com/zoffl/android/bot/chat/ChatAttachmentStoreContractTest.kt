@@ -1,15 +1,30 @@
 package com.zoffl.android.bot.chat
 
-import com.zoffl.android.bot.fixtures.mockDispatchers
-import io.mockk.every
-import io.mockk.spyk
 import android.app.Application
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.util.Base64
+import android.util.Size
+import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.chat.ChatImage
+import com.zoffl.android.bot.gateway.chat.StoredChatImages
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.spyk
+import io.mockk.unmockkStatic
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -17,59 +32,82 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.android.bot.gateway.chat.ChatImage
-import com.zoffl.android.bot.gateway.chat.StoredChatImages
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.test.runTest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
 class ChatAttachmentStoreContractTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    private val animatedGif: ByteArray = Base64.decode(
+        "R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBCgABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7",
+        Base64.DEFAULT,
+    )
+
+    @Before
+    fun mockImageDecoder() {
+        mockkStatic(ImageDecoder::class)
+        every { ImageDecoder.createSource(any<File>()) } returns mockk()
+        every { ImageDecoder.decodeBitmap(any(), any()) } answers {
+            val listener = secondArg<ImageDecoder.OnHeaderDecodedListener>()
+            val decoder = mockk<ImageDecoder>(relaxed = true)
+            val info = mockk<ImageDecoder.ImageInfo> {
+                every { mimeType } returns "image/gif"
+                every { isAnimated } returns true
+                every { size } returns Size(2, 2)
+            }
+            listener.onHeaderDecoded(decoder, info, firstArg())
+            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        }
+    }
+
+    @After
+    fun releaseImageDecoder() {
+        unmockkStatic(ImageDecoder::class)
+    }
+
     private fun store(root: File): StoredChatImages = StoredChatImages(spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
         every { filesDir } returns File(root, "files")
-        every { cacheDir } returns File(root, "cache")
+        every { cacheDir } returns File(root, "cache").apply { mkdirs() }
     }, mockDispatchers(Dispatchers.IO))
 
     @Test
     fun invalidOrBlockedAttachmentDestinationsPreserveThePendingImage() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
-        val pending = File(root, "pending.png").apply { writeText("selected image") }
-        assertEquals("Invalid conversation ID.", store.save("../outside", pending, "png", "image/png").assertFailure())
+        val pending = File(root, "pending.gif").apply { writeBytes(animatedGif) }
+        assertEquals("Invalid conversation ID.", store.import("../outside", Uri.fromFile(pending)).assertFailure())
         File(root, "files").writeText("blocked directory")
-        assertEquals("Could not save the image.", store.save("current", pending, "png", "image/png").assertFailure())
-        assertEquals("selected image", pending.readText())
+        assertEquals("Could not save the image.", store.import("current", Uri.fromFile(pending)).assertFailure())
+        assertArrayEquals(animatedGif, pending.readBytes())
     }
 
     @Test
     fun duplicateContentReusesTheSavedAttachmentWithoutReplacingIt() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
-        val first = File(root, "first").apply { writeText("image content") }
-        val saved = store.save("current", first, "png", "image/png").assertSuccess()
+        val first = File(root, "first.gif").apply { writeBytes(animatedGif) }
+        val saved = store.import("current", Uri.fromFile(first)).assertSuccess()
         val existing = store.resolveFile(saved).assertSuccess()
         assertTrue(existing.setLastModified(1000))
-        val second = File(root, "second").apply { writeText("image content") }
-        assertEquals(saved, store.save("current", second, "png", "image/png").assertSuccess())
+        val second = File(root, "second.gif").apply { writeBytes(animatedGif) }
+        assertEquals(saved, store.import("current", Uri.fromFile(second)).assertSuccess())
         assertEquals(1000L, existing.lastModified())
-        assertEquals("image content", existing.readText())
-        assertEquals("image content", second.readText())
+        assertArrayEquals(animatedGif, existing.readBytes())
+        assertArrayEquals(animatedGif, second.readBytes())
     }
 
     @Test
     fun aBlockedSavedFilenameDoesNotConsumeTheNextPendingImage() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
-        val original = File(root, "original").apply { writeText("image content") }
-        val image = store.save("current", original, "png", "image/png").assertSuccess()
+        val original = File(root, "original.gif").apply { writeBytes(animatedGif) }
+        val image = store.import("current", Uri.fromFile(original)).assertSuccess()
         val destination = store.resolveFile(image).assertSuccess()
         assertTrue(destination.delete())
         assertTrue(destination.mkdir())
-        val pending = File(root, "pending").apply { writeText("image content") }
-        assertEquals("Could not save the image.", store.save("current", pending, "png", "image/png").assertFailure())
-        assertEquals("image content", pending.readText())
+        val pending = File(root, "pending.gif").apply { writeBytes(animatedGif) }
+        assertEquals("Could not save the image.", store.import("current", Uri.fromFile(pending)).assertFailure())
+        assertArrayEquals(animatedGif, pending.readBytes())
         assertTrue(destination.isDirectory)
     }
 
@@ -91,7 +129,7 @@ class ChatAttachmentStoreContractTest {
     fun aRemovedPendingImageProducesNoSavedAttachment() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
-        assertTrue(store.save("current", File(root, "missing"), "png", "image/png").assertFailure().isNotBlank())
+        assertTrue(store.import("current", Uri.fromFile(File(root, "missing"))).assertFailure().isNotBlank())
         assertTrue(File(root, "files").walkTopDown().none { it.isFile })
     }
 }

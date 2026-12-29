@@ -90,10 +90,8 @@ private fun isChatReadyForSubmission(chat: ChatState): Boolean =
 private fun isWorkerAvailableForSubmission(d: ProjectSessionDetails): Boolean =
     d.workerPhase == SessionWorkerPhase.Active && d.pendingControlKind == null
 
-fun canSubmitNow(d: ProjectSessionDetails): Boolean {
-    if (!isWorkerAvailableForSubmission(d)) return false
-    return isChatReadyForSubmission(d.chat)
-}
+fun canSubmitNow(d: ProjectSessionDetails): Boolean =
+    isWorkerAvailableForSubmission(d) && isChatReadyForSubmission(d.chat)
 
 private fun hasActiveRequests(d: ProjectSessionDetails): Boolean =
     d.scheduledCount > 0 || d.historyRequests > 0
@@ -226,6 +224,5 @@ fun assistantOutputAfter(messages: List<ChatMessage>, priorCount: Int): String? 
         val message = messages[index]
         if (message.role == ChatRole.Assistant) texts.add(chatMessageText(message))
     }
-    val joined = texts.joinToString("\n\n")
-    return if (joined.isBlank()) null else joined
+    return texts.joinToString("\n\n").ifBlank { null }
 }

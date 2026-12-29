@@ -6,6 +6,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
+import androidx.core.graphics.createBitmap
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.handleFailure
@@ -109,11 +110,7 @@ class HiddenDisplayTarget(private val display: VirtualDisplay, private val reade
 
     private fun sendImageToSink(image: Image, sink: PreviewFrameSink): Pair<Pair<Int, Int>?, PreviewRenderOutcome> {
         val buffer = image.hardwareBuffer ?: return null to PreviewRenderOutcome.Skipped
-        val outcome = try {
-            sink.sendFrame(buffer)
-        } finally {
-            buffer.close()
-        }
+        val outcome = buffer.use { sink.sendFrame(it) }
         return if (outcome == PreviewRenderOutcome.Rendered) (image.width to image.height) to outcome else null to outcome
     }
 
@@ -166,14 +163,8 @@ class HiddenDisplayTarget(private val display: VirtualDisplay, private val reade
     private fun toBitmap(image: Image): Bitmap =
         copyHardwareBitmap(image.hardwareBuffer) ?: copySoftwareBitmap(image)
 
-    private fun copyHardwareBitmap(buffer: HardwareBuffer?): Bitmap? {
-        if (buffer == null) return null
-        return try {
-            copyWrappedHardwareBitmap(Bitmap.wrapHardwareBuffer(buffer, null))
-        } finally {
-            buffer.close()
-        }
-    }
+    private fun copyHardwareBitmap(buffer: HardwareBuffer?): Bitmap? =
+        buffer?.use { copyWrappedHardwareBitmap(Bitmap.wrapHardwareBuffer(it, null)) }
 
     private fun copyWrappedHardwareBitmap(hwBitmap: Bitmap?): Bitmap? {
         if (hwBitmap == null) return null
@@ -197,10 +188,8 @@ class HiddenDisplayTarget(private val display: VirtualDisplay, private val reade
         return copyPaddedBitmap(buffer, rowPixels, width, height)
     }
 
-    private fun needsTightCopy(rowPixels: Int, width: Int, height: Int, buffer: ByteBuffer): Boolean {
-        if (rowPixels <= width) return false
-        return isBufferShort(buffer, rowPixels * height * 4)
-    }
+    private fun needsTightCopy(rowPixels: Int, width: Int, height: Int, buffer: ByteBuffer): Boolean =
+        rowPixels > width && isBufferShort(buffer, rowPixels * height * 4)
 
     private fun isBufferShort(buffer: ByteBuffer, requiredBytes: Int): Boolean =
         buffer.remaining() < requiredBytes
@@ -212,7 +201,7 @@ class HiddenDisplayTarget(private val display: VirtualDisplay, private val reade
             buffer.position(y * rowStride)
             buffer.get(tight, y * rowBytes, rowBytes)
         }
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height)
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(tight))
         return bitmap
     }
@@ -224,7 +213,7 @@ class HiddenDisplayTarget(private val display: VirtualDisplay, private val reade
     }
 
     private fun createPaddedBitmap(buffer: ByteBuffer, rowPixels: Int, height: Int): Bitmap {
-        val padded = Bitmap.createBitmap(rowPixels, height, Bitmap.Config.ARGB_8888)
+        val padded = createBitmap(rowPixels, height)
         var copied = false
         return try {
             padded.copyPixelsFromBuffer(buffer)

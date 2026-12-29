@@ -158,7 +158,7 @@ fun ChatConversationLayout(
     LaunchedEffect(historyListState, useReverseHistoryLayout, lastRowListIndex) {
         snapshotFlow { captureScrollSnapshot(historyListState, lastRowListIndex) }
             .distinctUntilChanged()
-            .collect { (currentViewportHeight, atTail, atRestAtBottom) ->
+            .collect { [currentViewportHeight, atTail, atRestAtBottom] ->
                 scrollStateRef.value = applyScrollSnapshot(
                     current = currentScrollState(scrollStateRef),
                     currentViewportHeight = currentViewportHeight,
@@ -174,20 +174,8 @@ fun ChatConversationLayout(
                     ?.let { it.key.toString() to it.offset }
             }.distinctUntilChanged().collect { visible ->
                 val anchor = historyAnchor
-                if (visible != null && (anchor == null || anchor.firstLoadedItemKey == firstLoadedItemKey)) {
-                    historyAnchor = if (anchor != null) {
-                        anchor.copy(visibleItemKey = visible.first, viewportOffset = visible.second)
-                    } else {
-                        HistoryViewportAnchor(
-                            visible.first,
-                            visible.second,
-                            firstLoadedItemKey,
-                            history.pageRevision,
-                            history.historyError,
-                            nextHistoryAnchorId(),
-                        )
-                    }
-                }
+                val requestId = anchor?.requestId ?: nextHistoryAnchorId()
+                historyAnchor = nextHistoryAnchor(anchor, visible, firstLoadedItemKey, history, requestId)
             }
         }
     }
@@ -411,3 +399,33 @@ fun ChatConversationLayout(
         }
     }
 }
+
+private fun nextHistoryAnchor(
+    current: HistoryViewportAnchor?,
+    visible: Pair<String, Int>?,
+    firstLoadedItemKey: String?,
+    history: ChatHistoryState,
+    newRequestId: Long,
+): HistoryViewportAnchor? {
+    if (visible == null) return current
+    if (current != null) return updateExistingHistoryAnchor(current, visible, firstLoadedItemKey)
+    return HistoryViewportAnchor(
+        visible.first,
+        visible.second,
+        firstLoadedItemKey,
+        history.pageRevision,
+        history.historyError,
+        newRequestId,
+    )
+}
+
+private fun updateExistingHistoryAnchor(
+    current: HistoryViewportAnchor,
+    visible: Pair<String, Int>,
+    firstLoadedItemKey: String?,
+): HistoryViewportAnchor =
+    if (current.firstLoadedItemKey == firstLoadedItemKey) {
+        current.copy(visibleItemKey = visible.first, viewportOffset = visible.second)
+    } else {
+        current
+    }

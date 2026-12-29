@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -44,7 +43,6 @@ import org.koin.compose.viewmodel.koinViewModel
 
 private enum class SearchEngineDialog { None, Discard, Delete }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchEngineScreen(
     destination: SettingsDestination.SearchEditor,
@@ -216,7 +214,6 @@ private fun hasUnsavedSearchChanges(
     editedDefault: Boolean?,
 ): Boolean = loaded != null && hasSearchEngineChanges(loaded, editedApiKey ?: loaded.savedKey, editedDefault)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchEngineTopBar(
     adding: Boolean,

@@ -11,6 +11,7 @@ import com.zoffl.android.bot.util.appJson
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.commitChanges
 import com.zoffl.android.bot.util.getOrElse
+import com.zoffl.android.bot.util.map
 import com.zoffl.android.bot.util.writeAtomically
 import java.io.File
 import java.io.IOException
@@ -57,20 +58,8 @@ class ProjectStore(
         gate.withLock { readChatSessionIdLocked() }
     }
 
-    suspend fun ensureOpenChatSessionId(): Result<String, String> = withContext(dispatchers.io) {
-        gate.withLock { ensureChatSessionIdLocked() }
-    }
-
-    suspend fun ensureFolderSessionId(cwd: String): Result<String, String> = withContext(dispatchers.io) {
-        gate.withLock { ensureFolderSessionIdLocked(cwd) }
-    }
-
     suspend fun ensureSessionIdForCwd(cwd: String): Result<String, String> = withContext(dispatchers.io) {
         gate.withLock { ensureSessionIdForCwdLocked(cwd) }
-    }
-
-    suspend fun sessionIdForCwd(cwd: String): Result<String?, String> = withContext(dispatchers.io) {
-        gate.withLock { sessionIdForCwdLocked(cwd) }
     }
 
     suspend fun sessionIdsForCwd(cwd: String): Result<List<String>, String> = withContext(dispatchers.io) {
@@ -78,7 +67,7 @@ class ProjectStore(
     }
 
     suspend fun checkFolderSessionsWithin(cwd: String): Result<Unit, String> = withContext(dispatchers.io) {
-        gate.withLock { folderSessions().let { if (it is Result.Failure) it else Result.Success(Unit) } }
+        gate.withLock { folderSessions().map { } }
     }
 
     suspend fun removeFolderSessionIds(cwd: String): Result<Unit, String> = withContext(dispatchers.io) {
@@ -90,11 +79,11 @@ class ProjectStore(
     }
 
     suspend fun ensureProjectDirectory(folder: String): Result<Unit, String> = withContext(dispatchers.io) {
-        gate.withLock { ensureDirectoryLocked(folder).let { if (it is Result.Failure) it else Result.Success(Unit) } }
+        gate.withLock { ensureDirectoryLocked(folder).map { } }
     }
 
     suspend fun checkProjectDirectory(folder: String): Result<Unit, String> = withContext(dispatchers.io) {
-        gate.withLock { checkedDirectoryLocked(folder).let { if (it is Result.Failure) it else Result.Success(Unit) } }
+        gate.withLock { checkedDirectoryLocked(folder).map { } }
     }
 
     suspend fun readInstructions(folder: String): Result<String?, String> = withContext(dispatchers.io) {
@@ -152,11 +141,8 @@ class ProjectStore(
         }
     }
 
-    private fun existingSessionIds(items: List<StoredProject>): Map<String, String?> {
-        val map = mutableMapOf<String, String?>()
-        for (item in items) map[item.folder] = blankToNull(item.sessionId)
-        return map
-    }
+    private fun existingSessionIds(items: List<StoredProject>): Map<String, String?> =
+        items.associate { it.folder to blankToNull(it.sessionId) }
 
     private fun preserveSessionId(item: StoredProject, existingIds: Map<String, String?>): StoredProject =
         item.copy(sessionId = item.sessionId ?: existingIds[item.folder])
@@ -198,7 +184,7 @@ class ProjectStore(
         val saved = preferences.commitChanges(context.getString(R.string.projects_error_save)) {
             putString("items", appJson.encodeToString(updated))
         }
-        return if (saved is Result.Failure) saved else Result.Success(id)
+        return saved.map { id }
     }
 
     private fun sessionIdForCwdLocked(cwd: String): Result<String?, String> {
@@ -217,7 +203,7 @@ class ProjectStore(
         val ids = LinkedHashSet<String>()
         if (primary != null) ids.add(primary)
         val prefix = "$cwd/"
-        for ((path, id) in folderIds) {
+        for ([path, id] in folderIds) {
             if (path == cwd || path.startsWith(prefix)) ids.add(id)
         }
         return Result.Success(ids.toList())
@@ -269,10 +255,8 @@ class ProjectStore(
         return null
     }
 
-    private fun isValidProjectFolderName(folder: String): Boolean {
-        if (folder.isEmpty() || folder == "." || folder == "..") return false
-        return hasOnlySafeFolderChars(folder)
-    }
+    private fun isValidProjectFolderName(folder: String): Boolean =
+        folder.isNotEmpty() && folder != "." && folder != ".." && hasOnlySafeFolderChars(folder)
 
     private fun hasOnlySafeFolderChars(folder: String): Boolean {
         for (ch in folder) {
@@ -307,8 +291,7 @@ class ProjectStore(
     private fun normalizeProjectSessionId(item: StoredProject): StoredProject =
         item.copy(sessionId = blankToNull(item.sessionId))
 
-    private fun blankToNull(value: String?): String? =
-        if (value != null && value.isNotBlank()) value else null
+    private fun blankToNull(value: String?): String? = value?.ifBlank { null }
 
     private fun readProjectsError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read)
 
@@ -327,7 +310,7 @@ class ProjectStore(
     private fun createChatSessionId(preferences: SharedPreferences): Result<String, String> {
         val id = UUID.randomUUID().toString()
         val saved = preferences.commitChanges(context.getString(R.string.projects_error_save_chat_identity)) { putString("session-id", id) }
-        return if (saved is Result.Failure) saved else Result.Success(id)
+        return saved.map { id }
     }
 
     private fun readChatIdentityError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read_chat_identity)
@@ -377,10 +360,8 @@ class ProjectStore(
         return Result.Success(directory)
     }
 
-    private fun isOutsideProjectsRoot(directory: File): Boolean {
-        if (directory.canonicalFile.parentFile != root.canonicalFile) return true
-        return Files.isSymbolicLink(directory.toPath())
-    }
+    private fun isOutsideProjectsRoot(directory: File): Boolean =
+        directory.canonicalFile.parentFile != root.canonicalFile || Files.isSymbolicLink(directory.toPath())
 
     private fun readProjectFolderError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read_folder)
 
@@ -406,10 +387,8 @@ class ProjectStore(
         }
     }
 
-    private fun hasFolderSessionsFile(): Boolean {
-        if (folderSessionsFile.baseFile.exists()) return true
-        return File(folderSessionsFile.baseFile.path + ".bak").exists()
-    }
+    private fun hasFolderSessionsFile(): Boolean =
+        folderSessionsFile.baseFile.exists() || File(folderSessionsFile.baseFile.path + ".bak").exists()
 
     private fun readFolderSessionsError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read_folder_sessions)
 

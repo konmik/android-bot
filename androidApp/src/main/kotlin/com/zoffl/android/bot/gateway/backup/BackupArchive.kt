@@ -8,7 +8,6 @@ import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import com.zoffl.android.bot.util.captureResult
-import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.map
 import java.io.File
@@ -18,9 +17,13 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -56,8 +59,14 @@ class BackupArchive(
         }.map { }
     }
 
-    private suspend fun createSafely(): Result<BackupArtifact, String> =
-        captureResult(::createArchiveError) { createArchive() }.getOrElse { Result.Failure(it) }
+    private suspend fun createSafely(): Result<BackupArtifact, String> = try {
+        createArchive()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        Result.Failure(createArchiveError(error))
+    }
 
     private fun createArchiveError(error: Exception): String = error.message ?: "Could not create the backup archive."
 
@@ -89,24 +98,13 @@ class BackupArchive(
         return Result.Success(BackupMetadata(entries, records.selectedFolder, defaultId))
     }
 
-    private fun hasInvalidProjectFolders(records: StoredProjectsSnapshot): Boolean {
-        if (isInvalidOptionalName(records.selectedFolder)) return true
-        for (project in records.projects) {
-            if (!isSafeBackupName(project.folder)) return true
-        }
-        return false
-    }
+    private fun hasInvalidProjectFolders(records: StoredProjectsSnapshot): Boolean =
+        isInvalidOptionalName(records.selectedFolder) || records.projects.any { !isSafeBackupName(it.folder) }
 
     private fun hasInvalidSessionIds(
         records: StoredProjectsSnapshot,
         defaultId: String?,
-    ): Boolean {
-        if (isInvalidOptionalName(defaultId)) return true
-        for (project in records.projects) {
-            if (isInvalidOptionalName(project.sessionId)) return true
-        }
-        return false
-    }
+    ): Boolean = isInvalidOptionalName(defaultId) || records.projects.any { isInvalidOptionalName(it.sessionId) }
 
     private fun isInvalidOptionalName(name: String?): Boolean = name != null && !isSafeBackupName(name)
 
@@ -119,8 +117,7 @@ class BackupArchive(
     private fun isInvalidSourceRoot(root: Path): Boolean {
         val files = app.filesDir.toPath()
         val linux = files.resolve("linux")
-        if (root != linux.resolve("data")) return true
-        return hasNonDirectory(listOf(files, linux, root))
+        return root != linux.resolve("data") || hasNonDirectory(listOf(files, linux, root))
     }
 
     private fun validateArchiveDestination(root: Path): Result<Path, String> =
@@ -139,18 +136,41 @@ class BackupArchive(
     }
 
     private suspend fun stageAndPublish(metadata: BackupMetadata, root: Path): Result<BackupArtifact, String> {
-        val scratch = Files.createTempDirectory(app.cacheDir.toPath(), "backup-stage-")
-        val state = StagedOutput()
-        return try {
-            val result = finishWith({ cleanupScratch(scratch) }) {
-                writeAndMoveArchive(metadata, root, scratch, state)
-            }
-            if (result is Result.Success) state.published = true
-            result
-        } finally {
-            deleteUnpublished(state)
+        val context = currentCoroutineContext()
+        val scratch = runInterruptible(dispatchers.io) {
+            Files.createTempDirectory(app.cacheDir.toPath(), "backup-stage-")
         }
+        val state = StagedOutput()
+        var written: Result<BackupArtifact, String>? = null
+        val cleanup: Result<Unit, String>
+        try {
+            written = runInterruptible(dispatchers.io) {
+                writeAndMoveArchive(metadata, root, scratch, state, context)
+            }
+            context.ensureActive()
+        } finally {
+            cleanup = finalizeStagedArchive(scratch, state, context.isActive, written)
+        }
+        return combineCleanup(written, cleanup)
     }
+
+    private suspend fun finalizeStagedArchive(
+        scratch: Path,
+        state: StagedOutput,
+        active: Boolean,
+        written: Result<BackupArtifact, String>?,
+    ): Result<Unit, String> = withContext(NonCancellable + dispatchers.io) {
+        val scratchCleanup = cleanupScratch(scratch)
+        if (shouldKeepPublishedArchive(active, written, scratchCleanup)) state.published = true
+        deleteUnpublished(state)
+        scratchCleanup
+    }
+
+    private fun shouldKeepPublishedArchive(
+        active: Boolean,
+        written: Result<BackupArtifact, String>?,
+        scratchCleanup: Result<Unit, String>,
+    ): Boolean = active && written is Result.Success && scratchCleanup is Result.Success
 
     private fun deleteUnpublished(state: StagedOutput) {
         if (state.published) return
@@ -158,71 +178,80 @@ class BackupArchive(
         captureResult({}) { Files.deleteIfExists(file.toPath()) }.handleFailure { }
     }
 
-    private suspend fun writeAndMoveArchive(
+    private fun writeAndMoveArchive(
         metadata: BackupMetadata,
         root: Path,
         scratch: Path,
         state: StagedOutput,
+        context: CoroutineContext,
     ): Result<BackupArtifact, String> {
         val staged = scratch.resolve("archive.zip")
-        val written = writeZipFile(staged, metadata, root, scratch)
+        val written = writeZipFile(staged, metadata, root, scratch, context)
         if (written is Result.Failure) return written
-        return publishArchive(staged, state)
+        return publishArchive(staged, state, context)
     }
 
-    private suspend fun writeZipFile(
+    private fun writeZipFile(
         staged: Path,
         metadata: BackupMetadata,
         root: Path,
         scratch: Path,
+        context: CoroutineContext,
     ): Result<Unit, String> {
         val archive = ZipOutputStream(Files.newOutputStream(staged).buffered())
         return finishWith({ closeArchive(archive) }) {
-            writeArchiveContents(archive, metadata, root, scratch)
+            writeArchiveContents(archive, metadata, root, scratch, context)
         }
     }
 
     private fun closeArchive(archive: ZipOutputStream): Result<Unit, String> =
         captureResult(::finishArchiveError, archive::close)
 
-    private suspend fun writeArchiveContents(
+    private fun writeArchiveContents(
         archive: ZipOutputStream,
         metadata: BackupMetadata,
         root: Path,
         scratch: Path,
+        context: CoroutineContext,
     ): Result<Unit, String> {
         archive.putNextEntry(ZipEntry("projects.json"))
         archive.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
         archive.closeEntry()
-        return writeTopDirectories(root, archive, scratch)
+        return writeTopDirectories(root, archive, scratch, context)
     }
 
-    private suspend fun writeTopDirectories(
+    private fun writeTopDirectories(
         root: Path,
         archive: ZipOutputStream,
         scratch: Path,
+        context: CoroutineContext,
     ): Result<Unit, String> {
         for (name in topDirectories) {
-            val result = writeTopDirectory(root, name, archive, scratch)
+            val result = writeTopDirectory(root, name, archive, scratch, context)
             if (result is Result.Failure) return result
         }
         return Result.Success(Unit)
     }
 
-    private suspend fun writeTopDirectory(
+    private fun writeTopDirectory(
         root: Path,
         name: String,
         archive: ZipOutputStream,
         scratch: Path,
+        context: CoroutineContext,
     ): Result<Unit, String> {
         val directory = root.resolve(name)
         val attrs = backupFileAttributes(directory)
         if (attrs != null && !attrs.isDirectory) return Result.Failure("Invalid backup source directory.")
-        return writeBackupDirectory(directory, name, attrs != null, archive, scratch)
+        return writeBackupDirectory(directory, name, attrs != null, archive, scratch, context)
     }
 
-    private suspend fun publishArchive(staged: Path, state: StagedOutput): Result<BackupArtifact, String> {
-        currentCoroutineContext().ensureActive()
+    private fun publishArchive(
+        staged: Path,
+        state: StagedOutput,
+        context: CoroutineContext,
+    ): Result<BackupArtifact, String> {
+        context.ensureActive()
         val target = File.createTempFile("backup-", ".zip", app.cacheDir)
         state.file = target
         Files.move(staged, target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
@@ -257,12 +286,12 @@ class BackupArchive(
         return if (result is Result.Failure) result.error else null
     }
 
-    private suspend fun <T> finishWith(
+    private fun <T> finishWith(
         cleanup: () -> Result<Unit, String>,
-        action: suspend () -> Result<T, String>,
+        action: () -> Result<T, String>,
     ): Result<T, String> {
         val finished: Result<Unit, String>
-        val result = try { action() } finally { finished = cleanup() }
+        val result = try { action() } finally { finished = runUninterrupted(cleanup) }
         return combineCleanup(result, finished)
     }
 

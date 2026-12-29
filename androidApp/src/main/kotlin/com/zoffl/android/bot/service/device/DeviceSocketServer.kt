@@ -27,6 +27,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -63,8 +65,6 @@ class DeviceSocketServer(
     )
     val state: StateFlow<DeviceSocketServerState> = stateful.state
 
-    fun status(): Result<Unit, String> = state.value.status
-
     suspend fun start(): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             val result = bindLocked()
@@ -73,6 +73,7 @@ class DeviceSocketServer(
         }
     }
 
+    @Suppress("unused")
     suspend fun close() = withContext(dispatchers.io) {
         gate.withLock { closeLocked() }
     }
@@ -163,15 +164,14 @@ class DeviceSocketServer(
 
     private suspend fun accept(server: LocalServerSocket) {
         while (acceptOnce(server)) {
+            continue
         }
     }
 
-    private suspend fun acceptOnce(server: LocalServerSocket): Boolean {
-        if (!currentCoroutineContext().isActive) return false
-        return acceptActiveClient(server)
-    }
+    private suspend fun acceptOnce(server: LocalServerSocket): Boolean =
+        currentCoroutineContext().isActive && acceptActiveClient(server)
 
-    private suspend fun acceptActiveClient(server: LocalServerSocket): Boolean {
+    private fun acceptActiveClient(server: LocalServerSocket): Boolean {
         val socket = acceptNextSocket(server) ?: return false
         dispatchAcceptedClient(socket)
         return true
@@ -242,15 +242,23 @@ class DeviceSocketServer(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
             writeResponse(socket, encodeDeviceResponse(id, Result.Failure(DeviceError("invalid_request", invalidRequestMessage(error)))))
         }
     }
 
     private suspend fun readAndDecodeRequest(socket: LocalSocket): IncomingDeviceRequest? {
         socket.soTimeout = 5_000
-        val source = readRequest(socket.inputStream).getOrElse {
-            writeResponse(socket, encodeDeviceResponse("", Result.Failure(it)))
-            return null
+        val cancelHook = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) closeSocket(socket)
+        }
+        val source = try {
+            readRequest(socket.inputStream).getOrElse {
+                writeResponse(socket, encodeDeviceResponse("", Result.Failure(it)))
+                return null
+            }
+        } finally {
+            cancelHook?.dispose()
         }
         return decodeDeviceRequest(source, deferAuthorizedErrors = true).getOrElse { wire ->
             writeResponse(socket, encodeDeviceResponse(wire.id, Result.Failure(wire.error)))
@@ -311,14 +319,17 @@ class DeviceSocketServer(
         }.handleFailure { log { it } }
 
     private suspend fun readRequest(input: InputStream): Result<String, DeviceError> {
-        val bytes = ByteArrayOutputStream()
-        while (bytes.size() <= 65_536) {
-            currentCoroutineContext().ensureActive()
-            val value = input.read()
-            if (value == -1) return Result.Failure(DeviceError("invalid_request", "Incomplete request."))
-            if (value == 10) return Result.Success(bytes.toString("UTF-8"))
-            bytes.write(value)
+        val context = currentCoroutineContext()
+        return runInterruptible(dispatchers.io) {
+            val bytes = ByteArrayOutputStream()
+            while (bytes.size() <= 65_536) {
+                context.ensureActive()
+                val value = input.read()
+                if (value == -1) return@runInterruptible Result.Failure(DeviceError("invalid_request", "Incomplete request."))
+                if (value == 10) return@runInterruptible Result.Success(bytes.toString("UTF-8"))
+                bytes.write(value)
+            }
+            Result.Failure(DeviceError("invalid_request", "Device request is too large."))
         }
-        return Result.Failure(DeviceError("invalid_request", "Device request is too large."))
     }
 }

@@ -122,10 +122,7 @@ private fun matchesSubmittedPrompt(
     submittedText: String?,
     submittedAttachments: List<String>,
     editedAfterSubmit: Boolean,
-): Boolean {
-    if (submittedText == null) return true
-    return !editedAfterSubmit && ChatPrompt(submittedText, decodeImages(submittedAttachments)) == rejected
-}
+): Boolean = submittedText == null || (!editedAfterSubmit && ChatPrompt(submittedText, decodeImages(submittedAttachments)) == rejected)
 
 private fun shouldRestoreRejectedPrompt(
     rejected: ChatPrompt,

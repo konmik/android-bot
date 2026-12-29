@@ -177,7 +177,7 @@ class AdbInputSession(
 
     private fun sendReplyIfActive(operationId: Long, reply: AdbInputReply) {
         val channel = synchronized(replyLock) { pendingReplyIfActive(operationId) }
-        if (channel != null) channel.trySend(reply)
+        channel?.trySend(reply)
     }
 
     private fun pendingReplyIfActive(operationId: Long): Channel<AdbInputReply>? {
@@ -202,13 +202,6 @@ class AdbInputSession(
     fun advanceGeneration(): Long {
         stateful.update { copy(generation = generation + 1) }
         return state.value.generation
-    }
-
-    fun requestRecovery(previous: String) {
-        stateful.update {
-            val id = sequence + 1L
-            copy(sequence = id, recovery = PendingKeyboardRecovery(id, previous))
-        }
     }
 
     fun requestRecoveryIfIdle(previous: String) {

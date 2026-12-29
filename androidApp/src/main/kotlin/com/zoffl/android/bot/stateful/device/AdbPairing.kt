@@ -7,7 +7,6 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.getOrElse
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
-import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -131,7 +130,6 @@ private data class PairingRecord(
     val timeout: AdbAuthorizationTimeoutState,
 )
 
-@OptIn(ExperimentalUuidApi::class)
 class AdbPairing(
     private val connection: AdbConnection,
     private val setup: AndroidAdbSetup,
@@ -158,7 +156,7 @@ class AdbPairing(
     init {
         timeout.startObserving()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            combine(setup.state, connection.state, timeout.state, ::Triple).collect { (setupState, connState, timeoutState) ->
+            combine(setup.state, connection.state, timeout.state, ::Triple).collect { [setupState, connState, timeoutState] ->
                 internals.update { current ->
                     projectRecord(current.copy(setup = setupState, connection = connState, timeout = timeoutState))
                 }
@@ -173,7 +171,7 @@ class AdbPairing(
                 }
             }.distinctUntilChanged().collectLatest { entry ->
                 if (entry == null) return@collectLatest
-                val (token, waiting) = entry
+                val [token, waiting] = entry
                 delay(5.minutes)
                 internals.update { current ->
                     projectRecord(current.copy(status = applyInactivityTimeout(current.status, token, waiting)))
@@ -348,10 +346,9 @@ class AdbPairing(
         return matchesActiveTransition(updated.status, next)
     }
 
-    private fun matchesActiveTransition(resultStatus: PairingStatus, next: PairingStatus): Boolean {
-        if (resultStatus !is PairingStatus.Active || next !is PairingStatus.Active) return false
-        return resultStatus::class == next::class && resultStatus.replyToken == next.replyToken
-    }
+    private fun matchesActiveTransition(resultStatus: PairingStatus, next: PairingStatus): Boolean =
+        resultStatus is PairingStatus.Active && next is PairingStatus.Active &&
+            resultStatus::class == next::class && resultStatus.replyToken == next.replyToken
 
     @StringRes
     private fun waitingMessageRes(timeoutDisabled: Boolean): Int =

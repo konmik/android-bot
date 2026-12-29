@@ -62,21 +62,6 @@ private fun validateHiddenGeneration(generation: Long?): Result<Long, DeviceErro
     if (generation != null && generation > 0) Result.Success(generation)
     else hiddenLaunchFailure("Android did not return a hidden display generation.")
 
-fun validateHiddenLaunchReply(source: String): Result<Long, DeviceError> = validateHiddenLaunchValues(
-    displayId = readFlexibleInt(
-        { appJson.decodeFromString<WireDisplayIdInt>(source).displayId },
-        { appJson.decodeFromString<WireDisplayIdText>(source).displayId },
-    ),
-    taskId = readFlexibleInt(
-        { appJson.decodeFromString<WireTaskIdInt>(source).taskId },
-        { appJson.decodeFromString<WireTaskIdText>(source).taskId },
-    ),
-    generation = readFlexibleLong(
-        { appJson.decodeFromString<WireGenerationLong>(source).generation },
-        { appJson.decodeFromString<WireGenerationText>(source).generation },
-    ),
-)
-
 fun validateHiddenLaunchEnvelope(source: String): Result<Long, DeviceError> = validateHiddenLaunchValues(
     displayId = readFlexibleInt(
         { appJson.decodeFromString<WireAdbResultEnvelope<WireDisplayIdInt>>(source).result?.displayId },
@@ -91,15 +76,6 @@ fun validateHiddenLaunchEnvelope(source: String): Result<Long, DeviceError> = va
         { appJson.decodeFromString<WireAdbResultEnvelope<WireGenerationText>>(source).result?.generation },
     ),
 )
-
-fun validateScreenUnlockReply(source: String): Result<Unit, DeviceError> {
-    if (!readUnlockFlag(
-            { appJson.decodeFromString<WireUnlockBool>(source).unlocked },
-            { appJson.decodeFromString<WireUnlockText>(source).unlocked },
-        )
-    ) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-    return Result.Success(Unit)
-}
 
 fun validateScreenUnlockEnvelope(source: String): Result<Unit, DeviceError> {
     if (!readUnlockFlag(

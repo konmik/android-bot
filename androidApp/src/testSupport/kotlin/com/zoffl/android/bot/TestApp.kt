@@ -22,7 +22,7 @@ import com.zoffl.android.bot.gateway.backup.BackupArchive
 import com.zoffl.android.bot.gateway.backup.BackupArtifact
 import com.zoffl.android.bot.gateway.backup.BackupSftp
 import com.zoffl.android.bot.gateway.chat.ChatImage
-import com.zoffl.android.bot.gateway.chat.ChatImageLoader
+import com.zoffl.android.bot.di.ChatImageLoader
 import com.zoffl.android.bot.gateway.monitor.AndroidAppVersion
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.android.bot.gateway.monitor.DiskReading
@@ -280,7 +280,7 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
         coEvery { deleteForDirectory(any()) } returns Result.Success(Unit)
     }
     val store = mockk<ProjectStore> {
-        coEvery { sessionIdForCwd(any()) } returns Result.Success(null)
+        coEvery { sessionIdsForCwd(any()) } returns Result.Success(emptyList())
         coEvery { sessionIdsForCwd(any()) } returns Result.Success(emptyList())
         coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture-session")
     }

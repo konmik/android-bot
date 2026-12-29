@@ -43,7 +43,7 @@ private fun hasUnknownEngine(configured: Collection<String>, available: Map<Stri
     configured.any { it !in available }
 
 private fun hasInvalidApiKey(apiKeys: Map<String, String>, available: Map<String, SearchEngine>): Boolean =
-    apiKeys.any { (id, key) -> !isValidApiKeyEntry(id, key, available) }
+    apiKeys.any { [id, key] -> !isValidApiKeyEntry(id, key, available) }
 
 private fun isValidApiKeyEntry(id: String, key: String, available: Map<String, SearchEngine>): Boolean =
     available[id]?.hasApiKey == true && validSearchKey(key)

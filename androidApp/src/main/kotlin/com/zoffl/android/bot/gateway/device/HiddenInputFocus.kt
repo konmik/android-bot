@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.gateway.device
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.IBinder
 import android.os.SystemClock
@@ -19,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
+@SuppressLint("PrivateApi")
 suspend fun renewHiddenInputFocus(
     context: Context,
     displays: HiddenDisplayController,
@@ -45,6 +47,7 @@ private fun extractWindowListener(wrapperClass: Class<*>, wrapper: Any): Any {
     return (listenersField.get(wrapper) as Map<*, *>).values.iterator().next()!!
 }
 
+@SuppressLint("PrivateApi")
 private suspend fun renewWindowFocus(
     displays: HiddenDisplayController,
     owner: String,
@@ -81,18 +84,14 @@ private suspend fun awaitInputWindow(
     return finishInputWindowWait(latest)
 }
 
-private fun shouldContinueWindowWait(latest: Result<Any?, DeviceError>, deadline: Long): Boolean {
-    if (!isPendingWindowResult(latest)) return false
-    return isBeforeDeadline(deadline)
-}
+private fun shouldContinueWindowWait(latest: Result<Any?, DeviceError>, deadline: Long): Boolean =
+    isPendingWindowResult(latest) && isBeforeDeadline(deadline)
 
 private fun isBeforeDeadline(deadline: Long): Boolean =
     SystemClock.uptimeMillis() < deadline
 
-private fun isPendingWindowResult(result: Result<Any?, DeviceError>): Boolean {
-    if (result !is Result.Success) return false
-    return isNullWindow(result.value)
-}
+private fun isPendingWindowResult(result: Result<Any?, DeviceError>): Boolean =
+    result is Result.Success && isNullWindow(result.value)
 
 private fun isNullWindow(value: Any?): Boolean = value == null
 
@@ -191,10 +190,8 @@ private fun applyFocusIfMatching(
     return Result.Success(Unit)
 }
 
-private fun matchesWindowToken(current: Any?, windowClass: Class<*>, token: IBinder): Boolean {
-    if (current == null) return false
-    return token == windowClass.getField("token").get(current)
-}
+private fun matchesWindowToken(current: Any?, windowClass: Class<*>, token: IBinder): Boolean =
+    current != null && token == windowClass.getField("token").get(current)
 
 private fun removeDisplayInputFocus(displayId: Int) {
     val txClass = Transaction::class.java
@@ -213,6 +210,7 @@ private fun setDisplayFocusedWindow(token: IBinder, name: String, displayId: Int
     }
 }
 
+@SuppressLint("PrivateApi")
 fun cancelHiddenGesture(displayId: Int, x: Float, y: Float) {
     val now = SystemClock.uptimeMillis()
     val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, x, y, 0)

@@ -171,8 +171,9 @@ class InspectionExecutionTest(unittest.TestCase):
 
 
 class InspectionResultTest(unittest.TestCase):
-    def finding(self, level, message):
+    def finding(self, level, message, rule_id='TestRule'):
         return {
+            'ruleId': rule_id,
             'level': level,
             'message': {'text': message},
             'locations': [{'physicalLocation': {
@@ -203,17 +204,24 @@ class InspectionResultTest(unittest.TestCase):
         status, output = self.inspect_report([], [unresolved])
         self.assertEqual(1, status)
         self.assertIn('Unresolved reference com.zoffl.android.bot.BuildConfig', output)
-        self.assertIn('Inspections: 1 errors, 0 warnings, 0 notes.', output)
+        self.assertIn('Inspections (qodana.yaml): 1 errors, 0 warnings, 0 notes.', output)
 
-    def test_advisories_and_unchanged_errors_preserve_the_gate_policy(self):
+    def test_warnings_and_notes_fail_and_print_details(self):
+        warning = self.finding('warning', 'Declaration can be private', 'MemberVisibilityCanBePrivate')
+        note = self.finding('note', 'Expression can be simplified', 'SimplifyBooleanExpression')
+        status, output = self.inspect_report([warning, note], [])
+        self.assertEqual(1, status)
+        self.assertIn('[MemberVisibilityCanBePrivate] (warning) Declaration can be private', output)
+        self.assertIn('[SimplifyBooleanExpression] (note) Expression can be simplified', output)
+        self.assertIn('Inspections (qodana.yaml): 0 errors, 1 warnings, 1 notes.', output)
+
+    def test_unchanged_baseline_findings_pass(self):
         unchanged = self.finding('error', 'Existing error')
         unchanged['baselineState'] = 'unchanged'
-        warning = self.finding('warning', 'Declaration can be private')
-        note = self.finding('note', 'Expression can be simplified')
-        status, output = self.inspect_report([unchanged, warning, note], [unchanged])
+        status, output = self.inspect_report([unchanged], [unchanged])
         self.assertEqual(0, status)
         self.assertNotIn('Existing error', output)
-        self.assertIn('Inspections: 0 errors, 1 warnings, 1 notes.', output)
+        self.assertIn('Inspections (qodana.yaml): 0 errors, 0 warnings, 0 notes.', output)
 
     def test_scan_timeout_raises_runtime_error_and_cleans_up_container(self):
         calls = []

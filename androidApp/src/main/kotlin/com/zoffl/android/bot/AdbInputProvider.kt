@@ -39,44 +39,6 @@ class AdbInputProvider(
     private val dispatchers: AppDispatchers,
 ) : ContentProvider() {
     private val recoveryLock = Mutex()
-    private val shellHandlers: Map<String, suspend (Bundle?) -> Bundle> = mapOf<String, suspend (Bundle?) -> Bundle>(
-        "generation" to { _ -> generationBundle() },
-        "prepare" to { extras -> handlePrepare(extras) },
-        "clear" to { _ -> handleClear() },
-        "recovery" to { _ -> handleRecovery() },
-        "input" to { extras -> handleInput(extras) },
-    )
-    private val inputHandlers: Map<String, suspend (InputRequestParams, Bundle) -> AdbInputReply> =
-        mapOf<String, suspend (InputRequestParams, Bundle) -> AdbInputReply>(
-            "session" to { params, extras ->
-                inputSession.acquireSession(
-                    params.owner,
-                    params.token,
-                    params.packageName,
-                    params.displayId,
-                    extras.getLong("afterSession", -1L),
-                )
-            },
-            "type" to { params, extras ->
-                inputSession.typeText(
-                    params.owner,
-                    params.token,
-                    params.packageName,
-                    params.displayId,
-                    extras.getLong("session", -1L),
-                    stringExtra(extras, "value", ""),
-                )
-            },
-            "editor-action" to { params, extras ->
-                inputSession.performEditorAction(
-                    params.owner,
-                    params.token,
-                    params.packageName,
-                    params.displayId,
-                    extras.getLong("session", -1L),
-                )
-            },
-        )
 
     override fun onCreate(): Boolean = true
 
@@ -138,19 +100,19 @@ class AdbInputProvider(
         if (shouldRecoverIme(current, previous)) inputSession.requestRecoveryIfIdle(previous)
     }
 
-    private fun shouldRecoverIme(current: String?, previous: String): Boolean {
-        if (current != recoveryStore.expectedImeComponent()) return false
-        return isRecoverablePreviousIme(previous)
-    }
+    private fun shouldRecoverIme(current: String?, previous: String): Boolean =
+        current == recoveryStore.expectedImeComponent() && isRecoverablePreviousIme(previous)
 
-    private fun isRecoverablePreviousIme(previous: String): Boolean {
-        if (previous.isEmpty()) return false
-        return previous != "null"
-    }
+    private fun isRecoverablePreviousIme(previous: String): Boolean =
+        previous.isNotEmpty() && previous != "null"
 
-    private suspend fun handleShellCall(method: String, extras: Bundle?): Bundle {
-        val handler = shellHandlers[method] ?: return failure("Invalid input request.")
-        return handler(extras)
+    private suspend fun handleShellCall(method: String, extras: Bundle?): Bundle = when (method) {
+        "generation" -> generationBundle()
+        "prepare" -> handlePrepare(extras)
+        "clear" -> handleClear()
+        "recovery" -> handleRecovery()
+        "input" -> handleInput(extras)
+        else -> failure("Invalid input request.")
     }
 
     private fun generationBundle(): Bundle = Bundle().apply {
@@ -192,9 +154,48 @@ class AdbInputProvider(
     }
 
     private suspend fun runInputHandler(operation: String, extras: Bundle): AdbInputReply? {
-        val handler = inputHandlers[operation] ?: return null
-        return handler(parseInputParams(extras), extras)
+        val params = parseInputParams(extras)
+        return if (operation == "session") acquireInputSession(params, extras)
+        else runActionInputHandler(operation, params, extras)
     }
+
+    private suspend fun runActionInputHandler(
+        operation: String,
+        params: InputRequestParams,
+        extras: Bundle,
+    ): AdbInputReply? = when (operation) {
+        "type" -> typeInputText(params, extras)
+        "editor-action" -> performInputEditorAction(params, extras)
+        else -> null
+    }
+
+    private suspend fun acquireInputSession(params: InputRequestParams, extras: Bundle): AdbInputReply =
+        inputSession.acquireSession(
+            params.owner,
+            params.token,
+            params.packageName,
+            params.displayId,
+            extras.getLong("afterSession", -1L),
+        )
+
+    private suspend fun typeInputText(params: InputRequestParams, extras: Bundle): AdbInputReply =
+        inputSession.typeText(
+            params.owner,
+            params.token,
+            params.packageName,
+            params.displayId,
+            extras.getLong("session", -1L),
+            stringExtra(extras, "value", ""),
+        )
+
+    private suspend fun performInputEditorAction(params: InputRequestParams, extras: Bundle): AdbInputReply =
+        inputSession.performEditorAction(
+            params.owner,
+            params.token,
+            params.packageName,
+            params.displayId,
+            extras.getLong("session", -1L),
+        )
 
     private fun parseInputParams(extras: Bundle): InputRequestParams = InputRequestParams(
         owner = stringExtra(extras, "inputOwner", ""),

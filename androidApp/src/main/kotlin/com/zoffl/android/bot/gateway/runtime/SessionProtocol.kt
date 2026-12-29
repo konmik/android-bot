@@ -98,14 +98,6 @@ fun decodeSessionHostEvent(line: String): Result<DecodedWireEvent, String> {
     return interpretSessionEvent(event)
 }
 
-fun decodeSessionWireEvent(source: String): Result<DecodedWireEvent, String> {
-    val event = captureResult({ it.message ?: "Could not read the session event." }) {
-        val normalized = normalizeSessionSnapshotJson(source)
-        appJson.decodeFromString<WireSessionEvent>(normalized)
-    }.getOrElse { return Result.Failure(it) }
-    return interpretSessionEvent(event)
-}
-
 private data class ValidatedSnapshotCore(
     val messages: List<WireSessionMessage>,
     val hasOlderMessages: Boolean,
@@ -173,7 +165,7 @@ private fun missingSnapshotField(field: String): Result.Failure<String> =
 
 private fun extractSnapshotCore(state: WireSessionData): Result<ValidatedSnapshotCore, String> {
     val messages = state.messages ?: return missingSnapshotField("messages")
-    if (state.historyCursor === ABSENT_HISTORY_CURSOR) return missingSnapshotField("historyCursor")
+    if (state.historyCursor == ABSENT_HISTORY_CURSOR) return missingSnapshotField("historyCursor")
     val hasOlderMessages = state.hasOlderMessages ?: return missingSnapshotField("hasOlderMessages")
     return extractSnapshotFlags(state, messages, hasOlderMessages)
 }
@@ -196,12 +188,8 @@ private fun hasToolCallWithoutId(messages: List<WireSessionMessage>): Boolean {
     return false
 }
 
-private fun messageHasToolCallWithoutId(message: WireSessionMessage): Boolean {
-    for (item in message.content) {
-        if (item.type == "toolCall" && item.id == null) return true
-    }
-    return false
-}
+private fun messageHasToolCallWithoutId(message: WireSessionMessage): Boolean =
+    message.content.any { it.type == "toolCall" && it.id == null }
 
 private fun extractSnapshotStatus(event: WireSessionEvent, state: WireSessionData): Result<ValidatedSnapshotStatus, String> {
     val thinkingName = state.thinkingLevel ?: return missingSnapshotField("thinkingLevel")
@@ -337,8 +325,7 @@ private fun joinTextBlocks(content: List<ChatContent>): String {
     return parts.joinToString("\n")
 }
 
-private fun nonBlankOrNull(value: String?): String? =
-    if (value != null && value.isNotBlank()) value else null
+private fun nonBlankOrNull(value: String?): String? = value?.ifBlank { null }
 
 fun parseThinkingLevel(value: String?): ThinkingLevel? = ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }
 

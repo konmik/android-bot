@@ -104,13 +104,11 @@ fun pendingAssistantMarkdown(
     parsedMessages: Map<String, State.Success>,
 ): List<Pair<String, String>> = rows.asReversed().mapNotNull { unparsedAssistantEntry(it, parsedMessages) }
 
-private fun matchesMessageText(row: ChatListRow, key: String, text: String): Boolean {
-    if (row.item.key != key) return false
-    return hasTimelineMessageText(row.item.row, text)
-}
+private fun matchesMessageText(row: ChatListRow, key: String, text: String): Boolean =
+    row.item.key == key && hasTimelineMessageText(row.item.row, text)
 
 private fun hasTimelineMessageText(row: ChatTimelineRow, text: String): Boolean =
-    if (row is ChatTimelineRow.Message) row.text == text else false
+    row is ChatTimelineRow.Message && row.text == text
 
 private fun isRowTextCurrent(rows: List<ChatListRow>, key: String, text: String): Boolean =
     rows.any { matchesMessageText(it, key, text) }
@@ -177,7 +175,7 @@ suspend fun parsePendingAssistantMessages(
     parsedMessages: MutableMap<String, State.Success>,
 ) = coroutineScope {
     val flavour = GFMFlavourDescriptor()
-    for ((key, text) in pending) {
+    for ([key, text] in pending) {
         parseSingleAssistantMessage(key, text, flavour, getLatestRows, parsedMessages)
     }
 }

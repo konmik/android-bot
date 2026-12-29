@@ -79,7 +79,7 @@ class ScheduleService(
         scope.launch {
             schedules.state.collect { state ->
                 val activeKeys = activeRunKeys(state)
-                running.entries.toList().forEach { (job, key) ->
+                running.entries.toList().forEach { [job, key] ->
                     if (key != null && key !in activeKeys) job.cancel()
                 }
             }

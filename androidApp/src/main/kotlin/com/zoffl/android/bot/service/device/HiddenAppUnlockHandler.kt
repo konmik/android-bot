@@ -94,7 +94,7 @@ private fun isValidCredentialSecret(kind: CredentialKind, secret: CharArray): Bo
 private fun isEmptySecret(secret: CharArray): Boolean = secret.isEmpty()
 
 private fun isValidPassword(secret: CharArray): Boolean =
-    if (isValidCredentialLength(secret)) hasNoControlChars(secret) else false
+    isValidCredentialLength(secret) && hasNoControlChars(secret)
 
 private fun hasNoControlChars(secret: CharArray): Boolean =
     scanValidPasswordChars(secret) == secret.size
@@ -108,7 +108,7 @@ private fun scanValidPasswordChars(secret: CharArray): Int {
 }
 
 private fun isValidPasswordCharAt(secret: CharArray, index: Int): Boolean =
-    if (index < secret.size) isNonControlChar(secret[index]) else false
+    index < secret.size && isNonControlChar(secret[index])
 
 private fun isNonControlChar(ch: Char): Boolean = !ch.isISOControl()
 

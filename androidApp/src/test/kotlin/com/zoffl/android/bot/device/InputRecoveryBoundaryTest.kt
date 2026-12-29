@@ -49,10 +49,10 @@ class InputRecoveryBoundaryTest {
     fun recoveryRestoresTheMainKeyboardAndIgnoresADestroyedService() {
         val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
         val native = withInput(session) {
-            session.requestRecovery("previous/.Keyboard")
+            session.requestRecoveryIfIdle("previous/.Keyboard")
             assertEquals(listOf("previous/.Keyboard"), it.switched)
         }
-        session.requestRecovery("another/.Keyboard")
+        session.requestRecoveryIfIdle("another/.Keyboard")
         assertEquals(listOf("previous/.Keyboard"), native.switched)
     }
 
@@ -73,8 +73,8 @@ class InputRecoveryBoundaryTest {
             currentIme = "user/.Keyboard"; provider.call("recover", null, null)
             currentIme = "bot/.Keyboard"; previousIme = ""; provider.call("recover", null, null)
             previousIme = "null"; provider.call("recover", null, null)
-            session.requestRecovery("")
-            session.requestRecovery("null")
+            session.requestRecoveryIfIdle("")
+            session.requestRecoveryIfIdle("null")
             assertTrue(native.switched.isEmpty())
             previousIme = "previous/.Keyboard"; provider.call("recover", null, null)
             assertEquals(listOf("previous/.Keyboard"), native.switched)
@@ -86,9 +86,9 @@ class InputRecoveryBoundaryTest {
         val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
         withInput(session) { native ->
             native.failure = SecurityException("The keyboard is unavailable")
-            session.requestRecovery("previous/.Keyboard")
+            session.requestRecoveryIfIdle("previous/.Keyboard")
             native.failure = null
-            session.requestRecovery("previous/.Keyboard")
+            session.requestRecoveryIfIdle("previous/.Keyboard")
             assertEquals(listOf("previous/.Keyboard", "previous/.Keyboard"), native.switched)
         }
     }
@@ -99,7 +99,7 @@ class InputRecoveryBoundaryTest {
         try {
             val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
             withInput(session, display) { native ->
-                session.requestRecovery("previous/.Keyboard")
+                session.requestRecoveryIfIdle("previous/.Keyboard")
                 assertTrue(native.switched.isEmpty())
             }
         } finally { ShadowDisplayManager.removeDisplay(display) }

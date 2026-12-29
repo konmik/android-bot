@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -109,11 +110,11 @@ private fun shouldShowToolStatus(status: ChatToolStatus, expanded: Boolean): Boo
 
 @Composable
 private fun failedStatusText(statusCount: Int?): String =
-    if (statusCount != null) stringResource(R.string.tool_status_failed_count, statusCount) else stringResource(R.string.tool_status_failed)
+    if (statusCount != null) pluralStringResource(R.plurals.tool_status_failed_count, statusCount, statusCount) else stringResource(R.string.tool_status_failed)
 
 @Composable
 private fun runningStatusText(statusCount: Int?): String =
-    if (statusCount != null) stringResource(R.string.tool_status_running_count, statusCount) else stringResource(R.string.tool_status_running)
+    if (statusCount != null) pluralStringResource(R.plurals.tool_status_running_count, statusCount, statusCount) else stringResource(R.string.tool_status_running)
 
 @Composable
 private fun completeStatusText(statusCount: Int?, hasThumbnail: Boolean): String =

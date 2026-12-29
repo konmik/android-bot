@@ -90,10 +90,8 @@ class HiddenInputController(
     private fun shouldGuardAfterAction(display: HiddenOwnerDisplay, action: HiddenInputAction): Boolean =
         display.isVirtual && !isBackPress(action)
 
-    private fun isBackPress(action: HiddenInputAction): Boolean {
-        if (action !is HiddenInputAction.Press) return false
-        return action.action == "back"
-    }
+    private fun isBackPress(action: HiddenInputAction): Boolean =
+        action is HiddenInputAction.Press && action.action == "back"
 
     private suspend fun performSwipe(
         owner: String,
@@ -220,7 +218,10 @@ class HiddenInputController(
     private fun combineInputResults(
         result: Result<Unit, DeviceError>,
         restored: Result<Unit, DeviceError>,
-    ): Result<Unit, DeviceError> = if (result is Result.Failure) result else restored
+    ): Result<Unit, DeviceError> = when (result) {
+        is Result.Failure -> result
+        is Result.Success -> restored
+    }
 
     private suspend fun runInputLoop(
         owner: String,

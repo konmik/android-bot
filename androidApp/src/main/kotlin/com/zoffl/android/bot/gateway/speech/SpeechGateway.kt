@@ -10,6 +10,7 @@ import com.zoffl.android.bot.R
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
+import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.handleFailure
 import java.util.Locale
 import kotlinx.coroutines.channels.BufferOverflow
@@ -114,7 +115,7 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     }
 
     private fun firstFailure(first: Result<Unit, String>, second: Result<Unit, String>): Result<Unit, String> =
-        if (first is Result.Failure) first else second
+        first.flatMap { second }
 
     private fun destroyRecognizer(): Result<Unit, String> {
         val current = recognizer ?: return Result.Success(Unit)
@@ -172,10 +173,7 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
         return nonEmptyTrimmed(first)
     }
 
-    private fun nonEmptyTrimmed(text: String): String? {
-        val trimmed = text.trim()
-        return if (trimmed.isNotEmpty()) trimmed else null
-    }
+    private fun nonEmptyTrimmed(text: String): String? = text.trim().ifEmpty { null }
 
     private fun emitTranscriptOrEmpty(text: String?, cleanupError: String?) {
         if (text == null) eventStream.tryEmit(SpeechEvent.Error(applicationContext.getString(R.string.dictation_error_no_speech)))

@@ -10,7 +10,7 @@ import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.uuid.ExperimentalUuidApi
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +41,6 @@ sealed interface ProviderHostEvent {
     data class Disconnected(val message: String) : ProviderHostEvent
 }
 
-@OptIn(ExperimentalUuidApi::class)
 class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDispatchers) {
     private class ActiveSession(val key: HostSessionKey, val reader: Job)
 
@@ -100,7 +99,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     private suspend fun closeSessionNonCancellable(key: HostSessionKey) {
         withContext(NonCancellable) {
             host.closeSession(key)
-            withTimeoutOrNull(5_000) { host.awaitClosed(key) }
+            withTimeoutOrNull(5.seconds) { host.awaitClosed(key) }
         }
     }
 
@@ -226,7 +225,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     fun answerAuthentication(answer: String, requestId: String? = null, promptId: String? = null): Result<Unit, String> {
-        val (session, targetPromptId) = synchronized(lock) { resolveActivePromptTargetLocked(requestId, promptId) }
+        val [session, targetPromptId] = synchronized(lock) { resolveActivePromptTargetLocked(requestId, promptId) }
         if (session == null) return Result.Failure("Provider settings stopped.")
         val target = targetPromptId ?: return Result.Failure("No active authentication prompt.")
         return host.send(session.key, encodeAuthResponseCommand(target, answer))

@@ -53,7 +53,7 @@ private fun hasSubmittedTurnOrdering(
 ): Boolean {
     val previousTailRowIndex = chronologicalRows.indexOfFirst { it.item.key == previousNewestRowKey }
     val newUserRowIndex = chronologicalRows.indexOfFirst { it.item.key == newestUserTurnKey }
-    return previousTailRowIndex >= 0 && previousTailRowIndex < newUserRowIndex
+    return previousTailRowIndex in 0..<newUserRowIndex
 }
 
 private fun isConfirmedSubmittedTurn(
@@ -61,10 +61,7 @@ private fun isConfirmedSubmittedTurn(
     previousNewestRowKey: String?,
     newestUserTurnKey: String,
     awaitingSubmittedTurn: Boolean,
-): Boolean {
-    if (awaitingSubmittedTurn) return true
-    return hasSubmittedTurnOrdering(chronologicalRows, previousNewestRowKey, newestUserTurnKey)
-}
+): Boolean = awaitingSubmittedTurn || hasSubmittedTurnOrdering(chronologicalRows, previousNewestRowKey, newestUserTurnKey)
 
 fun detectNewSubmittedTurn(
     chronologicalRows: List<ChatListRow>,
@@ -72,10 +69,8 @@ fun detectNewSubmittedTurn(
     newestUserTurnKey: String?,
     previousUserTurnKey: String?,
     awaitingSubmittedTurn: Boolean,
-): Boolean {
-    if (newestUserTurnKey == null || newestUserTurnKey == previousUserTurnKey) return false
-    return isConfirmedSubmittedTurn(chronologicalRows, previousNewestRowKey, newestUserTurnKey, awaitingSubmittedTurn)
-}
+): Boolean = newestUserTurnKey != null && newestUserTurnKey != previousUserTurnKey &&
+    isConfirmedSubmittedTurn(chronologicalRows, previousNewestRowKey, newestUserTurnKey, awaitingSubmittedTurn)
 
 fun resolveReservedTurnKey(
     newestUserTurnKey: String?,
@@ -143,29 +138,29 @@ private fun isVisibleAssistantRowMeasured(
     measuredMessages: Map<String, Pair<String, Int>>,
 ): Boolean {
     val row = item?.row as? ChatTimelineRow.Message ?: return true
-    if (row.role != ChatRole.Assistant) return true
-    return measuredMessages[item.key]?.first == row.text
+    return isAssistantTextMeasured(row, item.key, measuredMessages)
 }
+
+private fun isAssistantTextMeasured(
+    row: ChatTimelineRow.Message,
+    key: String,
+    measuredMessages: Map<String, Pair<String, Int>>,
+): Boolean = (row.role != ChatRole.Assistant) or (measuredMessages[key]?.first == row.text)
 
 fun areInitialRowMeasurementsReady(
     initialReverseLayout: LazyListLayoutInfo?,
     displayedRows: List<ChatListRow>,
     measuredMessages: Map<String, Pair<String, Int>>,
-): Boolean {
-    if (initialReverseLayout == null || initialReverseLayout.visibleItemsInfo.isEmpty()) return false
-    return initialReverseLayout.visibleItemsInfo.all { visible ->
+): Boolean = initialReverseLayout != null && initialReverseLayout.visibleItemsInfo.isNotEmpty() &&
+    initialReverseLayout.visibleItemsInfo.all { visible ->
         isVisibleAssistantRowMeasured(displayedRows.getOrNull(visible.index)?.item, measuredMessages)
     }
-}
 
 fun isNewestAssistantMeasured(
     newestAssistant: ChatTimelineRow.Message?,
     newestRowKey: String?,
     measuredMessages: Map<String, Pair<String, Int>>,
-): Boolean {
-    if (newestAssistant == null) return true
-    return measuredMessages[newestRowKey]?.first == newestAssistant.text
-}
+): Boolean = newestAssistant == null || measuredMessages[newestRowKey]?.first == newestAssistant.text
 
 fun shouldSwitchFromInitialLayout(initialLayoutSettled: Boolean, initialRowMeasurementsReady: Boolean): Boolean =
     initialLayoutSettled && initialRowMeasurementsReady

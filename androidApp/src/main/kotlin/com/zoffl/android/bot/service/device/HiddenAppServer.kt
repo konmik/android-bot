@@ -8,6 +8,7 @@ import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.core.net.toUri
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.HiddenDisplayController
@@ -55,7 +56,7 @@ class HiddenAppServer(
     private val previewMutex = Mutex()
     private val owners = ConcurrentHashMap<String, DisplayPolicy>()
     private val pendingCommands = ConcurrentHashMap<String, Job>()
-    private val processLock = HiddenAppProcessLock()
+    private val processLock = HiddenAppProcessLock(ioDispatcher)
     private val transport = HiddenAppSocketTransport(ioDispatcher)
 
     private lateinit var shell: HiddenShell
@@ -145,8 +146,8 @@ class HiddenAppServer(
         tasks = HiddenTasks.create(ioDispatcher).getOrElse { return Result.Failure(it) }
         val installedApps = InstalledApps(context, ioDispatcher)
         val inputMethod = ComponentName(packageName, imeClassName).flattenToShortString()
-        val inputProviderUri = Uri.parse("content://$packageName.adb-input")
-        previewProviderUri = Uri.parse("content://$packageName.preview-frame")
+        val inputProviderUri = "content://$packageName.adb-input".toUri()
+        previewProviderUri = "content://$packageName.preview-frame".toUri()
         providerGateway = HiddenInputProviderGateway(ioDispatcher)
         displays = HiddenDisplayController(context, tasks, mainHandler, inputMethod, shell, ioDispatcher)
         input = HiddenInputController(context, tasks, displays, shell, providerGateway, inputMethod, inputProviderUri, ioDispatcher)
@@ -217,7 +218,7 @@ class HiddenAppServer(
     }
 
     private fun shouldServeConnection(state: ConnectionLoopState): Boolean =
-        if (state.keepServing) canContinueServing() else false
+        state.keepServing && canContinueServing()
 
     private suspend fun serveConnectionIteration(state: ConnectionLoopState) {
         state.exitCode = mergeExitCode(state.exitCode, serveCurrentConnection())
@@ -238,14 +239,14 @@ class HiddenAppServer(
     private suspend fun prepareNextConnection(): Boolean {
         if (!canReconnect()) return false
         displays.releaseCurrentOwner()
-        return transport.acceptReconnection(::canContinueServing)
+        return transport.acceptReconnection()
     }
 
     private fun canReconnect(): Boolean =
-        if (shutdownRequested) false else hasAlwaysOnReconnectListener()
+        !shutdownRequested && hasAlwaysOnReconnectListener()
 
     private fun hasAlwaysOnReconnectListener(): Boolean =
-        if (displays.isAlwaysOn()) transport.hasReconnectListener() else false
+        displays.isAlwaysOn() && transport.hasReconnectListener()
 
     private suspend fun shutdownServer(exitCode: Int) {
         resetClientConnection()
@@ -306,6 +307,7 @@ class HiddenAppServer(
 
     private suspend fun handleShutdownRequest(id: String): Boolean {
         shutdownRequested = true
+        transport.closeReconnectListener()
         captureResult("Destroy displays.") { displays.destroyPool() }.handleFailure { }
         transport.send(JSONObject().put("id", id).put("ok", true).put("result", JSONObject()))
         return false

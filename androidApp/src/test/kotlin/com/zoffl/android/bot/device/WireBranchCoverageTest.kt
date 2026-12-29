@@ -24,7 +24,6 @@ import com.zoffl.android.bot.gateway.device.tagIntentExtrasJson
 import com.zoffl.android.bot.gateway.device.toWireIntentSpec
 import com.zoffl.android.bot.gateway.device.topLevelJsonKeys
 import com.zoffl.android.bot.gateway.device.validateHiddenLaunchEnvelope
-import com.zoffl.android.bot.gateway.device.validateHiddenLaunchReply
 import com.zoffl.android.bot.gateway.device.validateScreenUnlockEnvelope
 import com.zoffl.android.bot.gateway.schedule.ScheduleAccess
 import com.zoffl.android.bot.gateway.schedule.TaskAction
@@ -40,23 +39,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WireBranchCoverageTest {
-    @Test
-    fun hiddenLaunchReplyRejectsNonNumericStringFields() {
-        for ((source, message) in listOf(
-            """{"displayId":"abc","taskId":"2","generation":"3"}""" to "Android did not return a hidden display.",
-            """{"displayId":" 1 ","taskId":" 2 ","generation":" 3 "}""" to "Android did not return a hidden display.",
-            """{"displayId":"1","taskId":"xyz","generation":"3"}""" to "Android did not return an app task.",
-            """{"displayId":"1","taskId":"2","generation":"bad"}""" to "Android did not return a hidden display generation.",
-            "not-json" to "Android did not return a hidden display.",
-        )) {
-            assertEquals(
-                source,
-                DeviceError("hidden_launch_failed", message),
-                validateHiddenLaunchReply(source).assertFailure(),
-            )
-        }
-    }
-
     @Test
     fun hiddenLaunchEnvelopeValidatesNumericTextAndMissingResults() {
         assertEquals(

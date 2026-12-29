@@ -89,7 +89,7 @@ fun ToolScreenshot(
         modifier = modifier.height(560.dp),
         contentDescription = stringResource(R.string.chat_device_screenshot),
         maxDimension = 1536,
-        overlay = ImageOverlay { imageWidth, imageHeight ->
+        overlay = { imageWidth, imageHeight ->
             if (normalizedClickPosition != null) {
                 Canvas(Modifier.fillMaxSize().semantics { contentDescription = clickLocationDescription }) {
                     val scale = minOf(size.width / imageWidth, size.height / imageHeight)
@@ -147,9 +147,6 @@ private fun rememberChatImagePainter(image: ChatImage, maxDimension: Int): Async
     }
     return rememberAsyncImagePainter(model = request, imageLoader = imageLoader, contentScale = ContentScale.Fit)
 }
-
-fun chatImageRequest(context: Context, image: ChatImage, fullSize: Boolean = false): ImageRequest =
-    chatImageRequest(context, image, if (fullSize) 1536 else 512)
 
 fun chatImageRequest(context: Context, image: ChatImage, maxDimension: Int): ImageRequest =
     ImageRequest.Builder(context)

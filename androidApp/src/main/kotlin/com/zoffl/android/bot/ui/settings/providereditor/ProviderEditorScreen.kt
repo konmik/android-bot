@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -63,7 +62,6 @@ import com.zoffl.android.bot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.android.bot.ui.viewModelArguments
 import org.koin.compose.viewmodel.koinViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderEditorScreen(
     destination: ProviderRoute.Editor,
@@ -225,10 +223,8 @@ private fun isPromptConnectable(prompt: AuthPrompt?, keyAnswer: String): Boolean
     return prompt.kind != AuthInputKind.Secret || keyAnswer.isNotBlank()
 }
 
-private fun canConnectReady(ready: ProviderEditorUiState.Ready, prompt: AuthPrompt?, keyAnswer: String): Boolean {
-    if (!isConnectAvailable(ready)) return false
-    return !isPromptBusy(ready.keyPrompt) && isPromptConnectable(prompt, keyAnswer)
-}
+private fun canConnectReady(ready: ProviderEditorUiState.Ready, prompt: AuthPrompt?, keyAnswer: String): Boolean =
+    isConnectAvailable(ready) && !isPromptBusy(ready.keyPrompt) && isPromptConnectable(prompt, keyAnswer)
 
 private fun isConnectAvailable(ready: ProviderEditorUiState.Ready): Boolean =
     ready.activity == ProviderEditorActivity.Idle && ready.selectedMethod.interactive && !ready.draftConnected

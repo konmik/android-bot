@@ -67,14 +67,14 @@ class DeviceSocketStartupBoundaryTest {
 
     @Test
     fun reportsNotStartedBeforeStart() = withServer { server, _ ->
-        assertEquals("Device control has not started.", server.status().assertFailure())
+        assertEquals("Device control has not started.", server.state.value.status.assertFailure())
     }
 
     @Test
     fun anExistingFileCannotBecomeTheSocketDirectory() = withServer { server, context ->
         File(context.filesDir, "device-control").writeText("owned file")
         assertEquals("Could not create the device control socket directory.", server.start().assertFailure())
-        assertEquals("Could not create the device control socket directory.", server.status().assertFailure())
+        assertEquals("Could not create the device control socket directory.", server.state.value.status.assertFailure())
         assertTrue(app.boundPaths.isEmpty())
     }
 

@@ -11,7 +11,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.EncodeDefault
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -80,11 +79,9 @@ data class WirePreviewArgs(val enabled: Boolean)
 @Serializable
 data class WireVirtualScreenPolicyArgs(val alwaysOn: Boolean)
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WireTargetArgs(@EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null)
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WireSwipeArgs(
     val x: Float,
@@ -98,14 +95,12 @@ data class WireSwipeArgs(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
 )
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WirePressArgs(
     val action: String,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
 )
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WireTypeArgs(
     val value: String,
@@ -115,7 +110,6 @@ data class WireTypeArgs(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
 )
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WireEditorActionArgs(
     val inputOwner: String,
@@ -124,7 +118,6 @@ data class WireEditorActionArgs(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
 )
 
-@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WireAppsArgs(@EncodeDefault(EncodeDefault.Mode.NEVER) val query: String? = null)
 
@@ -183,7 +176,7 @@ private data class WireAdbAppsResult(val apps: List<WireAdbInstalledApp> = empty
 
 fun adbDisconnectedError(): DeviceError = DeviceError("adb_disconnected", "Android debugging disconnected.")
 
-fun nonEmptyAdbQuery(query: String): String? = if (query.isNotEmpty()) query else null
+fun nonEmptyAdbQuery(query: String): String? = query.ifEmpty { null }
 
 fun isAdbGenerationMismatch(expectedGeneration: Long?, currentGeneration: Long): Boolean =
     expectedGeneration != null && expectedGeneration != currentGeneration

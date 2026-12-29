@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -433,7 +434,7 @@ class ProviderSessionCoordinator(
         while (true) {
             val pending = synchronized(cleanupLock) { cleanupJobs.toList() }
             if (pending.isEmpty()) return
-            pending.forEach { it.join() }
+            pending.joinAll()
         }
     }
 

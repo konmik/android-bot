@@ -11,10 +11,8 @@ import com.zoffl.android.bot.gateway.settings.BackupConnection
 import com.zoffl.android.bot.gateway.settings.validationError
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
-import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.writeAtomically
-import java.io.Closeable
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.file.Files
@@ -23,8 +21,10 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,8 +57,14 @@ class BackupSftp(private val app: Application, private val dispatchers: AppDispa
     private fun isValidArchiveFile(name: String, archive: File): Boolean =
         name.matches(ARCHIVE_NAME) && archive.parentFile == cache && Files.isRegularFile(archive.toPath(), NOFOLLOW_LINKS)
 
-    private suspend fun transferSafely(connection: BackupConnection, archive: File): Result<Unit, String> =
-        captureResult(::uploadError) { transfer(connection, archive) }.getOrElse { Result.Failure(it) }
+    private suspend fun transferSafely(connection: BackupConnection, archive: File): Result<Unit, String> = try {
+        transfer(connection, archive)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        Result.Failure(uploadError(error))
+    }
 
     private fun uploadError(error: Exception): String = error.message ?: "Could not upload the backup."
 
@@ -76,9 +82,14 @@ class BackupSftp(private val app: Application, private val dispatchers: AppDispa
         val session = ssh.getSession(connection.username, connection.host, port)
         val cancelHook = registerCancelHook(context, session)
         return try {
-            transferWithSession(session, connection, endpoint, stored, trusted, archive)
+            runInterruptible(dispatchers.io) {
+                transferWithSession(session, connection, endpoint, stored, trusted, archive, context)
+            }
         } finally {
             cancelHook?.dispose()
+            withContext(NonCancellable + dispatchers.io) {
+                captureResult({}) { session.disconnect() }.handleFailure { }
+            }
         }
     }
 
@@ -101,20 +112,19 @@ class BackupSftp(private val app: Application, private val dispatchers: AppDispa
         if (cause is CancellationException) captureResult({}) { session.disconnect() }.handleFailure { }
     }
 
-    private suspend fun transferWithSession(
+    private fun transferWithSession(
         session: Session,
         connection: BackupConnection,
         endpoint: String,
         stored: ByteArray,
         trusted: Array<out HostKey>,
         archive: File,
+        context: CoroutineContext,
     ): Result<Unit, String> {
-        Closeable { session.disconnect() }.use {
-            connectSession(session, connection, trusted.isEmpty())
-            val verified = verifyHostKey(endpoint, stored, trusted, session.hostKey)
-            if (verified is Result.Failure) return verified
-            uploadOverSftp(session, connection.folder, archive)
-        }
+        connectSession(session, connection, trusted.isEmpty())
+        val verified = verifyHostKey(endpoint, stored, trusted, session.hostKey)
+        if (verified is Result.Failure) return verified
+        uploadOverSftp(session, connection.folder, archive, context)
         return Result.Success(Unit)
     }
 
@@ -144,13 +154,12 @@ class BackupSftp(private val app: Application, private val dispatchers: AppDispa
             output.write("$endpoint ${key.type} ${key.key}\n".encodeToByteArray())
         }
 
-    private fun needsTrailingNewline(stored: ByteArray): Boolean {
-        if (stored.isEmpty()) return false
-        return endsWithoutNewline(stored)
+    private fun needsTrailingNewline(stored: ByteArray): Boolean = when {
+        stored.isEmpty() -> false
+        else -> isNonNewlineByte(stored[stored.size - 1])
     }
 
-    private fun endsWithoutNewline(stored: ByteArray): Boolean =
-        stored.last() != '\n'.code.toByte()
+    private fun isNonNewlineByte(value: Byte): Boolean = value != '\n'.code.toByte()
 
     private fun hasMatchingHostKey(trusted: Array<out HostKey>, key: HostKey): Boolean {
         for (entry in trusted) {
@@ -159,18 +168,19 @@ class BackupSftp(private val app: Application, private val dispatchers: AppDispa
         return false
     }
 
-    private suspend fun uploadOverSftp(session: Session, folder: String, archive: File) {
+    private fun uploadOverSftp(session: Session, folder: String, archive: File, context: CoroutineContext) {
         val channel = session.openChannel("sftp") as ChannelSftp
-        Closeable { channel.disconnect() }.use {
+        try {
             channel.connect(30_000)
             channel.cd(folder.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?"))
-            publish(channel, archive)
+            publish(channel, archive, context)
+        } finally {
+            runUninterrupted { channel.disconnect() }
         }
     }
 
-    private suspend fun publish(channel: ChannelSftp, archive: File) {
+    private fun publish(channel: ChannelSftp, archive: File, context: CoroutineContext) {
         val temporary = ".${archive.name}.part"
-        val context = currentCoroutineContext()
         context.ensureActive()
         Files.newInputStream(archive.toPath(), NOFOLLOW_LINKS).use { input ->
             var published = false
@@ -188,7 +198,7 @@ class BackupSftp(private val app: Application, private val dispatchers: AppDispa
                 channel.rename(temporary, archive.name)
                 published = true
             } finally {
-                cleanupIncompleteUpload(published, channel, temporary)
+                runUninterrupted { cleanupIncompleteUpload(published, channel, temporary) }
             }
         }
     }

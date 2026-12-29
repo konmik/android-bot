@@ -3,6 +3,7 @@ package com.zoffl.android.bot.gateway.device
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ResolveInfo
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 
@@ -117,9 +118,16 @@ private fun matchesTaskEntryComponent(
 
 private fun isLauncherComponent(context: Context, resolved: ComponentName): Boolean {
     val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(resolved.packageName)
-    val matches = captureResult({}) { context.packageManager.queryIntentActivities(query, 0) }
-    if (matches !is Result.Success) return false
-    return matches.value.any { it.activityInfo.packageName == resolved.packageName && it.activityInfo.name == resolved.className }
+    val matches = (captureResult({}) { context.packageManager.queryIntentActivities(query, 0) } as? Result.Success)?.value
+        ?: return false
+    return hasMatchingLauncherActivity(matches, resolved)
+}
+
+private fun hasMatchingLauncherActivity(
+    matches: List<ResolveInfo>,
+    resolved: ComponentName,
+): Boolean = matches.any { info ->
+    (info.activityInfo.packageName == resolved.packageName) and (info.activityInfo.name == resolved.className)
 }
 
 private fun resolveTaskAffinity(context: Context, intent: Intent, resolved: ComponentName): String {

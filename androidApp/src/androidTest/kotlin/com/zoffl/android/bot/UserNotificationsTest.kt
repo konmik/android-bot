@@ -37,7 +37,7 @@ class UserNotificationsTest {
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         runBlocking { testDeviceSocketServer().start() }.assertSuccess()
-        testDeviceSocketServer().status().assertSuccess()
+        testDeviceSocketServer().state.value.status.assertSuccess()
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
     }
 

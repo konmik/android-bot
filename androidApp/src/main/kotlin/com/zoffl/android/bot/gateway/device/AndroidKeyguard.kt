@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.gateway.device
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.annotation.SuppressLint
 import android.app.UiAutomation
 import android.content.Context
 import android.hardware.display.DisplayManager
@@ -36,14 +37,19 @@ class AndroidKeyguard(
 ) : Closeable {
     private var automation: UiAutomation? = null
 
+    @SuppressLint("PrivateApi")
     private fun windowType() = Class.forName("android.view.IWindowManager")
+
+    @SuppressLint("PrivateApi")
     private fun trustType() = Class.forName("android.app.trust.ITrustManager")
+
     private fun userId() = Context::class.java.getMethod("getUserId").invoke(context) as Int
     private fun display() = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
 
+    @SuppressLint("PrivateApi")
     private fun systemService(name: String, type: Class<*>): Any {
         val binder = Class.forName("android.os.ServiceManager").getMethod("getServiceOrThrow", String::class.java).invoke(null, name)
-        return Class.forName(type.name + "\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder) as Any
+        return Class.forName($$"$${type.name}$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder) as Any
     }
 
     private fun keyguardLocked(): Boolean = windowType().getMethod("isKeyguardLocked").invoke(systemService("window", windowType())) as Boolean
@@ -72,6 +78,7 @@ class AndroidKeyguard(
         return response is Result.Success && response.value.isBlank()
     }
 
+    @SuppressLint("PrivateApi")
     suspend fun connect(): Boolean = withContext(ioDispatcher) {
         currentCoroutineContext().ensureActive()
         val physical = display() ?: return@withContext false
@@ -141,9 +148,9 @@ class AndroidKeyguard(
         return focusPasswordField(field)
     }
 
-    private fun focusPasswordField(field: AccessibilityNodeInfo): Boolean {
-        if (field.isFocused) return true
-        return field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    private fun focusPasswordField(field: AccessibilityNodeInfo): Boolean = when {
+        field.isFocused -> true
+        else -> field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
     }
 
     private fun isPasswordFocusedBlocking(): Boolean {
@@ -206,7 +213,7 @@ class AndroidKeyguard(
         if (kind == CredentialKind.Pin) clickPinSubmit() else submitPasswordIfNeeded(kind)
 
     private fun submitPasswordIfNeeded(kind: CredentialKind): Boolean =
-        if (kind == CredentialKind.Password) submitPassword() else false
+        kind == CredentialKind.Password && submitPassword()
 
     private fun clickPinSubmit(): Boolean {
         val button = pinSubmit() ?: return false
@@ -218,10 +225,8 @@ class AndroidKeyguard(
         return submitFocusedPassword(field)
     }
 
-    private fun submitFocusedPassword(field: AccessibilityNodeInfo): Boolean {
-        if (!field.isFocused) return false
-        return field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-    }
+    private fun submitFocusedPassword(field: AccessibilityNodeInfo): Boolean =
+        field.isFocused && field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
 
     private fun findKeyguardNode(select: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (!isKeyguardActive()) return null
@@ -280,15 +285,11 @@ class AndroidKeyguard(
         return select(rootNode)
     }
 
-    private fun isFocusedSystemWindow(window: AccessibilityWindowInfo): Boolean {
-        if (!isDefaultSystemWindow(window)) return false
-        return window.isFocused
-    }
+    private fun isFocusedSystemWindow(window: AccessibilityWindowInfo): Boolean =
+        isDefaultSystemWindow(window) && window.isFocused
 
-    private fun isDefaultSystemWindow(window: AccessibilityWindowInfo): Boolean {
-        if (window.displayId != Display.DEFAULT_DISPLAY) return false
-        return window.type == AccessibilityWindowInfo.TYPE_SYSTEM
-    }
+    private fun isDefaultSystemWindow(window: AccessibilityWindowInfo): Boolean =
+        window.displayId == Display.DEFAULT_DISPLAY && window.type == AccessibilityWindowInfo.TYPE_SYSTEM
 
     private fun systemUiRoot(window: AccessibilityWindowInfo): AccessibilityNodeInfo? {
         val node = window.root ?: return null
@@ -341,35 +342,25 @@ class AndroidKeyguard(
     private fun verifiedPasswordField(field: AccessibilityNodeInfo): AccessibilityNodeInfo? =
         if (field.isPassword) field else null
 
-    private fun AccessibilityNodeInfo.click(): Boolean {
-        if (!isEnabled) return false
-        return clickEnabled()
-    }
+    private fun AccessibilityNodeInfo.click(): Boolean =
+        isEnabled && clickEnabled()
 
-    private fun AccessibilityNodeInfo.clickEnabled(): Boolean {
-        if (!isVisibleToUser) return false
-        return clickVisible()
-    }
+    private fun AccessibilityNodeInfo.clickEnabled(): Boolean =
+        isVisibleToUser && clickVisible()
 
-    private fun AccessibilityNodeInfo.clickVisible(): Boolean {
-        if (!isClickable) return false
-        return performAction(AccessibilityNodeInfo.ACTION_CLICK)
-    }
+    private fun AccessibilityNodeInfo.clickVisible(): Boolean =
+        isClickable && performAction(AccessibilityNodeInfo.ACTION_CLICK)
 
     private fun AccessibilityNodeInfo.control(vararg names: String): AccessibilityNodeInfo? {
         val ids = names.mapTo(HashSet(names.size)) { "com.android.systemui:id/$it" }
         return find { node -> matchesControl(node, ids) }
     }
 
-    private fun matchesControl(node: AccessibilityNodeInfo, ids: Set<String>): Boolean {
-        if (!node.isEnabled) return false
-        return matchesVisibleControl(node, ids)
-    }
+    private fun matchesControl(node: AccessibilityNodeInfo, ids: Set<String>): Boolean =
+        node.isEnabled && matchesVisibleControl(node, ids)
 
-    private fun matchesVisibleControl(node: AccessibilityNodeInfo, ids: Set<String>): Boolean {
-        if (!node.isVisibleToUser) return false
-        return node.viewIdResourceName in ids
-    }
+    private fun matchesVisibleControl(node: AccessibilityNodeInfo, ids: Set<String>): Boolean =
+        node.isVisibleToUser && node.viewIdResourceName in ids
 
     private fun AccessibilityNodeInfo.find(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (packageName != "com.android.systemui") return null

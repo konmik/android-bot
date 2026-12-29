@@ -58,7 +58,7 @@ class AgentIdentifierBoundaryTest {
                 .filterIsInstance<MainActivity>().forEach(initialActivities::add)
         }
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        testDeviceSocketServer().status().assertSuccess()
+        testDeviceSocketServer().state.value.status.assertSuccess()
         val project = projects.create(title, folder).assertSuccess()
         var owner: String? = null
 

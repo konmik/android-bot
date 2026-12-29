@@ -33,7 +33,7 @@ private class DirectOverlayScene<T : Any>(
     private fun identity(): List<Any> = listOf(key, entry, previousEntries, overlaidEntries)
 
     override fun equals(other: Any?): Boolean =
-        if (other is DirectOverlayScene<*>) identity() == other.identity() else false
+        other is DirectOverlayScene<*> && identity() == other.identity()
 
     override fun hashCode(): Int {
         var result = key.hashCode()

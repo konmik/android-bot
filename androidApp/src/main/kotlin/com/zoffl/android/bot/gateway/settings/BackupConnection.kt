@@ -29,10 +29,8 @@ private fun validatePasswordAndFolder(password: String, folder: String): Int? {
     return null
 }
 
-private fun isValidBackupHost(host: String): Boolean {
-    if (host.isBlank() || '/' in host) return false
-    return hasNoWhitespaceOrControl(host)
-}
+private fun isValidBackupHost(host: String): Boolean =
+    host.isNotBlank() && '/' !in host && hasNoWhitespaceOrControl(host)
 
 private fun hasNoWhitespaceOrControl(value: String): Boolean {
     for (ch in value) {
@@ -46,15 +44,11 @@ private fun isValidBackupPort(port: String): Boolean {
     return parsed in 1..65535
 }
 
-private fun isValidBackupUsername(username: String): Boolean {
-    if (username.isBlank()) return false
-    return hasNoControlChars(username)
-}
+private fun isValidBackupUsername(username: String): Boolean =
+    username.isNotBlank() && hasNoControlChars(username)
 
-private fun isValidBackupFolder(folder: String): Boolean {
-    if (!folder.startsWith('/') || ".." in folder.split('/')) return false
-    return hasNoControlChars(folder)
-}
+private fun isValidBackupFolder(folder: String): Boolean =
+    folder.startsWith('/') && ".." !in folder.split('/') && hasNoControlChars(folder)
 
 private fun hasNoControlChars(value: String): Boolean {
     for (ch in value) {

@@ -66,8 +66,8 @@ private fun findDisplayModelName(catalog: ProviderCatalog, ref: ModelRef): Strin
 }
 
 private fun findProviderName(catalog: ProviderCatalog, providerId: String): String {
-    for (provider in catalog.providers) {
-        if (provider.id == providerId) return provider.name
+    for ((id, name) in catalog.providers) {
+        if (id == providerId) return name
     }
     return providerId
 }

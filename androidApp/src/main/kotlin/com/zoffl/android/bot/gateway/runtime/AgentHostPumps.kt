@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.gateway.runtime
 
 import com.zoffl.android.bot.util.Result
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -143,7 +144,7 @@ suspend fun runAgentRetentionRecovery(
     shouldContinue: () -> Boolean,
     recover: suspend () -> Result<Unit, String>,
 ) {
-    var backoff = 1_000L
+    var backoff = 1.seconds
     while (true) {
         delay(backoff)
         if (!shouldContinue()) return
@@ -152,7 +153,7 @@ suspend fun runAgentRetentionRecovery(
     }
 }
 
-private fun nextRecoveryBackoff(backoff: Long): Long = (backoff * 2).coerceAtMost(30_000L)
+private fun nextRecoveryBackoff(backoff: Duration): Duration = (backoff * 2).coerceAtMost(30.seconds)
 
 sealed interface HostOpenBooking<out S> {
     data class Admitted(val key: HostSessionKey) : HostOpenBooking<Nothing>

@@ -185,9 +185,15 @@
     <string name="tool_phone_action">Phone action</string>
     <string name="tool_default_label">Tool</string>
     <string name="tool_status_failed">Failed</string>
-    <string name="tool_status_failed_count">%1$d failed</string>
+    <plurals name="tool_status_failed_count">
+        <item quantity="one">%1$d failed</item>
+        <item quantity="other">%1$d failed</item>
+    </plurals>
     <string name="tool_status_running">Running</string>
-    <string name="tool_status_running_count">%1$d running</string>
+    <plurals name="tool_status_running_count">
+        <item quantity="one">%1$d running</item>
+        <item quantity="other">%1$d running</item>
+    </plurals>
     <string name="tool_status_image">Image</string>
     <string name="tool_status_done">Done</string>
     <string name="tool_close_preview">Close preview</string>
@@ -297,13 +303,13 @@
     <string name="adb_pairing_notification_title">Pair Android debugging</string>
     <string name="adb_pairing_action_enter_code">Enter pairing code</string>
     <string name="adb_pairing_input_label">Six-digit pairing code</string>
-    <string name="adb_pairing_status_checking">Checking Android debugging setup...</string>
+    <string name="adb_pairing_status_checking">Checking Android debugging setup&#8230;</string>
     <string name="adb_pairing_status_cancelled">Pairing canceled.</string>
     <string name="adb_pairing_status_enter_code">Enter the six-digit pairing code.</string>
-    <string name="adb_pairing_status_pairing">Pairing with this phone...</string>
+    <string name="adb_pairing_status_pairing">Pairing with this phone&#8230;</string>
     <string name="adb_pairing_status_timeout">Pairing timed out. Keep the pairing code dialog open and enter its current code again.</string>
     <string name="adb_pairing_status_failed">Pairing failed. The code may be wrong or expired. Open a new pairing code and try again.</string>
-    <string name="adb_pairing_status_connecting">Paired. Connecting automatically...</string>
+    <string name="adb_pairing_status_connecting">Paired. Connecting automatically&#8230;</string>
     <string name="adb_pairing_status_connection_timeout">Paired, but the connection timed out. Check that Wireless debugging is on, then start pairing again.</string>
     <string name="adb_pairing_status_connection_failed">Paired, but the connection failed. Check that Wireless debugging is on, then start pairing again.</string>
     <string name="adb_pairing_status_setup_timeout">Pairing timed out. Start setup again.</string>
@@ -361,7 +367,7 @@
     <string name="provider_auth_interrupted">Sign-in was interrupted. Go back and try again.</string>
     <string name="provider_auth_failed">Sign-in failed.</string>
     <string name="provider_auth_open_browser_error">Could not open the browser.</string>
-    <string name="provider_auth_submitting_response">Submitting response...</string>
+    <string name="provider_auth_submitting_response">Submitting response&#8230;</string>
     <string name="clipboard_copy_error">Could not copy to the clipboard.</string>
     <string name="clipboard_label_plain_text">Plain text</string>
 

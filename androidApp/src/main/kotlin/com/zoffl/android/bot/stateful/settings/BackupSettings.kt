@@ -7,6 +7,7 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.map
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -63,7 +64,7 @@ class BackupSettings(
         var result: Result<Unit, String> = Result.Failure("Could not save the backup settings.")
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val written = withTimeout(BACKUP_SETTINGS_SAVE_TIMEOUT_MS) {
+                val written = withTimeout(BACKUP_SETTINGS_SAVE_TIMEOUT_MS.milliseconds) {
                     operations.withLock {
                         captureResult("Could not save the backup settings.") {
                             store.write(value)

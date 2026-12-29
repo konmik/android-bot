@@ -86,7 +86,7 @@ class ProjectSessionRegistry(
             if (viewers.isEmpty()) openViewers.remove(cwd)
             entries[cwd]?.let { it to isActiveViewerLocked(cwd) }
         }
-        target?.let { (session, active) -> session.setActiveViewer(active) }
+        target?.let { [session, active] -> session.setActiveViewer(active) }
     }
 
     private fun isActiveViewerLocked(cwd: String): Boolean =
@@ -94,9 +94,9 @@ class ProjectSessionRegistry(
 
     private fun syncActiveViewers() {
         val updates = synchronized(stateLock) {
-            entries.map { (cwd, session) -> session to isActiveViewerLocked(cwd) }
+            entries.map { [cwd, session] -> session to isActiveViewerLocked(cwd) }
         }
-        updates.forEach { (session, active) -> session.setActiveViewer(active) }
+        updates.forEach { [session, active] -> session.setActiveViewer(active) }
     }
 
     private val stateful: Stateful<ProjectSessionRegistryState> = stateful(
@@ -281,11 +281,11 @@ class ProjectSessionRegistry(
         val change = state.value.deletingReservations[cwd] ?: return@withLock Result.Failure("The project is not being deleted.")
         val affected = affectedEntries(cwd)
         var failure: String? = null
-        for ((_, session) in affected) session.retire().getOrElse { if (failure == null) failure = it }
+        for ([_, session] in affected) session.retire().getOrElse { if (failure == null) failure = it }
         withContext(NonCancellable) {
             synchronized(stateLock) {
                 val removedDirs = affected.map { it.first }
-                affected.forEach { (dir, _) ->
+                affected.forEach { [dir, _] ->
                     entries.remove(dir)
                     entryObservers.remove(dir)?.forEach { it.cancel() }
                 }
@@ -312,9 +312,9 @@ class ProjectSessionRegistry(
 
     suspend fun unloadAll(): Result<Unit, String> {
         var result: Result<Unit, String>? = null
-        while (result == null) {
+        loop@ while (result == null) {
             lock.state.first { !it.backupActive }
-            val change = lock.reserveProjectChange().getOrElse { continue }
+            val change = lock.reserveProjectChange().getOrElse { continue@loop }
             result = try {
                 gate.withLock { unloadSessions() }
             } finally {

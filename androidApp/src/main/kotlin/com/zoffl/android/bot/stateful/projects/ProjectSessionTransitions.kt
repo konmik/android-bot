@@ -62,10 +62,8 @@ fun beginClosingDetails(
     )
 }
 
-private fun recoverClosingChat(data: ProjectSessionDetails): ChatState {
-    val submission = data.submission
-    return if (submission != null) submission.restoreDraft(data.chat) else data.chat
-}
+private fun recoverClosingChat(data: ProjectSessionDetails): ChatState =
+    data.submission?.restoreDraft(data.chat) ?: data.chat
 
 private fun unacceptedSubmissionPrompt(submission: ConversationSubmission?): ChatPrompt? =
     if (submission != null && !submission.accepted) submission.prompt else null
@@ -139,7 +137,7 @@ private fun nextWorkerPhase(current: SessionWorkerPhase, event: PiSessionEvent):
     if (event is PiSessionEvent.Snapshot) SessionWorkerPhase.Active else current
 
 private fun nextSubmission(observation: SubmissionObservation?): ConversationSubmission? {
-    val submission = if (observation != null) observation.submission else null
+    val submission = observation?.submission
     return if (submission != null && !submission.complete) submission else null
 }
 
@@ -187,7 +185,7 @@ fun computeReceiveTransition(
 ): SessionReceiveTransition {
     val controlAccepted = control != null && control.accepted
     val observation = observeSubmission(current, event, controlAccepted)
-    val received = if (observation != null) observation.chat else current.chat.receive(event)
+    val received = observation?.chat ?: current.chat.receive(event)
     val settled = finishSubmissionIfAccepted(current.submission, received, controlAccepted)
     val controlledChat = clearErrorIfCleared(settled, control)
     val next = nextSessionDetails(current, event, control, controlAccepted, observation, controlledChat)
@@ -229,7 +227,7 @@ private fun clearQueuedPromptWithError(current: ProjectSessionDetails, error: St
 fun nonBlankInstruction(result: Result<String?, String>): String? {
     if (result !is Result.Success) return null
     val text = result.value
-    return if (text != null && text.isNotBlank()) text else null
+    return if (!text.isNullOrBlank()) text else null
 }
 
 fun applyLoadedInstructions(current: ProjectSessionDetails, rev: Long, text: String?): ProjectSessionDetails =
@@ -262,16 +260,14 @@ fun checkNoQueuedWorkForClear(cur: ProjectSessionDetails): Result<Unit, String> 
     if (hasScheduledOrQueuedPrompt(cur)) Result.Failure("The conversation has queued work.") else Result.Success(Unit)
 
 private fun hasScheduledOrQueuedPrompt(cur: ProjectSessionDetails): Boolean =
-    if (cur.scheduledCount > 0) true else hasQueuedPrompt(cur)
+    cur.scheduledCount > 0 || hasQueuedPrompt(cur)
 
 private fun hasQueuedPrompt(cur: ProjectSessionDetails): Boolean =
     cur.queuedPrompt != null
 
-fun isControlAllowed(current: ProjectSessionDetails, kind: SessionControlKind): Boolean {
-    if (current.workerPhase != SessionWorkerPhase.Active) return false
-    return if (kind == SessionControlKind.Stop) current.chat is ChatState.Responding
-    else isClearAllowed(current.chat)
-}
+fun isControlAllowed(current: ProjectSessionDetails, kind: SessionControlKind): Boolean =
+    current.workerPhase == SessionWorkerPhase.Active &&
+        (if (kind == SessionControlKind.Stop) current.chat is ChatState.Responding else isClearAllowed(current.chat))
 
 private fun isClearAllowed(chat: ChatState): Boolean =
     chat is ChatState.Ready && !chat.data.agentBusy && !chat.data.loadingHistory

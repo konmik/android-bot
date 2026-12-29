@@ -43,7 +43,7 @@ async function main() {
     const root = resolve(entry.directory, options.rootDir);
     const target = resolve(entry.directory, options.outDir);
     for (const asset of readdirSync(root, { recursive: true, withFileTypes: true })) {
-      if (!asset.isFile() || /\.(?:[cm]?tsx?)$/.test(asset.name)) continue;
+      if (!asset.isFile() || /\.[cm]?tsx?$/.test(asset.name)) continue;
       const path = join(asset.parentPath, asset.name);
       const destination = join(target, relative(root, path));
       mkdirSync(dirname(destination), { recursive: true });

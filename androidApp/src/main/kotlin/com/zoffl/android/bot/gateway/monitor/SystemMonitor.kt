@@ -170,7 +170,7 @@ class DeviceSystemMonitor(
     }
 
     private fun processProjectDiskEntry(state: ProjectDiskScanState) {
-        val (file, inheritedCategory) = state.pending.removeFirst()
+        val [file, inheritedCategory] = state.pending.removeFirst()
         val category = state.roots[file] ?: inheritedCategory
         when (val outcome = lstatFile(file)) {
             LstatOutcome.Missing -> Unit
@@ -210,7 +210,7 @@ class DeviceSystemMonitor(
     ) {
         state.unavailable[category.ordinal] = true
         val prefix = file.path + File.separator
-        for ((root, affected) in state.roots) {
+        for ([root, affected] in state.roots) {
             if (root == file || root.path.startsWith(prefix)) {
                 state.unavailable[affected.ordinal] = true
             }
@@ -296,7 +296,7 @@ class DeviceSystemMonitor(
     }
 
     private fun processDiskEntry(state: DiskScanState) {
-        val (file, inheritedCategory) = state.pending.removeFirst()
+        val [file, inheritedCategory] = state.pending.removeFirst()
         registerEnvironmentRoots(state, file)
         val category = state.roots[file] ?: inheritedCategory
         when (val outcome = lstatFile(file)) {
@@ -336,7 +336,7 @@ class DeviceSystemMonitor(
         if (file == state.environments || state.environments.path.startsWith(file.path + File.separator)) {
             state.unavailable[DiskCategory.Pi.ordinal] = true
         }
-        for ((root, affected) in state.roots) {
+        for ([root, affected] in state.roots) {
             if (root.path.startsWith(file.path + File.separator)) state.unavailable[affected.ordinal] = true
         }
     }
@@ -358,10 +358,8 @@ private sealed interface DirectoryStatus {
     data object Unavailable : DirectoryStatus
 }
 
-private fun isValidPathSegment(segment: String): Boolean {
-    if (segment.isBlank() || segment == "." || segment == "..") return false
-    return hasNoPathSeparators(segment)
-}
+private fun isValidPathSegment(segment: String): Boolean =
+    segment.isNotBlank() && segment != "." && segment != ".." && hasNoPathSeparators(segment)
 
 private fun hasNoPathSeparators(segment: String): Boolean {
     for (ch in segment) {

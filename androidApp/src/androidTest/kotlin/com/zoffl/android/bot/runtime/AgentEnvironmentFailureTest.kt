@@ -74,7 +74,7 @@ class AgentEnvironmentFailureTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); rejected }
         }
         try {
-            ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).ensureOpenChatSessionId().assertFailure()
+            ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).ensureSessionIdForCwd("/workspace").assertFailure()
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()

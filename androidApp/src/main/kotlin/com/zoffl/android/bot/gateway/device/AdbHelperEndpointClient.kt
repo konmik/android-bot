@@ -29,22 +29,22 @@ class AdbHelperEndpointClient(
         connecting: AdbConnectionAttempt,
         manager: AdbConnectionManager,
     ): Result<AdbSession, String> {
-        val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
-        connecting.own(listener)
+        val listener = runInterruptible(ioDispatcher) { ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).also(connecting::own) }
         listener.soTimeout = 15_000
         val secret = generateHelperSecret()
         val command = buildHelperLaunchCommand(listener.localPort, secret)
-        val bootstrap = runInterruptible { manager.openStream(command).also(connecting::own) }
-        val socket = runInterruptible { listener.accept() }
-        connecting.own(socket)
+        val bootstrap = runInterruptible(ioDispatcher) { manager.openStream(command).also(connecting::own) }
+        val socket = runInterruptible(ioDispatcher) { listener.accept().also(connecting::own) }
         socket.soTimeout = 10_000
         val reader = authenticateAndAwaitReady(socket, secret).getOrElse { return Result.Failure(it) }
         runInterruptible {
             bootstrap.openOutputStream().write(10)
             readBootstrapCompletion({ bootstrap.isClosed }) { bootstrap.openInputStream().read() }
         }.getOrElse { return Result.Failure(it) }
-        bootstrap.close()
-        listener.close()
+        runInterruptible(ioDispatcher) {
+            bootstrap.close()
+            listener.close()
+        }
         return Result.Success(AdbSession(socket, reader))
     }
 
@@ -58,7 +58,7 @@ class AdbHelperEndpointClient(
 
     private suspend fun authenticateAndAwaitReady(socket: Socket, secret: String): Result<BufferedReader, String> {
         authenticateHelper(socket, secret, ioDispatcher).getOrElse { return Result.Failure(it) }
-        val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+        val reader = runInterruptible(ioDispatcher) { socket.getInputStream().bufferedReader(Charsets.UTF_8) }
         val event = readHelperReadyEvent(reader, ioDispatcher).getOrElse { return Result.Failure(it) }
         saveHelperEndpoint(event)
         socket.soTimeout = 0
@@ -95,7 +95,7 @@ class AdbHelperEndpointClient(
         connecting: AdbConnectionAttempt,
         connected: Triple<Socket, BufferedReader, WireHelperReadyEvent>,
     ): AdbSession? {
-        val (socket, reader, event) = connected
+        val [socket, reader, event] = connected
         var adopted: AdbSession? = null
         return try {
             adopted = verifyAndAdoptReconnectedHelper(socket, reader, event)
@@ -123,20 +123,15 @@ class AdbHelperEndpointClient(
         clearHelperEndpoint()
     }
 
-    private fun isHelperSourceDirMismatch(sourceDir: String?): Boolean {
-        if (sourceDir == null) return false
-        return isNonNullSourceDirMismatch(sourceDir)
-    }
+    private fun isHelperSourceDirMismatch(sourceDir: String?): Boolean =
+        sourceDir != null && isNonNullSourceDirMismatch(sourceDir)
 
-    private fun isNonNullSourceDirMismatch(readySourceDir: String): Boolean {
-        if (readySourceDir.isEmpty()) return false
-        return differsFromCurrentSourceDir(readySourceDir)
-    }
+    private fun isNonNullSourceDirMismatch(readySourceDir: String): Boolean =
+        readySourceDir.isNotEmpty() && differsFromCurrentSourceDir(readySourceDir)
 
     private fun differsFromCurrentSourceDir(readySourceDir: String): Boolean {
         val expectedSourceDir = currentSourceDir()
-        if (expectedSourceDir.isEmpty()) return false
-        return isDifferentString(readySourceDir, expectedSourceDir)
+        return expectedSourceDir.isNotEmpty() && isDifferentString(readySourceDir, expectedSourceDir)
     }
 
     private fun isDifferentString(first: String, second: String): Boolean = first != second
@@ -204,13 +199,13 @@ class AdbHelperEndpointClient(
     }
 
     private fun ownSocketIfPresent(owner: AdbConnectionAttempt?, socket: Socket) {
-        if (owner != null) owner.own(socket)
+        owner?.own(socket)
     }
 
     private suspend fun awaitSavedEndpointReady(
         socket: Socket,
     ): Triple<Socket, BufferedReader, WireHelperReadyEvent>? {
-        val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+        val reader = runInterruptible(ioDispatcher) { socket.getInputStream().bufferedReader(Charsets.UTF_8) }
         val event = readHelperReadyEvent(reader, ioDispatcher).getOrElse { return null }
         return Triple(socket, reader, event)
     }

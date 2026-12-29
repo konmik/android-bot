@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.gateway.device
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ data class InstalledAppLauncher(val name: String, val component: String)
 data class InstalledApp(val name: String, val packageName: String, val launchers: List<InstalledAppLauncher>)
 
 class InstalledApps(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
+    @SuppressLint("QueryPermissionsNeeded")
     suspend fun query(query: String): Result<List<InstalledApp>, DeviceError> = withContext(ioDispatcher) {
         captureResult({ error -> DeviceError("apps_failed", error.message ?: "Could not read installed apps.") }) {
             val packages = context.packageManager

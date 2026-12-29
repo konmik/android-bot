@@ -88,14 +88,14 @@ public final class KotlinMemoizationFilter implements IFilter {
     private static boolean pureFieldConstructor(MethodNode method, IFilterContext context) {
         AbstractInsnNode instruction = method.instructions.getFirst();
         while (instruction != null && instruction.getOpcode() < 0) instruction = instruction.getNext();
-        while (instruction != null && isParamNullCheck(instruction)) {
+        while (isParamNullCheck(instruction)) {
             instruction = next(next(next(instruction)));
         }
         if (!loaded(instruction, Opcodes.ALOAD, 0)) return false;
         instruction = next(instruction);
         if (!isInvoke(instruction, Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V")) return false;
         instruction = next(instruction);
-        while (instruction != null && loaded(instruction, Opcodes.ALOAD, 0)) {
+        while (loaded(instruction, Opcodes.ALOAD, 0)) {
             AbstractInsnNode value = next(instruction);
             if (!(value instanceof VarInsnNode) || !isLoadOpcode(value.getOpcode())) return false;
             AbstractInsnNode put = next(value);

@@ -31,7 +31,7 @@ class LinuxProcesses(
     private sealed class Program(val cwd: String, val command: List<String>) {
         data object Host : Program("/workspace", listOf("/usr/local/bin/node", "/opt/com.zoffl.android.bot/host.mjs"))
         class Shell(cwd: String, command: String, val owner: String, val displayPolicy: DisplayPolicy) :
-            Program(cwd, listOf("/bin/bash", "-c", "cd -- \"\$1\" && exec /bin/bash -lc \"\$2\"", "scheduled", cwd, command))
+            Program(cwd, listOf("/bin/bash", "-c", "cd -- \"$1\" && exec /bin/bash -lc \"$2\"", "scheduled", cwd, command))
     }
 
     suspend fun openHost(): Result<LinuxProcessId, String> = open(Program.Host)
@@ -135,10 +135,8 @@ class LinuxProcesses(
         return Result.Success(Unit)
     }
 
-    private fun ensureDirectoryExists(directory: File): Boolean {
-        if (directory.isDirectory) return true
-        return directory.mkdirs()
-    }
+    private fun ensureDirectoryExists(directory: File): Boolean =
+        directory.isDirectory || directory.mkdirs()
 
     private fun putModelApiKey(environment: MutableMap<String, String>, apiKey: String?) {
         if (apiKey != null) environment["DEEPSEEK_API_KEY"] = apiKey
@@ -158,8 +156,7 @@ class LinuxProcesses(
         return nonBlankValue(value)
     }
 
-    private fun nonBlankValue(value: String): String? =
-        if (value.isBlank()) null else value
+    private fun nonBlankValue(value: String): String? = value.ifBlank { null }
 
     private fun appendEnvCommand(program: Program, args: MutableList<String>, environment: Map<String, String>) {
         args += listOf("-w", program.cwd, "/usr/bin/env")

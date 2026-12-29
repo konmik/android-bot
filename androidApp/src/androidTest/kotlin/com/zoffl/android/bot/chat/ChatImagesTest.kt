@@ -4,7 +4,7 @@ import com.zoffl.android.bot.fixtures.mockDispatchers
 import coil3.decode.DataSource
 import coil3.request.ErrorResult
 import coil3.request.SuccessResult
-import com.zoffl.android.bot.gateway.chat.ChatImageLoader
+import com.zoffl.android.bot.di.ChatImageLoader
 import com.zoffl.android.bot.gateway.chat.StoredChatImages
 import com.zoffl.android.bot.gateway.chat.ChatImage
 import com.zoffl.android.bot.ui.chat.chatImageRequest
@@ -83,14 +83,15 @@ class ChatImagesTest {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             try {
                 bitmap.eraseColor(Color.RED)
+                bitmap.setPixel(0, 0, Color.TRANSPARENT)
                 source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             } finally {
                 bitmap.recycle()
             }
             try {
-                val image = images.save(session, source, "png", "image/png").assertSuccess()
-                for ((fullSize, maxDimension) in listOf(true to 1536, false to 512)) {
-                    val decoded = loadImage(image, fullSize).image
+                val image = images.import(session, Uri.fromFile(source)).assertSuccess()
+                for (maxDimension in listOf(1536, 512)) {
+                    val decoded = loadImage(image, maxDimension).image
                     assertEquals(minOf(width, maxDimension), decoded.width)
                     assertEquals(minOf(width, maxDimension) / 2, decoded.height)
                 }
@@ -170,7 +171,7 @@ class ChatImagesTest {
             val cached = loadImage(image)
             assertEquals(DataSource.MEMORY_CACHE, cached.dataSource)
             assertSame(preview.image, cached.image)
-            val invalid = chatImageRequest(context, image.copy(path = "/invalid-image-reference"))
+            val invalid = chatImageRequest(context, image.copy(path = "/invalid-image-reference"), 512)
             assertTrue(imageLoader().execute(invalid) is ErrorResult)
             source.writeText("invalid image")
             images.import(session, Uri.fromFile(source)).assertFailure()
@@ -183,8 +184,8 @@ class ChatImagesTest {
 
     private fun imageLoader() = KoinPlatform.getKoin().get<ChatImageLoader>().imageLoader()
 
-    private suspend fun loadImage(image: ChatImage, fullSize: Boolean = false): SuccessResult {
-        val result = imageLoader().execute(chatImageRequest(context, image, fullSize))
+    private suspend fun loadImage(image: ChatImage, maxDimension: Int = 512): SuccessResult {
+        val result = imageLoader().execute(chatImageRequest(context, image, maxDimension))
         if (result is ErrorResult) throw AssertionError("Could not load the fixture image.", result.throwable)
         return result as SuccessResult
     }

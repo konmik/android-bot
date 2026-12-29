@@ -119,8 +119,6 @@ class AdbDiscovery(
         }
     }.buffer(1, BufferOverflow.DROP_OLDEST).distinctUntilChanged().flowOn(dispatchers.mainImmediate)
 
-    suspend fun awaitEndpoint(type: String): Result<AdbEndpoint, String> = endpoints(type).awaitAdbEndpoint()
-
     private suspend fun localAddresses(): Result<Set<InetAddress>, String> = withContext(dispatchers.io) {
         readLocalAddresses()
     }

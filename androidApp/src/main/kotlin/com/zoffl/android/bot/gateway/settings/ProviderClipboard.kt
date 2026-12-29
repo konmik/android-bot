@@ -20,6 +20,7 @@ class AndroidBrowserLauncher(private val context: Context, private val dispatche
 }
 
 class AndroidClipboard(private val context: Context, private val dispatchers: AppDispatchers) {
+    @Suppress("UsePropertyAccessSyntax")
     suspend fun copy(text: String): Result<Unit, String> = withContext(dispatchers.mainImmediate) {
         captureResult({ context.getString(R.string.clipboard_copy_error) }) {
             context.getSystemService(ClipboardManager::class.java)

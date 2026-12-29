@@ -129,13 +129,13 @@ class ProjectRepositoryTest {
         val store: ProjectStore = if (realFolderSessions) {
             spyk(ProjectStore(context, storage, mockDispatchers(dispatcher))) {
                 coEvery { load() } returns loaded
-                coEvery { ensureOpenChatSessionId() } returns Result.Success("workspace-session")
+                coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
                 coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
             }
         } else {
             mockk {
                 coEvery { load() } returns loaded
-                coEvery { ensureOpenChatSessionId() } returns Result.Success("workspace-session")
+                coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
                 coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
             }
         }

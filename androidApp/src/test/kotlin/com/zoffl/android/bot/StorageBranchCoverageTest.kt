@@ -265,9 +265,9 @@ class StorageBranchCoverageTest {
         val storage = AgentStorage(context, mockDispatchers(dispatcher)).also { it.prepare().assertSuccess() }
         val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
 
-        assertNull(store.sessionIdForCwd("/workspace").assertSuccess())
-        val chatId = store.ensureOpenChatSessionId().assertSuccess()
-        assertEquals(chatId, store.sessionIdForCwd("/workspace").assertSuccess())
+        assertNull(store.sessionIdsForCwd("/workspace").assertSuccess().firstOrNull())
+        val chatId = store.ensureSessionIdForCwd("/workspace").assertSuccess()
+        assertEquals(chatId, store.sessionIdsForCwd("/workspace").assertSuccess().firstOrNull())
 
         store.save(
             StoredProjectsSnapshot(
@@ -279,16 +279,16 @@ class StorageBranchCoverageTest {
             ),
         ).assertSuccess()
 
-        assertEquals("first-id", store.sessionIdForCwd("/projects/first").assertSuccess())
-        assertNull(store.sessionIdForCwd("/projects/second").assertSuccess())
-        assertNull(store.sessionIdForCwd("/projects/missing").assertSuccess())
-        assertNull(store.sessionIdForCwd("/projects/").assertSuccess())
-        assertNull(store.sessionIdForCwd("/projects/first/nested").assertSuccess())
+        assertEquals("first-id", store.sessionIdsForCwd("/projects/first").assertSuccess().firstOrNull())
+        assertNull(store.sessionIdsForCwd("/projects/second").assertSuccess().firstOrNull())
+        assertNull(store.sessionIdsForCwd("/projects/missing").assertSuccess().firstOrNull())
+        assertNull(store.sessionIdsForCwd("/projects/").assertSuccess().firstOrNull())
+        assertNull(store.sessionIdsForCwd("/projects/first/nested").assertSuccess().firstOrNull())
 
         assertEquals("first-id", store.ensureSessionIdForCwd("/projects/first").assertSuccess())
         val assigned = store.ensureSessionIdForCwd("/projects/second").assertSuccess()
         assertTrue(assigned.isNotBlank())
-        assertEquals(assigned, store.sessionIdForCwd("/projects/second").assertSuccess())
+        assertEquals(assigned, store.sessionIdsForCwd("/projects/second").assertSuccess().firstOrNull())
     }
 
     @Test
@@ -314,7 +314,7 @@ class StorageBranchCoverageTest {
         }
         val corruptStore = ProjectStore(corruptContext, AgentStorage(corruptContext, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         assertTrue(corruptStore.ensureSessionIdForCwd("/projects/alpha").assertFailure().isNotBlank())
-        assertTrue(corruptStore.sessionIdForCwd("/projects/alpha").assertFailure().isNotBlank())
+        assertTrue(corruptStore.sessionIdsForCwd("/projects/alpha").assertFailure().isNotBlank())
 
         val failingEditor = mockk<Editor>()
         every { failingEditor.putString(any(), any()) } returns failingEditor
@@ -333,7 +333,7 @@ class StorageBranchCoverageTest {
         }
         val commitFailStore = ProjectStore(commitFailContext, AgentStorage(commitFailContext, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         assertEquals("Could not save projects.", commitFailStore.ensureSessionIdForCwd("/projects/alpha").assertFailure())
-        assertEquals("Could not save the chat identity.", commitFailStore.ensureOpenChatSessionId().assertFailure())
+        assertEquals("Could not save the chat identity.", commitFailStore.ensureSessionIdForCwd("/workspace").assertFailure())
 
         var chatThrows = 0
         val throwingContext = mockProjectContext(filesDir) {
@@ -346,15 +346,15 @@ class StorageBranchCoverageTest {
         val throwingStore = ProjectStore(throwingContext, AgentStorage(throwingContext, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         assertEquals("Could not read projects.", throwingStore.saved().assertFailure())
         assertEquals("Could not save projects.", throwingStore.save(StoredProjectsSnapshot()).assertFailure())
-        assertEquals("chat read failed", throwingStore.ensureOpenChatSessionId().assertFailure())
-        assertEquals("Could not read the chat identity.", throwingStore.ensureOpenChatSessionId().assertFailure())
+        assertEquals("chat read failed", throwingStore.ensureSessionIdForCwd("/workspace").assertFailure())
+        assertEquals("Could not read the chat identity.", throwingStore.ensureSessionIdForCwd("/workspace").assertFailure())
 
         val folderDir = temporary.newFolder()
         val folderContext = mockProjectContext(folderDir)
         val folderStorage = AgentStorage(folderContext, mockDispatchers(dispatcher)).also { it.prepare().assertSuccess() }
         File(folderStorage.sessionsDirectory(), "folders.json").writeText("corrupt")
         val corruptFolderStore = ProjectStore(folderContext, folderStorage, mockDispatchers(dispatcher))
-        assertTrue(corruptFolderStore.sessionIdForCwd("/projects/alpha/sub").assertFailure().isNotBlank())
+        assertTrue(corruptFolderStore.sessionIdsForCwd("/projects/alpha/sub").assertFailure().isNotBlank())
         assertTrue(corruptFolderStore.checkFolderSessionsWithin("/projects/alpha").assertFailure().isNotBlank())
 
         val saveFailDir = temporary.newFolder()
@@ -368,7 +368,7 @@ class StorageBranchCoverageTest {
                 File(this, "blocker").writeText("x")
             }
         }
-        assertTrue(saveFailStore.ensureFolderSessionId("/workspace/sub").assertFailure().isNotBlank())
+        assertTrue(saveFailStore.ensureSessionIdForCwd("/workspace/sub").assertFailure().isNotBlank())
     }
 
     @Test

@@ -14,10 +14,7 @@ class ScreenStatus(private val context: Context, private val dispatchers: AppDis
         captureResult("Could not check the screen state.") { isScreenUnlocked() }
     }
 
-    private fun isScreenUnlocked(): Boolean {
-        if (!isDefaultDisplayOn()) return false
-        return isKeyguardUnlocked()
-    }
+    private fun isScreenUnlocked(): Boolean = isDefaultDisplayOn() && isKeyguardUnlocked()
 
     private fun isDefaultDisplayOn(): Boolean {
         val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
@@ -29,8 +26,7 @@ class ScreenStatus(private val context: Context, private val dispatchers: AppDis
 
     private fun isKeyguardUnlocked(): Boolean {
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        if (keyguard.isDeviceLocked) return false
-        return isKeyguardDismissed(keyguard)
+        return !keyguard.isDeviceLocked && isKeyguardDismissed(keyguard)
     }
 
     private fun isKeyguardDismissed(keyguard: KeyguardManager): Boolean = !keyguard.isKeyguardLocked

@@ -12,6 +12,8 @@ import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DisposableHandle
@@ -25,9 +27,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 
 class AdbTransport(
@@ -65,20 +69,31 @@ class AdbTransport(
         if (current is AdbTransportStatus.Connected) Result.Success(Unit) else startHelper(null, false)
 
     suspend fun disconnect(expectedGeneration: Long? = null): Boolean = withContext(dispatchers.io) {
-        if (expectedGeneration == null) {
-            if (lock.withLock { session != null }) {
-                try {
-                    withTimeout(1_500L) { rpc("", "shutdown", WireEmptyAdbArgs.serializer(), WireEmptyAdbArgs()) }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                }
-            } else {
-                endpointClient.readHelperEndpoint()?.let { endpointClient.shutdownSavedHelper(it) }
-            }
-            endpointClient.clearHelperEndpoint()
+        if (expectedGeneration != null) return@withContext closeSession(expectedGeneration, unsolicited = false)
+        var completed = false
+        try {
+            shutdownHelperBeforeDisconnect()
+            completed = true
+            closeSession(null, unsolicited = false)
+        } finally {
+            if (!completed) closeSession(null, unsolicited = false)
         }
-        closeSession(expectedGeneration, unsolicited = false)
+    }
+
+    private suspend fun shutdownHelperBeforeDisconnect() {
+        if (lock.withLock { session != null }) {
+            try {
+                withTimeoutOrNull(1_500.milliseconds) {
+                    rpc("", "shutdown", WireEmptyAdbArgs.serializer(), WireEmptyAdbArgs())
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
+        } else {
+            endpointClient.readHelperEndpoint()?.let { endpointClient.shutdownSavedHelper(it) }
+        }
+        endpointClient.clearHelperEndpoint()
     }
 
     suspend fun bindOwner(owner: String, policy: DisplayPolicy): Result<Unit, DeviceError> =
@@ -144,7 +159,10 @@ class AdbTransport(
         decodeAppsRpcResult(rpc(owner, "apps", WireAppsArgs.serializer(), WireAppsArgs(nonEmptyAdbQuery(query))))
 
     private fun decodeAppsRpcResult(result: Result<String, DeviceError>): Result<List<InstalledApp>, DeviceError> =
-        if (result is Result.Failure) result else decodeAdbAppsReply((result as Result.Success).value)
+        when (result) {
+            is Result.Failure -> result
+            is Result.Success -> decodeAdbAppsReply(result.value)
+        }
 
     suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: String): Result<Unit, DeviceError> =
         rpc(owner, "unlock-screen", WireUnlockScreenArgs.serializer(), WireUnlockScreenArgs(kind.name, secret)).let { result ->
@@ -214,7 +232,7 @@ class AdbTransport(
         port: Int?,
         allowAuthorizationPrompt: Boolean,
     ): Result<Unit, String> {
-        val active = withTimeout(30_000) {
+        val active = withTimeout(30.seconds) {
             establishHelperSession(connecting, savedEndpoint, port, allowAuthorizationPrompt)
         }.getOrElse { return Result.Failure(it) }
         return try {
@@ -361,7 +379,7 @@ class AdbTransport(
         id: String,
         replies: Channel<Result<String, DeviceError>>,
     ): Result<String, DeviceError> = try {
-        withTimeout(30_000L) { replies.receive() }
+        withTimeout(30.seconds) { replies.receive() }
     } catch (_: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
         Result.Failure(DeviceError("adb_timeout", "Android debugging command timed out."))
@@ -426,12 +444,16 @@ class AdbTransport(
     }
 
     private suspend fun read(active: AdbSession) {
-        runAdbSessionReadLoop(
-            active = active,
-            ioDispatcher = dispatchers.io,
-            onLine = ::handleIncomingLine,
-            onRetire = ::retire,
-        )
+        try {
+            adbSessionLines(active, dispatchers.io)
+                .takeWhile { line -> handleIncomingLine(active, line) }
+                .collect { }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        } finally {
+            retire(active)
+        }
     }
 
     private fun handleIncomingLine(active: AdbSession, line: String): Boolean {

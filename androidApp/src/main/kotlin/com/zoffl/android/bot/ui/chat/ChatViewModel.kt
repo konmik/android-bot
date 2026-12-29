@@ -87,7 +87,7 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch {
-            projectChats.rejectedPrompts.filter { it.first == cwd }.collect { (_, prompt) ->
+            projectChats.rejectedPrompts.filter { it.first == cwd }.collect { [_, prompt] ->
                 val rejected = RejectedChatPrompt(UUID.randomUUID().toString(), prompt)
                 internals.update { it.copy(rejectedPrompt = rejected) }
             }

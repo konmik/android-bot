@@ -18,6 +18,10 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -68,9 +72,9 @@ class HiddenAppSocketTransport(private val ioDispatcher: CoroutineDispatcher) {
         if (listener != null) closeQuietly("Close reconnect listener.") { listener.close() }
     }
 
-    suspend fun acceptReconnection(canContinueServing: () -> Boolean): Boolean {
+    suspend fun acceptReconnection(): Boolean {
         val listener = reconnectListener ?: return false
-        return acceptReconnectionWithListener(listener, canContinueServing)
+        return acceptReconnectionWithListener(listener)
     }
 
     fun send(message: JSONObject) {
@@ -94,18 +98,46 @@ class HiddenAppSocketTransport(private val ioDispatcher: CoroutineDispatcher) {
     private suspend fun openCallbackSocket(port: Int, secret: String): Result<Unit, DeviceError> {
         val socket = Socket()
         var connected = false
+        val cancelHook = registerCallbackCancelHook(socket)
         try {
-            socket.connect(InetSocketAddress("127.0.0.1", port), 5_000)
-            socket.soTimeout = 5_000
-            authenticateHelperApp(socket, secret, ioDispatcher).handleFailure {
-                return Result.Failure(DeviceError("adb_failed", it))
-            }
-            attachCallbackSocket(socket)
-            connected = true
-            return Result.Success(Unit)
+            val result = connectAndAttachCallback(socket, port, secret)
+            connected = result is Result.Success
+            return result
         } finally {
+            cancelHook?.dispose()
             if (!connected) closeQuietly("Close callback socket.") { socket.close() }
         }
+    }
+
+    private suspend fun registerCallbackCancelHook(socket: Socket) =
+        currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) closeQuietly("Close callback socket.") { socket.close() }
+        }
+
+    private suspend fun connectAndAttachCallback(
+        socket: Socket,
+        port: Int,
+        secret: String,
+    ): Result<Unit, DeviceError> {
+        connectCallbackSocket(socket, port).handleFailure { return Result.Failure(it) }
+        socket.soTimeout = 5_000
+        authenticateHelperApp(socket, secret, ioDispatcher).handleFailure {
+            return Result.Failure(DeviceError("adb_failed", it))
+        }
+        attachCallbackSocket(socket)
+        return Result.Success(Unit)
+    }
+
+    private suspend fun connectCallbackSocket(socket: Socket, port: Int): Result<Unit, DeviceError> = try {
+        runInterruptible(ioDispatcher) {
+            socket.connect(InetSocketAddress("127.0.0.1", port), 5_000)
+        }
+        Result.Success(Unit)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        Result.Failure(DeviceError("adb_failed", error.message ?: "Could not connect callback socket."))
     }
 
     private fun attachCallbackSocket(socket: Socket) {
@@ -126,33 +158,26 @@ class HiddenAppSocketTransport(private val ioDispatcher: CoroutineDispatcher) {
 
     private fun helperClasspath(): String {
         val envPath = nonNullString(Os.getenv("CLASSPATH"))
-        return if (envPath.isEmpty()) nonNullString(System.getProperty("java.class.path")) else envPath
+        return envPath.ifEmpty { nonNullString(System.getProperty("java.class.path")) }
     }
 
-    private fun nonNullString(value: String?): String = if (value == null) "" else value
+    private fun nonNullString(value: String?): String = value ?: ""
 
-    private suspend fun acceptReconnectionWithListener(
-        listener: ServerSocket,
-        canContinueServing: () -> Boolean,
-    ): Boolean {
+    private suspend fun acceptReconnectionWithListener(listener: ServerSocket): Boolean {
         val secret = reconnectSecret ?: return false
-        return acceptReconnectionLoop(listener, secret, canContinueServing)
+        return acceptReconnectionLoop(listener, secret)
     }
 
-    private suspend fun acceptReconnectionLoop(
-        listener: ServerSocket,
-        secret: String,
-        canContinueServing: () -> Boolean,
-    ): Boolean {
-        val state = ReconnectLoopState(false, true)
-        while (shouldTryReconnect(state, canContinueServing)) {
+    private suspend fun acceptReconnectionLoop(listener: ServerSocket, secret: String): Boolean {
+        val state = ReconnectLoopState(accepted = false, keepTrying = true)
+        while (shouldTryReconnect(state)) {
             acceptReconnectIteration(listener, secret, state)
         }
         return state.accepted
     }
 
-    private fun shouldTryReconnect(state: ReconnectLoopState, canContinueServing: () -> Boolean): Boolean =
-        if (state.keepTrying) canContinueServing() else false
+    private suspend fun shouldTryReconnect(state: ReconnectLoopState): Boolean =
+        state.keepTrying && currentCoroutineContext().isActive
 
     private suspend fun acceptReconnectIteration(
         listener: ServerSocket,

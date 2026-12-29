@@ -106,7 +106,7 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
     ): Result<ChatImage, String> {
         if (state.oversized) return Result.Failure(context.getString(R.string.chat_images_error_too_large))
         val keepOriginal = shouldKeepOriginal(state, bitmap)
-        val (extension, mimeType) = outputFormat(state.mimeType, keepOriginal)
+        val [extension, mimeType] = outputFormat(state.mimeType, keepOriginal)
         val pending = File.createTempFile("image-encode-", ".tmp", context.cacheDir)
         return try {
             val prepared = preparePendingImage(source, bitmap, keepOriginal, pending)
@@ -159,9 +159,6 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
     }
 
     private fun importError(error: Exception): String = error.message ?: context.getString(R.string.chat_images_error_import)
-
-    suspend fun save(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> =
-        withContext(dispatchers.io) { saveBlocking(sessionId, pending, extension, mimeType) }
 
     private fun saveBlocking(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> {
         if (!sessionId.matches(SESSION_ID)) return Result.Failure(context.getString(R.string.chat_images_error_invalid_conversation))
@@ -260,10 +257,8 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
 
     private fun readError(error: Exception): String = error.message ?: context.getString(R.string.chat_images_error_read)
 
-    private fun readAnimatedPngStream(input: InputStream): Boolean {
-        if (!hasPngHeader(input)) return false
-        return scanPngChunks(DataInputStream(input))
-    }
+    private fun readAnimatedPngStream(input: InputStream): Boolean =
+        hasPngHeader(input) && scanPngChunks(DataInputStream(input))
 
     private fun hasPngHeader(input: InputStream): Boolean {
         val header = ByteArray(8)

@@ -22,6 +22,7 @@ import com.zoffl.android.bot.util.UiText
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.stateful
 import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -31,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -107,6 +109,9 @@ class ProjectSession(
     private val scheduledTurnGate = Mutex()
     private val lock = Any()
     private var activeWorker: Worker? = null
+    private var idleJob: Job? = null
+    private var instructionsJob: Job? = null
+    private val projectFolder = projectFolderFromCwd(location.cwd)
 
     private val stateful: Stateful<ProjectSessionState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
@@ -118,19 +123,6 @@ class ProjectSession(
     private val mutableRejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val rejectedPrompts: Flow<ChatPrompt> = mutableRejected.asSharedFlow()
 
-    private val maintenance = ProjectSessionMaintenance(
-        scope = scope,
-        store = store,
-        projectFolder = projectFolderFromCwd(location.cwd),
-        lock = lock,
-        readState = { state.value },
-        updateRawDetails = { transform -> stateful.update { copy(details = transform(details)) } },
-        updateProjectedDetails = { transform -> stateful.update { projectSessionState(location, transform(details)) } },
-        updateLocalDetails = { transform -> updateLocal(transform) },
-        withGate = { block -> gate.withLock { block() } },
-        closeLoadedLocked = ::closeLoadedLocked,
-        publishFailure = ::publishFailure,
-    )
     private val commandHost = CommandHost()
     private val receiver = ProjectSessionReceiver(commandHost)
     private val commands = ProjectSessionCommands(commandHost)
@@ -139,8 +131,8 @@ class ProjectSession(
     private fun updateLocal(transform: (ProjectSessionDetails) -> ProjectSessionDetails): Pair<ProjectSessionDetails, ProjectSessionState> {
         stateful.update { projectSessionState(location, transform(details)) }
         val current = state.value
-        maintenance.scheduleIdleCheck(current)
-        maintenance.scheduleInstructionsLoad(current.details, current)
+        scheduleIdleCheck(current)
+        scheduleInstructionsLoad(current.details, current)
         return current.details to current
     }
 
@@ -148,7 +140,80 @@ class ProjectSession(
 
     private fun touch() {
         stateful.update { projectSessionState(location, details.copy(idleRevision = details.idleRevision + 1L)) }
-        maintenance.scheduleIdleCheck(state.value)
+        scheduleIdleCheck(state.value)
+    }
+
+    private fun scheduleIdleCheck(snapshot: ProjectSessionState) {
+        synchronized(lock) {
+            if (!canUnloadWhenIdle(snapshot)) {
+                cancelIdleCheckLocked()
+                return
+            }
+            startIdleCheckLocked()
+        }
+    }
+
+    private fun cancelIdleCheckLocked() {
+        idleJob?.cancel()
+        idleJob = null
+        stateful.update { copy(details = details.copy(scheduledIdleRevision = -1L)) }
+    }
+
+    private fun startIdleCheckLocked() {
+        val rev = state.value.details.idleRevision
+        if (isIdleCheckScheduledFor(rev)) return
+        idleJob?.cancel()
+        stateful.update { copy(details = details.copy(scheduledIdleRevision = rev)) }
+        idleJob = scope.launch { runIdleUnload(rev) }
+    }
+
+    private fun isIdleCheckScheduledFor(rev: Long): Boolean {
+        val job = idleJob
+        return job != null && job.isActive && state.value.details.scheduledIdleRevision == rev
+    }
+
+    private suspend fun runIdleUnload(rev: Long) {
+        delay(10.minutes)
+        val result = gate.withLock { closeIfStillIdleLocked(rev) }
+        if (result is Result.Failure) publishFailure(result.error)
+    }
+
+    private fun isStillIdleAtRevision(current: ProjectSessionState, rev: Long): Boolean =
+        current.details.idleRevision == rev && canUnloadWhenIdle(current)
+
+    private suspend fun closeIfStillIdleLocked(rev: Long): Result<Unit, String>? =
+        if (isStillIdleAtRevision(state.value, rev)) closeLoadedLocked() else null
+
+    private fun scheduleInstructionsLoad(data: ProjectSessionDetails, snapshot: ProjectSessionState) {
+        val folder = projectFolder ?: return
+        if (!snapshot.hasConfirmedEmptyHistory) {
+            cancelInstructionsLoad()
+            return
+        }
+        val rev = snapshot.chat.data.historyPageRevision
+        if (data.instructionsRevision != rev) startInstructionsLoad(folder, rev)
+    }
+
+    private fun cancelInstructionsLoad() {
+        synchronized(lock) {
+            instructionsJob?.cancel()
+            instructionsJob = null
+        }
+    }
+
+    private fun startInstructionsLoad(folder: String, rev: Long) {
+        synchronized(lock) {
+            if (state.value.details.instructionsRevision == rev) return
+            stateful.update { projectSessionState(location, details.copy(instructionsRevision = rev, botInstructions = null)) }
+            instructionsJob?.cancel()
+            instructionsJob = scope.launch { loadInstructionsForRevision(folder, rev) }
+        }
+    }
+
+    private suspend fun loadInstructionsForRevision(folder: String, rev: Long) {
+        val text = nonBlankInstruction(store.readInstructions(folder))
+        currentCoroutineContext().ensureActive()
+        updateLocal { current -> applyLoadedInstructions(current, rev, text) }
     }
 
     fun setActiveViewer(active: Boolean) {
@@ -263,8 +328,7 @@ class ProjectSession(
         if (activeWorker !== worker) current else beginClosingDetails(current, closeToken, "The conversation stopped.")
 
     private fun cancelDeviceObserver(worker: Worker) {
-        val observer = worker.deviceObserver
-        if (observer != null) observer.cancel()
+        worker.deviceObserver?.cancel()
     }
 
     private fun markWorkerClosedIfCurrent(

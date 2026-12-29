@@ -106,10 +106,8 @@ private data class ChatActionAvailability(
     val visibleDictation: DictationState,
 )
 
-fun isActiveSessionLoaded(cwd: String, projectFolder: String?, projects: ProjectChatsState): Boolean {
-    if (projects.projects.selectedFolder != projectFolder) return false
-    return isOpenLoadedSession(projects.sessions[cwd], projects.chat.data.cwd, cwd)
-}
+fun isActiveSessionLoaded(cwd: String, projectFolder: String?, projects: ProjectChatsState): Boolean =
+    projects.projects.selectedFolder == projectFolder && isOpenLoadedSession(projects.sessions[cwd], projects.chat.data.cwd, cwd)
 
 private fun isOpenLoadedSession(session: ProjectSessionState?, activeCwd: String?, cwd: String): Boolean =
     session != null && session.loaded && session.availability == SessionAvailability.Open && activeCwd == cwd
@@ -181,19 +179,13 @@ private fun canSendPrompt(
     session: ProjectSessionState?,
     chat: ChatState,
     dictationInProgress: Boolean,
-): Boolean {
-    if (!controlReady || dictationInProgress) return false
-    return isSessionReadyToSend(session) && isPromptIdleChat(chat)
-}
+): Boolean = controlReady && !dictationInProgress && isSessionReadyToSend(session) && isPromptIdleChat(chat)
 
 private fun canSteerPrompt(
     controlReady: Boolean,
     chat: ChatState,
     dictationInProgress: Boolean,
-): Boolean {
-    if (!controlReady || dictationInProgress) return false
-    return chat is ChatState.Responding && chat.data.agentBusy
-}
+): Boolean = controlReady && !dictationInProgress && chat is ChatState.Responding && chat.data.agentBusy
 
 private fun canStopChat(controlReady: Boolean, chat: ChatState): Boolean =
     controlReady && chat is ChatState.Responding
@@ -206,20 +198,14 @@ private fun canClearChat(
     session: ProjectSessionState?,
     chat: ChatState,
     dictationInProgress: Boolean,
-): Boolean {
-    if (!controlReady || dictationInProgress) return false
-    return isSessionUnscheduled(session) && isClearableIdleChat(chat)
-}
+): Boolean = controlReady && !dictationInProgress && isSessionUnscheduled(session) && isClearableIdleChat(chat)
 
 private fun canAttachImage(
     opening: Boolean,
     session: ProjectSessionState?,
     pendingControl: Boolean,
     chat: ChatState,
-): Boolean {
-    if (opening || session == null) return false
-    return !pendingControl && isPromptIdleChat(chat)
-}
+): Boolean = !opening && session != null && !pendingControl && isPromptIdleChat(chat)
 
 private fun chatContentFor(
     cwd: String,
@@ -250,10 +236,8 @@ private fun projectTitle(project: Project?): UiText =
 
 private fun scheduledCount(session: ProjectSessionState?): Int = session?.scheduled ?: 0
 
-private fun isDictationHeldByOther(dictation: DictationState, ownerId: String): Boolean {
-    if (!isOwnedByOther(dictation.owner, ownerId)) return false
-    return isDictationInProgress(dictation)
-}
+private fun isDictationHeldByOther(dictation: DictationState, ownerId: String): Boolean =
+    isOwnedByOther(dictation.owner, ownerId) and isDictationInProgress(dictation)
 
 private fun chatAvailability(
     opening: Boolean,

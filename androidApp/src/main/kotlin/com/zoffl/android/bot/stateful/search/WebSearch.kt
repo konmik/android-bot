@@ -14,6 +14,7 @@ import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.map
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -138,7 +139,7 @@ class StoredWebSearch(
         currentCoroutineContext().ensureActive()
         var result: Result<Unit, UiText> = Result.Failure(UiText.Resource(R.string.search_settings_error_save))
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(SEARCH_SETTINGS_TIMEOUT_MS) {
+            withTimeout(SEARCH_SETTINGS_TIMEOUT_MS.milliseconds) {
                 operations.withLock {
                     val read = captureResult({ UiText.Resource(R.string.search_settings_error_load) }) {
                         store.read().fold(

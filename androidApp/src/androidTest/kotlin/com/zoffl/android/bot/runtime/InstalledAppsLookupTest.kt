@@ -34,7 +34,7 @@ class InstalledAppsLookupTest {
         val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         helperCoverage.connect(port, automation).assertSuccess()
-        testDeviceSocketServer().status().assertSuccess()
+        testDeviceSocketServer().state.value.status.assertSuccess()
         val user = AndroidProcess.myUid() / 100000
         val installed = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("pm list packages --user $user"))
             .bufferedReader().use { reader ->

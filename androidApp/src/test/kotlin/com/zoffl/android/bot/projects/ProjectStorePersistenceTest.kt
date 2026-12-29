@@ -81,7 +81,7 @@ class ProjectStorePersistenceTest {
         val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
 
         verify(exactly = 0) { context.getSharedPreferences(any(), any()) }
-        store.ensureFolderSessionId("/projects/notes").assertFailure()
+        store.ensureSessionIdForCwd("/projects/notes/sub").assertFailure()
         assertEquals("corrupt", index.readText())
     }
 
@@ -110,9 +110,9 @@ class ProjectStorePersistenceTest {
         store.load().assertSuccess()
         assertFalse(File(temporary.root, "linux").exists())
 
-        val id = store.ensureFolderSessionId("/projects/alpha").assertSuccess()
+        val id = store.ensureSessionIdForCwd("/projects/alpha").assertSuccess()
         assertTrue(id.isNotBlank())
-        assertEquals(id, store.sessionIdForCwd("/projects/alpha").assertSuccess())
+        assertEquals(id, store.sessionIdsForCwd("/projects/alpha").assertSuccess().firstOrNull())
     }
 
     @Test

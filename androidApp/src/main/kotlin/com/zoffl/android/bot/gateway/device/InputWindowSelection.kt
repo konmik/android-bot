@@ -1,7 +1,9 @@
 package com.zoffl.android.bot.gateway.device
 
+import android.annotation.SuppressLint
 import android.view.WindowManager
 
+@SuppressLint("PrivateApi")
 fun selectInputWindow(windows: Array<*>, displayId: Int, packageName: String, uid: Int): Any? {
     val windowClass = Class.forName("android.view.InputWindowHandle")
     val excluded = excludedInputConfigMask()
@@ -12,6 +14,7 @@ fun selectInputWindow(windows: Array<*>, displayId: Int, packageName: String, ui
     return null
 }
 
+@SuppressLint("PrivateApi")
 private fun excludedInputConfigMask(): Int {
     val configClass = Class.forName("android.os.InputConfig")
     return configClass.getField("NOT_VISIBLE").getInt(null) or configClass.getField("NOT_FOCUSABLE").getInt(null)

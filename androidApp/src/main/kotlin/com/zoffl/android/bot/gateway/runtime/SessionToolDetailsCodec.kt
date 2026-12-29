@@ -133,9 +133,11 @@ private fun findBatchPayload(rest: List<String>): String? {
     var index = 0
     while (index < rest.size) {
         val token = rest[index]
-        if (token == "--timeout-ms") index += 2
-        else if (token.startsWith("--")) index += 1
-        else return token
+        index += when {
+            token == "--timeout-ms" -> 2
+            token.startsWith("--") -> 1
+            else -> return token
+        }
     }
     return null
 }

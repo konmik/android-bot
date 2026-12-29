@@ -10,8 +10,8 @@ import com.zoffl.android.bot.gateway.runtime.HostCommand
 import com.zoffl.android.bot.gateway.runtime.HostSessionKey
 import com.zoffl.android.bot.gateway.runtime.PhoneTapLocation
 import com.zoffl.android.bot.gateway.runtime.PhoneToolAction
+import com.zoffl.android.bot.gateway.runtime.decodeSessionEvent
 import com.zoffl.android.bot.gateway.runtime.decodeSessionHostEvent
-import com.zoffl.android.bot.gateway.runtime.decodeSessionWireEvent
 import com.zoffl.android.bot.gateway.runtime.hostEventEnvelope
 import com.zoffl.android.bot.gateway.runtime.parseScreenshotSize
 import com.zoffl.android.bot.gateway.runtime.parseToolCallDetails
@@ -67,11 +67,11 @@ class ProtocolAndStorageBranchCoverageTest {
         )
         assertEquals(
             DecodedWireEvent.Fatal("The agent session stopped."),
-            decodeSessionWireEvent("""{"type":"fatal"}""").assertSuccess(),
+            decodeSessionEvent("""{"type":"fatal"}""").assertSuccess(),
         )
         assertEquals(
             DecodedWireEvent.Ignored,
-            decodeSessionWireEvent("""{"type":"future_event"}""").assertSuccess(),
+            decodeSessionEvent("""{"type":"future_event"}""").assertSuccess(),
         )
     }
 
@@ -134,7 +134,7 @@ class ProtocolAndStorageBranchCoverageTest {
     fun jsonNormalizerHandlesArgumentsOnlyNestedBracketsAndMalformedInputs() {
         assertEquals(
             DecodedWireEvent.Ignored,
-            decodeSessionWireEvent("""{"type":"custom","arguments":{"list":[1,2],"text":"a\"b"}}""").assertSuccess(),
+            decodeSessionEvent("""{"type":"custom","arguments":{"list":[1,2],"text":"a\"b"}}""").assertSuccess(),
         )
         val malformed = listOf(
             "{\"content\":\"unterminated",
@@ -149,7 +149,7 @@ class ProtocolAndStorageBranchCoverageTest {
             "{{\"arguments\":{}}}",
         )
         for (input in malformed) {
-            assertTrue(decodeSessionWireEvent(input).assertFailure().isNotBlank())
+            assertTrue(decodeSessionEvent(input).assertFailure().isNotBlank())
         }
     }
 

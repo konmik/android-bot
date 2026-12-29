@@ -56,35 +56,28 @@ private fun isAnchorUnchangedAndIdle(
     anchor: HistoryViewportAnchor?,
     currentAnchor: HistoryViewportAnchor?,
     loadingHistory: Boolean,
-): Boolean {
-    if (loadingHistory) return false
-    return isSameAnchor(anchor, currentAnchor)
-}
+): Boolean = (!loadingHistory) and isSameAnchor(anchor, currentAnchor)
 
 private fun hasSamePageRevision(after: ChatHistoryState, anchor: HistoryViewportAnchor): Boolean =
     after.pageRevision == anchor.previousPageRevision
 
-private fun isHistoryUnchangedSinceAnchor(after: ChatHistoryState, anchor: HistoryViewportAnchor): Boolean {
-    if (after.historyError != anchor.previousHistoryError) return false
-    return hasSamePageRevision(after, anchor)
-}
+private fun isHistoryUnchangedSinceAnchor(after: ChatHistoryState, anchor: HistoryViewportAnchor): Boolean =
+    (after.historyError == anchor.previousHistoryError) and hasSamePageRevision(after, anchor)
 
 private fun isUnchangedAnchorAndHistory(
     anchor: HistoryViewportAnchor,
     currentAnchor: HistoryViewportAnchor?,
     after: ChatHistoryState,
-): Boolean {
-    if (!isAnchorUnchangedAndIdle(anchor, currentAnchor, after.loadingHistory)) return false
-    return isHistoryUnchangedSinceAnchor(after, anchor)
-}
+): Boolean = isAnchorUnchangedAndIdle(anchor, currentAnchor, after.loadingHistory) and
+    isHistoryUnchangedSinceAnchor(after, anchor)
 
 private fun shouldClearUnchangedAnchor(
     anchor: HistoryViewportAnchor?,
     currentAnchor: HistoryViewportAnchor?,
     after: ChatHistoryState,
 ): Boolean {
-    if (anchor == null) return false
-    return isUnchangedAnchorAndHistory(anchor, currentAnchor, after)
+    val current = anchor ?: return false
+    return isUnchangedAnchorAndHistory(current, currentAnchor, after)
 }
 
 private fun shouldClearAnchorOnFailure(
@@ -92,10 +85,7 @@ private fun shouldClearAnchorOnFailure(
     anchor: HistoryViewportAnchor?,
     currentAnchor: HistoryViewportAnchor?,
     after: ChatHistoryState,
-): Boolean {
-    if (result !is Result.Failure) return false
-    return shouldClearUnchangedAnchor(anchor, currentAnchor, after)
-}
+): Boolean = (result is Result.Failure) and shouldClearUnchangedAnchor(anchor, currentAnchor, after)
 
 private fun maybeClearAnchorAfterFailure(
     result: Result<Unit, String>,
