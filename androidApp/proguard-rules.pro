@@ -6,6 +6,7 @@
     javax.net.ssl.SSLContext mSslContext;
 }
 -keep class org.conscrypt.** { *; }
+-keep class com.jcraft.jsch.** { *; }
 -dontwarn org.conscrypt.**
 -dontwarn com.jcraft.jsch.**
 -dontwarn sun.security.**

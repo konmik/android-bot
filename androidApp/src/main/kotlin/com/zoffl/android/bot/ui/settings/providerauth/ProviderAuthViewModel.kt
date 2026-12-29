@@ -181,15 +181,16 @@ class ProviderAuthViewModel(
         return initialCancelDiscardFor(previous, connectedDraft)
     }
 
-    private fun transitionPhaseToCancelling(phase: AuthLifecyclePhase): AuthLifecyclePhase = when (phase) {
-        is AuthLifecyclePhase.Running, is AuthLifecyclePhase.Failed -> AuthLifecyclePhase.Cancelling
-        AuthLifecyclePhase.Cancelling, AuthLifecyclePhase.Removing, AuthLifecyclePhase.Cancelled, AuthLifecyclePhase.Finished -> phase
-    }
+    private fun isTransitionablePhase(phase: AuthLifecyclePhase): Boolean =
+        phase is AuthLifecyclePhase.Running || phase is AuthLifecyclePhase.Failed
+
+    private fun transitionPhaseToCancelling(phase: AuthLifecyclePhase): AuthLifecyclePhase =
+        if (isTransitionablePhase(phase)) AuthLifecyclePhase.Cancelling else phase
 
     private fun initialCancelDiscardFor(previous: AuthLifecyclePhase, connectedDraft: Boolean): Boolean? = when (previous) {
         is AuthLifecyclePhase.Running -> hasDraftToDiscard(previous.signInStarted, connectedDraft)
         is AuthLifecyclePhase.Failed -> hasDraftToDiscard(previous.needsDiscard, connectedDraft)
-        AuthLifecyclePhase.Cancelling, AuthLifecyclePhase.Removing, AuthLifecyclePhase.Cancelled, AuthLifecyclePhase.Finished -> null
+        else -> null
     }
 
     private fun hasDraftToDiscard(startedOrDirty: Boolean, connectedDraft: Boolean): Boolean =
@@ -259,14 +260,13 @@ class ProviderAuthViewModel(
     private fun claimRemove(): Boolean {
         if (draftId != null) return false
         val previous = internals.getAndUpdate { current ->
-            val next = when (current.phase) {
-                is AuthLifecyclePhase.Running, is AuthLifecyclePhase.Failed -> AuthLifecyclePhase.Removing
-                AuthLifecyclePhase.Cancelling, AuthLifecyclePhase.Removing, AuthLifecyclePhase.Cancelled, AuthLifecyclePhase.Finished -> current.phase
-            }
-            current.copy(phase = next)
+            current.copy(phase = transitionPhaseToRemoving(current.phase))
         }.phase
-        return previous is AuthLifecyclePhase.Running || previous is AuthLifecyclePhase.Failed
+        return isTransitionablePhase(previous)
     }
+
+    private fun transitionPhaseToRemoving(phase: AuthLifecyclePhase): AuthLifecyclePhase =
+        if (isTransitionablePhase(phase)) AuthLifecyclePhase.Removing else phase
 
     private suspend fun runRemoveTask() {
         val result = captureResult({ it.message.orEmpty() }) {
@@ -289,12 +289,17 @@ class ProviderAuthViewModel(
 
     fun respond(answer: String): Result<Unit, String> {
         val token = runningToken() ?: return Result.Failure("Authentication is not active.")
-        val activePrompt = ownedActiveAuth(token, internals.value.authState)?.activePrompt?.prompt
-        if (activePrompt is AuthPrompt.Input && activePrompt.kind == AuthInputKind.Secret && answer.isBlank()) {
-            return Result.Failure("Enter an API key.")
-        }
+        if (isBlankSecretResponse(token, answer)) return Result.Failure("Enter an API key.")
         return authentication.respond(answer, token)
     }
+
+    private fun isBlankSecretResponse(token: String, answer: String): Boolean {
+        val prompt = ownedActiveAuth(token, internals.value.authState)?.activePrompt?.prompt
+        return isSecretPrompt(prompt) && answer.isBlank()
+    }
+
+    private fun isSecretPrompt(prompt: AuthPrompt?): Boolean =
+        prompt is AuthPrompt.Input && prompt.kind == AuthInputKind.Secret
 
     fun choose(optionId: String): Result<Unit, String> {
         val token = runningToken() ?: return Result.Failure("Authentication is not active.")

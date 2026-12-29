@@ -163,41 +163,52 @@ class ProjectSessionRegistry(
     suspend fun resolve(location: SessionLocation): Result<ProjectSession, String> {
         val change = lock.reserveProjectChange().getOrElse { return Result.Failure("The conversation is unavailable.") }
         return try {
-            gate.withLock {
-                val current = state.value
-                val unavailable = current.phase != RegistryPhase.Available ||
-                    current.deletingReservations.keys.any { withinDirectory(location.cwd, it) }
-                if (unavailable) return@withLock Result.Failure("The conversation is unavailable.")
-                synchronized(stateLock) { entries[location.cwd] }?.let { return@withLock Result.Success(it) }
-                if (current.sessions.values.any { it.id == location.id }) {
-                    return@withLock Result.Failure("The conversation belongs to a different folder.")
-                }
-                val entry = ProjectSession(host, device, store, dispatchers, location)
-                val activeViewer = synchronized(stateLock) {
-                    entries[location.cwd] = entry
-                    updateState { copy(sessions = sessions + (location.cwd to entry.state.value)) }
-                    entryObservers[location.cwd] = listOf(
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            entry.state.collect { s ->
-                                synchronized(stateLock) {
-                                    if (entries[location.cwd] === entry) {
-                                        updateState { copy(sessions = sessions + (location.cwd to s)) }
-                                    }
-                                }
-                            }
-                        },
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            entry.rejectedPrompts.collect { prompt -> mutableRejected.tryEmit(location.cwd to prompt) }
-                        },
-                    )
-                    isActiveViewerLocked(location.cwd)
-                }
-                entry.setActiveViewer(activeViewer)
-                Result.Success(entry)
-            }
+            gate.withLock { resolveLocked(location) }
         } finally {
             lock.releaseProjectChange(change)
         }
+    }
+
+    private fun resolveLocked(location: SessionLocation): Result<ProjectSession, String> {
+        val current = state.value
+        if (isLocationUnavailable(current, location.cwd)) return Result.Failure("The conversation is unavailable.")
+        synchronized(stateLock) { entries[location.cwd] }?.let { return Result.Success(it) }
+        if (hasSessionInOtherFolder(current, location.id)) {
+            return Result.Failure("The conversation belongs to a different folder.")
+        }
+        return Result.Success(createAndRegisterEntry(location))
+    }
+
+    private fun isLocationUnavailable(current: ProjectSessionRegistryState, cwd: String): Boolean =
+        current.phase != RegistryPhase.Available ||
+            current.deletingReservations.keys.any { withinDirectory(cwd, it) }
+
+    private fun hasSessionInOtherFolder(current: ProjectSessionRegistryState, id: String): Boolean =
+        current.sessions.values.any { it.id == id }
+
+    private fun createAndRegisterEntry(location: SessionLocation): ProjectSession {
+        val entry = ProjectSession(host, device, store, dispatchers, location)
+        val activeViewer = synchronized(stateLock) {
+            entries[location.cwd] = entry
+            updateState { copy(sessions = sessions + (location.cwd to entry.state.value)) }
+            entryObservers[location.cwd] = listOf(
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    entry.state.collect { s ->
+                        synchronized(stateLock) {
+                            if (entries[location.cwd] === entry) {
+                                updateState { copy(sessions = sessions + (location.cwd to s)) }
+                            }
+                        }
+                    }
+                },
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    entry.rejectedPrompts.collect { prompt -> mutableRejected.tryEmit(location.cwd to prompt) }
+                },
+            )
+            isActiveViewerLocked(location.cwd)
+        }
+        entry.setActiveViewer(activeViewer)
+        return entry
     }
 
     suspend fun beginDeletion(cwd: String): Result<Unit, String> =

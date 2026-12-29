@@ -133,6 +133,7 @@ class ClearDefaultModelTest {
             compose.onNodeWithText(original.name).assertIsDisplayed()
             compose.onNodeWithText("Previous answer").assertIsDisplayed()
             compose.onNodeWithContentDescription("Clear").performClick()
+            compose.onNodeWithText("Clear").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Previous answer").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText(replacement.name).assertIsDisplayed()
             compose.onNodeWithText(original.name).assertDoesNotExist()

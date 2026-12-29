@@ -21,6 +21,7 @@ import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.io.InputStream
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
@@ -54,7 +55,6 @@ class DeviceSocketServer(
     private var scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
     private var listener: LocalServerSocket? = null
-    private var boundSocket: LocalSocket? = null
     private val stateful: Stateful<DeviceSocketServerState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = DeviceSocketServerState(),
@@ -79,13 +79,10 @@ class DeviceSocketServer(
 
     private fun closeLocked() {
         val server = listener
-        val socket = boundSocket
         listener = null
-        boundSocket = null
         scope.cancel()
         scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         closeServerIfOpen(server)
-        closeBoundSocketIfOpen(socket)
         removeSocketFile()
         stateful.update { copy(status = Result.Failure("Device control stopped.")) }
     }
@@ -97,14 +94,6 @@ class DeviceSocketServer(
 
     private fun closeServerIfOpen(server: LocalServerSocket?) {
         if (server != null) closeServerSocket(server)
-    }
-
-    private fun closeBoundSocketIfOpen(socket: LocalSocket?) {
-        if (socket != null) closeBoundSocket(socket)
-    }
-
-    private fun closeBoundSocket(socket: LocalSocket) {
-        captureResult("Could not close bound socket.") { socket.close() }.handleFailure { log { it } }
     }
 
     private fun bindLocked(): Result<Unit, String> {
@@ -132,27 +121,40 @@ class DeviceSocketServer(
     }
 
     private fun bindServerSocket(socketPath: String): Result<Unit, String> {
-        val socket = LocalSocket()
+        var duplicated: FileDescriptor? = null
         var server: LocalServerSocket? = null
         var bound = false
         try {
-            socket.bind(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
-            server = LocalServerSocket(socket.fileDescriptor)
+            duplicated = bindAndDuplicateSocket(socketPath)
+            server = LocalServerSocket(duplicated)
             Os.chmod(socketPath, 384)
-            boundSocket = socket
             listener = server
             bound = true
             val activeServer = server
             scope.launch { accept(activeServer) }
             return Result.Success(Unit)
         } finally {
-            if (!bound) cleanupUnboundSockets(server, socket)
+            if (!bound) cleanupUnboundSockets(server, duplicated)
         }
     }
 
-    private fun cleanupUnboundSockets(server: LocalServerSocket?, socket: LocalSocket) {
-        server?.let(::closeServerSocket)
-        closeSocket(socket)
+    private fun bindAndDuplicateSocket(socketPath: String): FileDescriptor {
+        val socket = LocalSocket()
+        return try {
+            socket.bind(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
+            Os.dup(socket.fileDescriptor)
+        } finally {
+            closeSocket(socket)
+        }
+    }
+
+    private fun cleanupUnboundSockets(server: LocalServerSocket?, duplicated: FileDescriptor?) {
+        if (server != null) closeServerSocket(server)
+        else if (duplicated != null) closeDescriptor(duplicated)
+    }
+
+    private fun closeDescriptor(descriptor: FileDescriptor) {
+        captureResult("Could not close socket descriptor.") { Os.close(descriptor) }.handleFailure { log { it } }
     }
 
     private fun closeServerSocket(server: LocalServerSocket) {

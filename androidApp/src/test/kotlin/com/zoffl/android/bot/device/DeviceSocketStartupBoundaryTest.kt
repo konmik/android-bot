@@ -13,12 +13,14 @@ import io.mockk.spyk
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.system.Os
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.result.assertFailure
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -47,7 +49,7 @@ class DeviceSocketStartupBoundaryTest {
         mockkConstructor(LocalSocket::class)
         every { anyConstructed<LocalSocket>().bind(any<LocalSocketAddress>()) } answers {
             app.boundPaths.add(firstArg<LocalSocketAddress>().name)
-            throw app.bindFailure
+            app.bindFailure?.let { throw it }
         }
         every { anyConstructed<LocalSocket>().close() } answers {
             app.closed++
@@ -124,6 +126,29 @@ class DeviceSocketStartupBoundaryTest {
         assertTrue(socket.isDirectory)
     }
 
+    @Test
+    fun duplicatesBoundDescriptorAndClosesTemporarySocketBeforeListening() = withServer { server, _ ->
+        val original = FileDescriptor()
+        val duplicated = FileDescriptor()
+        var closedServer = 0
+        var closedDuplicate = 0
+        app.bindFailure = null
+        every { anyConstructed<LocalSocket>().fileDescriptor } returns original
+        every { Os.dup(original) } returns duplicated
+        every { Os.close(duplicated) } answers { closedDuplicate++ }
+        every { Os.chmod(match { File(it).name == "control.sock" }, 384) } throws IOException("Chmod failed")
+        mockkConstructor(LocalServerSocket::class)
+        try {
+            every { anyConstructed<LocalServerSocket>().close() } answers { closedServer++ }
+            assertEquals("Chmod failed", server.start().assertFailure())
+            assertEquals(1, app.closed)
+            assertEquals(1, closedServer)
+            assertEquals(0, closedDuplicate)
+        } finally {
+            unmockkConstructor(LocalServerSocket::class)
+        }
+    }
+
     private fun withServer(block: suspend (DeviceSocketServer, Context) -> Unit) = runTest {
         val root = File(app.cacheDir, "socket-startup").apply { mkdirs() }
         val context = spyk(ContextWrapper(app)) {
@@ -136,7 +161,7 @@ class DeviceSocketStartupBoundaryTest {
 
     class NativeApplication : Application() {
         val boundPaths = mutableListOf<String>()
-        var bindFailure = IOException("Address already in use")
+        var bindFailure: IOException? = IOException("Address already in use")
         var closeFailure: IOException? = null
         var closed = 0
     }

@@ -195,7 +195,6 @@ private fun ProviderAuthStageContent(
     onChooseOption: (String) -> Unit,
 ) {
     when (stage) {
-        ProviderAuthStage.Starting, ProviderAuthStage.Cancelled, ProviderAuthStage.Finished -> Unit
         ProviderAuthStage.Cancelling, ProviderAuthStage.Removing -> CancellingProviderAuthContent(lastActive, response)
         is ProviderAuthStage.Failed -> Text(stage.error.asString(), color = MaterialTheme.colorScheme.error)
         is ProviderAuthStage.Active -> ActiveProviderAuthContent(
@@ -210,6 +209,7 @@ private fun ProviderAuthStageContent(
             onSubmitResponse = onSubmitResponse,
             onChooseOption = onChooseOption,
         )
+        else -> Unit
     }
 }
 

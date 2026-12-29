@@ -3,8 +3,6 @@ package com.zoffl.android.bot.ui.chat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -321,7 +319,7 @@ fun ChatContent(
     var showClearDialog by rememberSaveable(cwd) { mutableStateOf(false) }
     var showReportDialog by rememberSaveable(cwd) { mutableStateOf(false) }
     var showReportSubmittedDialog by rememberSaveable(cwd) { mutableStateOf(false) }
-    val hasContentToClear = topBar.hasHistoryToClear || hasDraftContent(draftText, attachments)
+    val hasContentToClear = hasContentToClear(topBar, draftText, attachments)
 
     fun performClear() {
         if (!flags.clearEnabled) return
@@ -429,46 +427,27 @@ fun ChatContent(
         },
     )
 
-    if (showClearDialog && flags.clearEnabled) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text(stringResource(R.string.chat_clear_confirm_title)) },
-            text = { Text(stringResource(R.string.chat_clear_confirm_message)) },
-            confirmButton = {
-                Button(onClick = {
-                    showClearDialog = false
-                    performClear()
-                }) { Text(stringResource(R.string.chat_clear)) }
-            },
-            dismissButton = {
-                AppOutlinedButton(onClick = { showClearDialog = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
-    }
-
-    if (showReportDialog) {
-        ReportAiContentDialog(
-            onDismiss = { showReportDialog = false },
-            onSubmitted = {
-                showReportDialog = false
-                showReportSubmittedDialog = true
-            },
-            chatModel = chatModel,
-        )
-    }
-
-    if (showReportSubmittedDialog) {
-        AlertDialog(
-            onDismissRequest = { showReportSubmittedDialog = false },
-            title = { Text(stringResource(R.string.chat_report_dialog_title)) },
-            text = { Text(stringResource(R.string.chat_report_submitted)) },
-            confirmButton = {
-                Button(onClick = { showReportSubmittedDialog = false }) {
-                    Text(stringResource(R.string.common_ok))
-                }
-            },
-        )
-    }
+    ChatDialogs(
+        showClearDialog = canShowClearDialog(showClearDialog, flags),
+        showReportDialog = showReportDialog,
+        showReportSubmittedDialog = showReportSubmittedDialog,
+        onDismissClear = { showClearDialog = false },
+        onConfirmClear = {
+            showClearDialog = false
+            performClear()
+        },
+        onDismissReport = { showReportDialog = false },
+        onSubmittedReport = {
+            showReportDialog = false
+            showReportSubmittedDialog = true
+        },
+        onDismissReportSubmitted = { showReportSubmittedDialog = false },
+        chatModel = chatModel,
+    )
 }
+
+private fun hasContentToClear(topBar: ChatTopBarState, draftText: String, attachments: List<ChatImage>): Boolean =
+    topBar.hasHistoryToClear || hasDraftContent(draftText, attachments)
+
+private fun canShowClearDialog(showClearDialog: Boolean, flags: ChatActionFlags): Boolean =
+    showClearDialog && flags.clearEnabled

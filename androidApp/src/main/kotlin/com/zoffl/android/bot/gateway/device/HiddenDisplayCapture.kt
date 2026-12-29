@@ -197,6 +197,13 @@ suspend fun executeHiddenCapture(
     context: Context,
     active: HiddenDisplayTarget?,
     guardTarget: suspend (HiddenDisplayTarget) -> Result<Unit, DeviceError>,
+): Result<HiddenCaptureResult, DeviceError> =
+    guardUnavailableCapture(runHiddenCapture(context, active, guardTarget), active, guardTarget)
+
+private suspend fun runHiddenCapture(
+    context: Context,
+    active: HiddenDisplayTarget?,
+    guardTarget: suspend (HiddenDisplayTarget) -> Result<Unit, DeviceError>,
 ): Result<HiddenCaptureResult, DeviceError> {
     val displayId = active?.displayId() ?: 0
     val geom = readHiddenDisplayGeometry(context, displayId).getOrElse { return Result.Failure(it) }
@@ -207,6 +214,21 @@ suspend fun executeHiddenCapture(
         bitmap.recycle()
     }
 }
+
+private suspend fun guardUnavailableCapture(
+    result: Result<HiddenCaptureResult, DeviceError>,
+    active: HiddenDisplayTarget?,
+    guardTarget: suspend (HiddenDisplayTarget) -> Result<Unit, DeviceError>,
+): Result<HiddenCaptureResult, DeviceError> {
+    if (active == null || !isDisplayUnavailableFailure(result)) return result
+    return when (val guarded = guardTarget(active)) {
+        is Result.Success -> result
+        is Result.Failure -> guarded
+    }
+}
+
+private fun isDisplayUnavailableFailure(result: Result<*, DeviceError>): Boolean =
+    result is Result.Failure && result.error.code == "display_unavailable"
 
 private suspend fun captureRawBitmap(
     active: HiddenDisplayTarget?,
