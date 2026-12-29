@@ -134,8 +134,8 @@ android {
         }
         resValue("string", "app_name", rootProject.name)
         buildConfigField("String", "APP_NAME", "\"${rootProject.name}\"")
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
     }
     packaging {
         resources {
