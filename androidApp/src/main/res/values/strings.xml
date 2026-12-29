@@ -321,7 +321,6 @@
     <string name="default_model_empty">No models found</string>
     <string name="default_model_error_load">Could not load model settings.</string>
 
-    <string name="providers_preparing">Preparing provider settings...</string>
     <string name="providers_category_providers">Providers</string>
     <string name="providers_refreshing">Refreshing</string>
     <string name="providers_none_configured">No configured providers</string>

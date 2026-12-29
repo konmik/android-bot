@@ -11,6 +11,7 @@ data class CoordinatorInternals(
     val available: Boolean = true,
     val activeOwner: String? = null,
     val inFlightRequests: Set<String> = emptySet(),
+    val inFlightRefreshes: Map<String, Long> = emptyMap(),
     val content: ProviderCoordinatorCatalog = ProviderCoordinatorCatalog.Unloaded(),
     val catalogVersion: Long = 0L,
     val queries: List<CachedProviderQuery> = emptyList(),
@@ -20,9 +21,19 @@ data class CoordinatorInternals(
 
 data class IdleDisconnectKey(val epoch: Long, val activityRevision: Long, val visibilityRevision: Long)
 
+private fun hasActiveRefreshForVersion(internals: CoordinatorInternals): Boolean =
+    internals.inFlightRefreshes.values.any { it == internals.catalogVersion }
+
+private fun projectedContent(internals: CoordinatorInternals): ProviderCoordinatorCatalog {
+    val content = internals.content
+    if (content !is ProviderCoordinatorCatalog.Loaded || !hasActiveRefreshForVersion(internals)) return content
+    return if (content.catalog.refreshing) content
+    else ProviderCoordinatorCatalog.Loaded(content.catalog.copy(refreshing = true))
+}
+
 fun toPublicState(internals: CoordinatorInternals): ProviderCoordinatorState =
     if (!internals.available) ProviderCoordinatorState.Closed
-    else ProviderCoordinatorState.Active(internals.activeOwner != null, internals.inFlightRequests.isNotEmpty(), internals.content)
+    else ProviderCoordinatorState.Active(internals.activeOwner != null, internals.inFlightRequests.isNotEmpty(), projectedContent(internals))
 
 fun computeIdleDisconnectKey(internals: CoordinatorInternals, visibility: AppVisibilityState): IdleDisconnectKey? =
     if (isIdleDisconnectEligible(internals, visibility)) {
@@ -33,7 +44,7 @@ private fun isIdleDisconnectEligible(internals: CoordinatorInternals, visibility
     internals.available && internals.activeOwner != null && !visibility.visible && isCatalogWorkIdle(internals)
 
 private fun isCatalogWorkIdle(internals: CoordinatorInternals): Boolean =
-    internals.inFlightRequests.isEmpty() && internals.content.catalogOrNull()?.refreshing != true
+    internals.inFlightRequests.isEmpty() && internals.inFlightRefreshes.isEmpty() && internals.content.catalogOrNull()?.refreshing != true
 
 fun catalogContentChanged(previous: ProviderCatalog?, next: ProviderCatalog?): Boolean =
     previous?.copy(refreshing = false, refreshError = null) != next?.copy(refreshing = false, refreshError = null)

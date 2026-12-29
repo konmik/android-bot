@@ -22,7 +22,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultModelViewModelTest {
@@ -68,6 +70,61 @@ class DefaultModelViewModelTest {
                 assertIs<DefaultModelUiState.Loaded>(model.state.value).models,
             )
             assertEquals(listOf(ProviderQuery(), ProviderQuery(modelSearch = "Second")), session.queries)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun reloadingStaysTrueWhileInitialRefreshIsRunning() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val emptyCatalog = ProviderCatalog()
+            val refreshed = CompletableDeferred<ProviderCatalog>()
+            val session = ProviderScenario().apply {
+                state.value = providerFixtureState(emptyCatalog)
+                queryAction = { Result.Success(emptyCatalog) }
+                refreshAction = { Result.Success(refreshed.await()) }
+            }
+            val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
+            store.put("models", model)
+            runCurrent()
+
+            val whileRefreshing = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+            assertEquals(emptyList(), whileRefreshing.models)
+            assertTrue(whileRefreshing.reloading)
+
+            refreshed.complete(emptyCatalog)
+            runCurrent()
+
+            val settled = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+            assertEquals(emptyList(), settled.models)
+            assertFalse(settled.reloading)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun reloadingStaysTrueWhileProviderStateIsLoadingOrRefreshing() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val emptyCatalog = ProviderCatalog()
+            val refreshed = CompletableDeferred<ProviderCatalog>()
+            val session = ProviderScenario().apply {
+                queryAction = { Result.Success(emptyCatalog) }
+                refreshAction = { Result.Success(refreshed.await()) }
+            }
+            val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
+            store.put("models", model)
+            runCurrent()
+
+            val whileLoading = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+            assertEquals(emptyList(), whileLoading.models)
+            assertTrue(whileLoading.reloading)
+
+            refreshed.complete(emptyCatalog)
+            runCurrent()
+
+            val settled = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+            assertEquals(emptyList(), settled.models)
+            assertFalse(settled.reloading)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 }

@@ -39,7 +39,8 @@ import com.zoffl.android.bot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.android.bot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.android.bot.ui.settings.providers.ProvidersUiState
 import com.zoffl.android.bot.ui.settings.providers.ProvidersViewModel
-import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionUiState
+import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionContent
+import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionLoading
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.android.bot.ui.settings.searchengine.DefaultEngineState
 import com.zoffl.android.bot.ui.settings.searchengine.SearchEngineUiState
@@ -261,12 +262,12 @@ class ProviderSettingsViewModelsBranchCoverageTest {
         }
         val vm = ProviderSelectionViewModel(scenario.mock).also { store.put("sel", it) }
         runCurrent()
-        assertEquals(UiText.Literal("Offline"), assertIs<ProviderSelectionUiState.Failed>(vm.state.value).error)
+        assertEquals(UiText.Literal("Offline"), assertIs<ProviderSelectionContent.Failed>(vm.state.value.content).error)
 
         mode = "ok"
         vm.setSearch("")
         runCurrent()
-        val loaded = assertIs<ProviderSelectionUiState.Loaded>(vm.state.value)
+        val loaded = assertIs<ProviderSelectionContent.Loaded>(vm.state.value.content)
         assertEquals(2, loaded.providers.size)
         assertNull(loaded.providers[1].status)
         vm.setSearch("")
@@ -274,17 +275,17 @@ class ProviderSettingsViewModelsBranchCoverageTest {
         mode = "loadedFail"
         vm.setSearch("z")
         runCurrent()
-        val loadedError = assertIs<ProviderSelectionUiState.Loaded>(vm.state.value)
+        val loadedError = assertIs<ProviderSelectionContent.Loaded>(vm.state.value.content)
         assertEquals(UiText.Literal("Search failed z"), loadedError.error)
 
         mode = "hang"
         vm.setSearch("z")
         runCurrent()
-        assertTrue(assertIs<ProviderSelectionUiState.Loaded>(vm.state.value).searching)
+        assertEquals(ProviderSelectionLoading.Searching, assertIs<ProviderSelectionContent.Loaded>(vm.state.value.content).loading)
         mode = "ok"
         vm.setSearch("a")
         runCurrent()
-        assertFalse(assertIs<ProviderSelectionUiState.Loaded>(vm.state.value).searching)
+        assertNull(assertIs<ProviderSelectionContent.Loaded>(vm.state.value.content).loading)
     }
 
     @Test

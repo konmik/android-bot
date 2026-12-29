@@ -48,8 +48,8 @@ class ProviderScenario {
     }
     var refreshAction: suspend () -> Result<ProviderCatalog, String> = {
         when (val source = state.value) {
-            is Readiness.Ready -> Result.Success(source.state.catalog)
-            is Readiness.Partial -> Result.Success((source.state as? ProviderSetupState.NeedsDefault)?.catalog ?: ProviderCatalog())
+            is Readiness.Ready -> Result.Success(source.state.catalog.copy(refreshing = false))
+            is Readiness.Partial -> Result.Success(((source.state as? ProviderSetupState.NeedsDefault)?.catalog ?: ProviderCatalog()).copy(refreshing = false))
             Readiness.Loading, Readiness.NotSetUp -> Result.Success(ProviderCatalog())
         }
     }
@@ -117,7 +117,36 @@ class ProviderScenario {
             queries.add(query)
             queryAction(query)
         }
-        coEvery { refresh() } coAnswers { refreshAction().map { this@ProviderScenario.state.value = providerFixtureState(it) } }
+        coEvery { refresh() } coAnswers {
+            val previous = this@ProviderScenario.state.value
+            val currentCatalog = when (previous) {
+                is Readiness.Ready -> previous.state.catalog
+                is Readiness.Partial -> (previous.state as? ProviderSetupState.NeedsDefault)?.catalog
+                Readiness.Loading, Readiness.NotSetUp -> null
+            }
+            if (currentCatalog != null && !currentCatalog.refreshing) {
+                this@ProviderScenario.state.value = providerFixtureState(currentCatalog.copy(refreshing = true))
+            }
+            var completed = false
+            try {
+                refreshAction().map {
+                    completed = true
+                    this@ProviderScenario.state.value = providerFixtureState(it)
+                }
+            } finally {
+                if (!completed && currentCatalog != null) {
+                    val now = this@ProviderScenario.state.value
+                    val nowCatalog = when (now) {
+                        is Readiness.Ready -> now.state.catalog
+                        is Readiness.Partial -> (now.state as? ProviderSetupState.NeedsDefault)?.catalog
+                        Readiness.Loading, Readiness.NotSetUp -> null
+                    }
+                    if (nowCatalog == currentCatalog.copy(refreshing = true)) {
+                        this@ProviderScenario.state.value = providerFixtureState(currentCatalog)
+                    }
+                }
+            }
+        }
         coEvery { setDefault(any()) } coAnswers { saveAction(firstArg()).map { this@ProviderScenario.state.value = providerFixtureState(it) } }
     }
 }

@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.ui.settings.providerselection
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,9 +29,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -47,6 +45,22 @@ import com.zoffl.android.bot.ui.settings.components.SettingsRow
 import com.zoffl.android.bot.ui.settings.components.SettingsSearchField
 import org.koin.compose.viewmodel.koinViewModel
 
+@StringRes
+private fun providerSelectionLoadingLabelRes(content: ProviderSelectionContent): Int = when (content) {
+    ProviderSelectionContent.Loading, is ProviderSelectionContent.Failed -> R.string.common_loading
+    is ProviderSelectionContent.Loaded -> when (content.loading) {
+        ProviderSelectionLoading.Searching -> R.string.provider_selection_searching
+        ProviderSelectionLoading.Refreshing -> R.string.providers_refreshing
+        null -> R.string.provider_selection_searching
+    }
+}
+
+private fun isProviderSelectionLoading(content: ProviderSelectionContent): Boolean = when (content) {
+    ProviderSelectionContent.Loading -> true
+    is ProviderSelectionContent.Loaded -> content.loading != null
+    is ProviderSelectionContent.Failed -> false
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderSelectionScreen(
@@ -55,13 +69,10 @@ fun ProviderSelectionScreen(
     model: ProviderSelectionViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    var search by rememberSaveable { mutableStateOf("") }
-    val initialLoading = state is ProviderSelectionUiState.Loading
-    val loading = when (val current = state) {
-        ProviderSelectionUiState.Loading -> true
-        is ProviderSelectionUiState.Loaded -> current.searching
-        is ProviderSelectionUiState.Failed -> false
-    }
+    val content = state.content
+    val initialLoading = content is ProviderSelectionContent.Loading
+    val loading = isProviderSelectionLoading(content)
+    val loadingLabelRes = providerSelectionLoadingLabelRes(content)
 
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
@@ -78,7 +89,7 @@ fun ProviderSelectionScreen(
                 actions = {
                     TopBarLoadingSlot(
                         loading = loading,
-                        label = stringResource(if (initialLoading) R.string.common_loading else R.string.provider_selection_searching),
+                        label = stringResource(loadingLabelRes),
                         reservedLabel = stringResource(R.string.provider_selection_searching),
                         testTag = if (initialLoading) "loading-layer" else "content-reload-progress",
                     )
@@ -92,15 +103,12 @@ fun ProviderSelectionScreen(
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp).padding(top = 16.dp)) {
             SettingsSearchField(
-                value = search,
-                onValueChange = { value ->
-                    search = value
-                    model.setSearch(value)
-                },
+                value = state.search,
+                onValueChange = model::setSearch,
                 label = stringResource(R.string.provider_selection_search_label),
             )
             ProviderSelectionBody(
-                state = state,
+                content = content,
                 onNavigate = onNavigate,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
@@ -110,29 +118,29 @@ fun ProviderSelectionScreen(
 
 @Composable
 private fun ProviderSelectionBody(
-    state: ProviderSelectionUiState,
+    content: ProviderSelectionContent,
     onNavigate: (ProviderRoute) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    when (state) {
-        ProviderSelectionUiState.Loading -> Unit
-        is ProviderSelectionUiState.Failed -> {
-            Text(state.error.asString(), color = MaterialTheme.colorScheme.error)
+    when (content) {
+        ProviderSelectionContent.Loading -> Unit
+        is ProviderSelectionContent.Failed -> {
+            Text(content.error.asString(), color = MaterialTheme.colorScheme.error)
         }
-        is ProviderSelectionUiState.Loaded -> ProviderSelectionLoadedBody(state, onNavigate, modifier)
+        is ProviderSelectionContent.Loaded -> ProviderSelectionLoadedBody(content, onNavigate, modifier)
     }
 }
 
 @Composable
 private fun ProviderSelectionLoadedBody(
-    state: ProviderSelectionUiState.Loaded,
+    content: ProviderSelectionContent.Loaded,
     onNavigate: (ProviderRoute) -> Unit,
     modifier: Modifier,
 ) {
-    state.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+    content.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
     ProviderSelectionList(
-        providers = state.providers,
-        searching = state.searching,
+        providers = content.providers,
+        loading = content.loading != null,
         onNavigate = onNavigate,
         modifier = modifier.padding(top = 8.dp),
     )
@@ -141,7 +149,7 @@ private fun ProviderSelectionLoadedBody(
 @Composable
 private fun ProviderSelectionList(
     providers: List<ProviderSelectionRow>,
-    searching: Boolean,
+    loading: Boolean,
     onNavigate: (ProviderRoute) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -156,7 +164,7 @@ private fun ProviderSelectionList(
             SettingsRow(
                 provider.name,
                 provider.status.orEmpty(),
-                enabled = !searching,
+                enabled = !loading,
                 icon = providerIcon,
                 shape = RoundedCornerShape(
                     topStart = if (index == 0) 20.dp else 4.dp,
@@ -167,7 +175,7 @@ private fun ProviderSelectionList(
                 onClick = { onNavigate(ProviderRoute.Editor(provider.id)) },
             )
         }
-        if (providers.isEmpty() && !searching) {
+        if (providers.isEmpty() && !loading) {
             item {
                 Text(
                     stringResource(R.string.provider_selection_empty),

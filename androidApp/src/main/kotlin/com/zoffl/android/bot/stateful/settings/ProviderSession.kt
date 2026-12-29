@@ -62,6 +62,9 @@ fun ProviderState.setupError(): UiText? =
 fun ProviderState.canonicalCatalog(): ProviderCatalog? =
     catalog()?.copy(refreshing = false, refreshError = null, modelEffort = null, connectedDraftId = null)
 
+fun ProviderState.isCatalogRefreshing(): Boolean =
+    catalog()?.refreshing == true
+
 fun ProviderCatalog.configuredDefaultModel(): ModelRef? = defaultModel?.takeIf { model ->
     providers.any { it.id == model.provider && it.configured }
 }

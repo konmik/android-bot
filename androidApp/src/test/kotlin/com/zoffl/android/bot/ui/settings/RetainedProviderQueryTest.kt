@@ -21,8 +21,9 @@ import com.zoffl.android.bot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.android.bot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.android.bot.ui.settings.providers.ProvidersUiState
 import com.zoffl.android.bot.ui.settings.providers.ProvidersViewModel
+import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionContent
+import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionLoading
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionRow
-import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionUiState
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import kotlinx.coroutines.CompletableDeferred
@@ -66,21 +67,21 @@ class RetainedProviderQueryTest {
             store.put("providers", providers)
             runCurrent()
             assertEquals(UiText.Resource(R.string.default_model_error_load), assertIs<DefaultModelUiState.Failed>(models.state.value).error)
-            assertEquals(UiText.Resource(R.string.provider_selection_error_load), assertIs<ProviderSelectionUiState.Failed>(providers.state.value).error)
+            assertEquals(UiText.Resource(R.string.provider_selection_error_load), assertIs<ProviderSelectionContent.Failed>(providers.state.value.content).error)
 
             failure = IllegalStateException("Catalogue unavailable")
             models.setSearch("next")
             providers.setSearch("account")
             runCurrent()
             assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<DefaultModelUiState.Failed>(models.state.value).error)
-            assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<ProviderSelectionUiState.Failed>(providers.state.value).error)
+            assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<ProviderSelectionContent.Failed>(providers.state.value.content).error)
 
             failure = null
             models.setSearch("")
             providers.setSearch("")
             runCurrent()
             val loadedModels = assertIs<DefaultModelUiState.Loaded>(models.state.value)
-            val loadedProviders = assertIs<ProviderSelectionUiState.Loaded>(providers.state.value)
+            val loadedProviders = assertIs<ProviderSelectionContent.Loaded>(providers.state.value.content)
             assertEquals(emptyList<DefaultModelChoice>(), loadedModels.models)
             assertEquals(listOf(ProviderSelectionRow("test", "Test", null)), loadedProviders.providers)
             assertNull(loadedModels.error)
@@ -166,11 +167,11 @@ class RetainedProviderQueryTest {
             store.put("picker", model)
             runCurrent()
             assertEquals(listOf(ProviderQuery()), session.queries)
-            assertEquals(listOf(ProviderSelectionRow("test", "Test", null)), assertIs<ProviderSelectionUiState.Loaded>(model.state.value).providers)
+            assertEquals(listOf(ProviderSelectionRow("test", "Test", null)), assertIs<ProviderSelectionContent.Loaded>(model.state.value.content).providers)
             model.setSearch("account")
             runCurrent()
             assertEquals(listOf(ProviderQuery(), ProviderQuery(providerSearch = "account")), session.queries)
-            assertEquals(listOf(ProviderSelectionRow("test", "Test", null)), assertIs<ProviderSelectionUiState.Loaded>(model.state.value).providers)
+            assertEquals(listOf(ProviderSelectionRow("test", "Test", null)), assertIs<ProviderSelectionContent.Loaded>(model.state.value.content).providers)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -209,8 +210,9 @@ class RetainedProviderQueryTest {
             val session = ProviderScenario().apply {
                 state.value = providerFixtureState(ProviderCatalog(scope = "all", hasScopes = true))
                 queryAction = {
-                    if (requests++ == 0) withContext(NonCancellable) { old.await() }
-                    else Result.Success(next.await())
+                    if (requests++ == 0) {
+                        try { awaitCancellation() } finally { withContext(NonCancellable) { old.await() } }
+                    } else Result.Success(next.await())
                 }
             }
             val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
@@ -248,7 +250,7 @@ class RetainedProviderQueryTest {
                 state.value = providerFixtureState(ProviderCatalog(scope = "all", hasScopes = true))
                 queryAction = { query ->
                     when (query.modelSearch) {
-                        "old" -> withContext(NonCancellable) { Result.Success(old.await()) }
+                        "old" -> try { awaitCancellation() } finally { withContext(NonCancellable) { old.await() } }
                         "new" -> Result.Success(next.await())
                         else -> Result.Success(ProviderCatalog(scope = "all", hasScopes = true))
                     }
@@ -256,23 +258,28 @@ class RetainedProviderQueryTest {
             }
             val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
             store.put("models", model)
-            runCurrent()
-            session.queries.clear()
-            model.setSearch("old")
-            runCurrent()
-            model.setSearch("new")
-            runCurrent()
-            assertEquals(2, session.queries.size)
-            old.complete(ProviderCatalog(scope = "stale", hasScopes = true))
-            runCurrent()
-            val pendingNew = assertIs<DefaultModelUiState.Loaded>(model.state.value)
-            assertEquals(DefaultModelScope.All, pendingNew.scope)
-            assertTrue(pendingNew.reloading)
-            next.complete(ProviderCatalog(scope = "scoped", hasScopes = true))
-            runCurrent()
-            val settled = assertIs<DefaultModelUiState.Loaded>(model.state.value)
-            assertEquals(DefaultModelScope.Scoped, settled.scope)
-            assertFalse(settled.reloading)
+            try {
+                runCurrent()
+                session.queries.clear()
+                model.setSearch("old")
+                runCurrent()
+                model.setSearch("new")
+                runCurrent()
+                assertEquals(2, session.queries.size)
+                old.complete(ProviderCatalog(scope = "stale", hasScopes = true))
+                runCurrent()
+                val pendingNew = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+                assertEquals(DefaultModelScope.All, pendingNew.scope)
+                assertTrue(pendingNew.reloading)
+                next.complete(ProviderCatalog(scope = "scoped", hasScopes = true))
+                runCurrent()
+                val settled = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+                assertEquals(DefaultModelScope.Scoped, settled.scope)
+                assertFalse(settled.reloading)
+            } finally {
+                old.complete(ProviderCatalog(scope = "stale", hasScopes = true))
+                next.complete(ProviderCatalog(scope = "scoped", hasScopes = true))
+            }
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -325,7 +332,7 @@ class RetainedProviderQueryTest {
             val session = ProviderScenario().apply {
                 queryAction = { query ->
                     when (query.providerSearch) {
-                        "old" -> withContext(NonCancellable) { old.await() }
+                        "old" -> try { awaitCancellation() } finally { withContext(NonCancellable) { old.await() } }
                         "current" -> next.await()
                         else -> Result.Success(ProviderCatalog())
                     }
@@ -333,23 +340,57 @@ class RetainedProviderQueryTest {
             }
             val model = fixtureProviderSelection(session.mock)
             store.put("screen", model)
+            try {
+                runCurrent()
+                model.setSearch("old")
+                runCurrent()
+                model.setSearch("current")
+                runCurrent()
+                old.complete(Result.Failure("Old request failed"))
+                runCurrent()
+                val inFlight = assertIs<ProviderSelectionContent.Loaded>(model.state.value.content)
+                assertEquals(ProviderSelectionLoading.Searching, inFlight.loading)
+                assertNull(inFlight.error)
+                val current = ProviderCatalog(providers = listOf(provider), providerMatches = listOf("test"))
+                next.complete(Result.Success(current))
+                runCurrent()
+                val loaded = assertIs<ProviderSelectionContent.Loaded>(model.state.value.content)
+                assertEquals(listOf(ProviderSelectionRow("test", "Test", null)), loaded.providers)
+                assertNull(loaded.loading)
+                assertNull(loaded.error)
+            } finally {
+                old.complete(Result.Failure("Old request failed"))
+                next.complete(Result.Success(ProviderCatalog()))
+            }
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun providerSelectionTracksRefreshingFromProviderState() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val session = ProviderScenario().apply {
+                state.value = providerFixtureState(ProviderCatalog(refreshing = true))
+                queryAction = { Result.Success(ProviderCatalog()) }
+            }
+            val model = fixtureProviderSelection(session.mock)
+            store.put("screen", model)
             runCurrent()
-            model.setSearch("old")
+            val refreshing = assertIs<ProviderSelectionContent.Loaded>(model.state.value.content)
+            assertEquals(ProviderSelectionLoading.Refreshing, refreshing.loading)
+
+            session.state.value = providerFixtureState(ProviderCatalog(refreshing = false))
             runCurrent()
-            model.setSearch("current")
+            val settled = assertIs<ProviderSelectionContent.Loaded>(model.state.value.content)
+            assertNull(settled.loading)
+
+            session.state.value = Readiness.NotSetUp
             runCurrent()
-            old.complete(Result.Failure("Old request failed"))
-            runCurrent()
-            val inFlight = assertIs<ProviderSelectionUiState.Loaded>(model.state.value)
-            assertTrue(inFlight.searching)
-            assertNull(inFlight.error)
-            val current = ProviderCatalog(providers = listOf(provider), providerMatches = listOf("test"))
-            next.complete(Result.Success(current))
-            runCurrent()
-            val loaded = assertIs<ProviderSelectionUiState.Loaded>(model.state.value)
-            assertEquals(listOf(ProviderSelectionRow("test", "Test", null)), loaded.providers)
-            assertFalse(loaded.searching)
-            assertNull(loaded.error)
+            assertEquals(
+                UiText.Resource(R.string.provider_selection_error_load),
+                assertIs<ProviderSelectionContent.Failed>(model.state.value.content).error,
+            )
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

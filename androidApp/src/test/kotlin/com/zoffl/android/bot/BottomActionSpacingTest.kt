@@ -55,6 +55,7 @@ import com.zoffl.android.bot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderKeyPrompt
 import com.zoffl.android.bot.ui.settings.providereditor.ProviderMethodOption
+import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionContent
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionRow
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionScreen
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionUiState
@@ -157,7 +158,7 @@ class BottomActionSpacingTest {
     @Test
     fun providerSelectionListDrawsBehindNavigationControls() {
         val rows = (1..20).map { ProviderSelectionRow("p$it", "Provider $it", null) }
-        val source = MutableStateFlow<ProviderSelectionUiState>(ProviderSelectionUiState.Loaded(rows, false, null))
+        val source = MutableStateFlow(ProviderSelectionUiState(content = ProviderSelectionContent.Loaded(rows, null, null)))
         val model = mockk<ProviderSelectionViewModel>(relaxed = true) { every { state } returns source }
         open { ProviderSelectionScreen({}, {}, model) }
         assertScrollViewportReachesBottomAndClearsLastItem("Provider 20")

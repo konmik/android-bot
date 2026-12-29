@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.zoffl.android.bot.stateful.chat.ChatState
@@ -205,17 +206,17 @@ class ModelSetupTest {
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Preparing provider settings...").assertIsDisplayed()
+        compose.onNodeWithTag("loading-layer").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Preparing provider settings...").assertIsDisplayed()
+        compose.onNodeWithTag("loading-layer").assertIsDisplayed()
         compose.runOnIdle { startup.complete(initial) }
         compose.onNodeWithText("Test model").assertIsDisplayed()
         repeat(3) {
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("Providers and models").performClick()
             compose.onNodeWithText("Test model").assertIsDisplayed()
-            compose.onNodeWithText("Preparing provider settings...").assertDoesNotExist()
+            compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         }
         compose.runOnIdle { assertEquals(1, loads) }
     }

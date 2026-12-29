@@ -50,7 +50,7 @@ fun ProvidersScreen(
 
     SettingsPage(SettingsDestination.Providers(), loading = state is ProvidersUiState.Loading) {
         when (val current = state) {
-            ProvidersUiState.Loading -> Text(stringResource(R.string.providers_preparing))
+            ProvidersUiState.Loading -> Unit
             is ProvidersUiState.Failed -> Text(current.error.asString())
             is ProvidersUiState.Loaded -> ProvidersLoadedContent(
                 loaded = current,
@@ -94,7 +94,9 @@ private fun ProvidersLoadedContent(
         loading = loaded.refreshing,
         loadingLabel = stringResource(R.string.providers_refreshing),
     ) {
-        if (loaded.configuredProviders.isEmpty()) SettingsRow(stringResource(R.string.providers_none_configured))
+        if (loaded.configuredProviders.isEmpty() && !loaded.refreshing) {
+            SettingsRow(stringResource(R.string.providers_none_configured))
+        }
         loaded.configuredProviders.forEach { provider ->
             SettingsRow(
                 provider.name,

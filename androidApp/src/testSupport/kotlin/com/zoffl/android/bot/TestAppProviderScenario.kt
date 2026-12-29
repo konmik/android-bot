@@ -107,16 +107,22 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
         }
     }
     private var working = false
+    private var refreshing = false
+    private var rawState = dependencies.service.providers.value
     private var providerDraft: Pair<String, ProviderCatalog>? = null
     private var pendingLoad: Deferred<Result<Unit, String>>? = null
     init { scope.launch { dependencies.service.providers.collect { value -> publishState(value) } } }
 
+    private fun applyRefreshFlag(catalog: ProviderCatalog): ProviderCatalog =
+        if (refreshing && !catalog.refreshing) catalog.copy(refreshing = true) else catalog
+
     private fun publishState(value: ProviderState) {
+        rawState = value
         state.value = when (value) {
-            is Readiness.Ready -> Readiness.Ready(value.state.copy(working = working))
+            is Readiness.Ready -> Readiness.Ready(value.state.copy(catalog = applyRefreshFlag(value.state.catalog), working = working))
             is Readiness.Partial -> Readiness.Partial(
                 when (val partial = value.state) {
-                    is ProviderSetupState.NeedsDefault -> partial.copy(working = working)
+                    is ProviderSetupState.NeedsDefault -> partial.copy(catalog = applyRefreshFlag(partial.catalog), working = working)
                     is ProviderSetupState.Failed -> partial.copy(working = working)
                 },
             )
@@ -125,7 +131,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
         }
     }
 
-    private fun catalog(): ProviderCatalog? = when (val current = state.value) {
+    private fun catalog(): ProviderCatalog? = when (val current = rawState) {
         is Readiness.Ready -> current.state.catalog
         is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog
         Readiness.Loading, Readiness.NotSetUp -> null
@@ -133,7 +139,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
 
     private suspend fun operation(publish: Boolean = true, action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
         working = true
-        publishState(state.value)
+        publishState(rawState)
         try {
             val result = action()
             currentCoroutineContext().ensureActive()
@@ -144,7 +150,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
             return result
         } finally {
             working = false
-            publishState(state.value)
+            publishState(rawState)
         }
     }
 
@@ -170,9 +176,18 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
     private suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
         operation(publish = false) { dependencies.actions.query?.invoke(query) ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load() }
 
-    private suspend fun refresh(): Result<Unit, String> = operation {
-        dependencies.actions.refresh?.invoke() ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load()
-    }.map { Unit }
+    private suspend fun refresh(): Result<Unit, String> {
+        refreshing = true
+        publishState(rawState)
+        return try {
+            operation {
+                dependencies.actions.refresh?.invoke() ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load()
+            }.map { Unit }
+        } finally {
+            refreshing = false
+            publishState(rawState)
+        }
+    }
 
     private suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
 

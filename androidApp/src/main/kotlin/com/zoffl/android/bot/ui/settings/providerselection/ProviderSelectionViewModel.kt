@@ -5,24 +5,32 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.ProviderQuery
+import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
+import com.zoffl.android.bot.stateful.settings.ProviderState
 import com.zoffl.android.bot.stateful.settings.canonicalCatalog
+import com.zoffl.android.bot.stateful.settings.isCatalogRefreshing
+import com.zoffl.android.bot.util.LatestJobRunner
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.fold
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 data class ProviderSelectionRow(
@@ -31,21 +39,33 @@ data class ProviderSelectionRow(
     val status: String?,
 )
 
-sealed interface ProviderSelectionUiState {
-    data object Loading : ProviderSelectionUiState
+enum class ProviderSelectionLoading {
+    Searching,
+    Refreshing,
+}
+
+sealed interface ProviderSelectionContent {
+    data object Loading : ProviderSelectionContent
     data class Loaded(
         val providers: List<ProviderSelectionRow>,
-        val searching: Boolean = false,
+        val loading: ProviderSelectionLoading? = null,
         val error: UiText? = null,
-    ) : ProviderSelectionUiState
-    data class Failed(val error: UiText) : ProviderSelectionUiState
+    ) : ProviderSelectionContent
+    data class Failed(val error: UiText) : ProviderSelectionContent
 }
+
+data class ProviderSelectionUiState(
+    val search: String = "",
+    val content: ProviderSelectionContent = ProviderSelectionContent.Loading,
+)
 
 private data class SelectionInternals(
     val search: String = "",
     val generation: Long = 1L,
-    val canonicalCatalog: ProviderCatalog? = null,
-    val ui: ProviderSelectionUiState = ProviderSelectionUiState.Loading,
+    val rows: List<ProviderSelectionRow>? = null,
+    val queryCanonical: ProviderCatalog? = null,
+    val searching: Boolean = true,
+    val error: UiText? = null,
 )
 
 private fun matchingProviderRows(catalog: ProviderCatalog): List<ProviderSelectionRow> =
@@ -60,101 +80,127 @@ private fun matchingProviderRows(catalog: ProviderCatalog): List<ProviderSelecti
             )
         }
 
-private fun hasQueryError(ui: ProviderSelectionUiState): Boolean = when (ui) {
-    ProviderSelectionUiState.Loading -> false
-    is ProviderSelectionUiState.Loaded -> ui.error != null
-    is ProviderSelectionUiState.Failed -> true
+private fun resolveSelectionLoading(
+    searching: Boolean,
+    refreshing: Boolean,
+): ProviderSelectionLoading? = when {
+    searching -> ProviderSelectionLoading.Searching
+    refreshing -> ProviderSelectionLoading.Refreshing
+    else -> null
 }
 
-private fun beginSearchState(existing: ProviderSelectionUiState): ProviderSelectionUiState = when (existing) {
-    ProviderSelectionUiState.Loading, is ProviderSelectionUiState.Failed -> ProviderSelectionUiState.Loading
-    is ProviderSelectionUiState.Loaded -> existing.copy(searching = true, error = null)
+private fun projectSelectionContent(
+    internals: SelectionInternals,
+    providerState: ProviderState,
+): ProviderSelectionContent {
+    if (providerState is Readiness.NotSetUp) {
+        return ProviderSelectionContent.Failed(UiText.Resource(R.string.provider_selection_error_load))
+    }
+    val rows = internals.rows
+    return if (rows != null) projectLoadedSelection(rows, internals, providerState) else projectUnloadedSelection(internals)
 }
+
+private fun projectLoadedSelection(
+    rows: List<ProviderSelectionRow>,
+    internals: SelectionInternals,
+    providerState: ProviderState,
+): ProviderSelectionContent.Loaded {
+    val searching = internals.searching || internals.queryCanonical != providerState.canonicalCatalog()
+    val loading = resolveSelectionLoading(searching, providerState.isCatalogRefreshing())
+    return ProviderSelectionContent.Loaded(providers = rows, loading = loading, error = internals.error)
+}
+
+private fun projectUnloadedSelection(internals: SelectionInternals): ProviderSelectionContent {
+    val error = internals.error
+    return if (error != null) ProviderSelectionContent.Failed(error) else ProviderSelectionContent.Loading
+}
+
+private fun projectSelectionState(
+    internals: SelectionInternals,
+    providerState: ProviderState,
+): ProviderSelectionUiState = ProviderSelectionUiState(
+    search = internals.search,
+    content = projectSelectionContent(internals, providerState),
+)
 
 private fun applySearchResult(
     current: SelectionInternals,
     requestGeneration: Long,
+    canonical: ProviderCatalog?,
     result: Result<ProviderCatalog, UiText>,
 ): SelectionInternals {
     if (current.generation != requestGeneration) return current
-    val nextUi = when (result) {
-        is Result.Success -> ProviderSelectionUiState.Loaded(providers = matchingProviderRows(result.value))
-        is Result.Failure -> searchFailureState(current.ui, result.error)
+    return when (result) {
+        is Result.Success -> current.copy(
+            rows = matchingProviderRows(result.value),
+            queryCanonical = canonical,
+            searching = false,
+            error = null,
+        )
+        is Result.Failure -> current.copy(searching = false, error = result.error)
     }
-    return current.copy(ui = nextUi)
 }
 
-private fun searchFailureState(existing: ProviderSelectionUiState, error: UiText): ProviderSelectionUiState = when (existing) {
-    is ProviderSelectionUiState.Loaded -> existing.copy(searching = false, error = error)
-    ProviderSelectionUiState.Loading, is ProviderSelectionUiState.Failed -> ProviderSelectionUiState.Failed(error)
-}
+private fun clearSearching(current: SelectionInternals, requestGeneration: Long): SelectionInternals =
+    if (current.generation == requestGeneration) stopSearching(current) else current
 
-private fun clearSearching(current: SelectionInternals, requestGeneration: Long): SelectionInternals {
-    if (current.generation != requestGeneration) return current
-    return current.copy(ui = stopLoadedSearching(current.ui))
-}
+private fun stopSearching(current: SelectionInternals): SelectionInternals =
+    if (current.searching) current.copy(searching = false) else current
 
-private fun stopLoadedSearching(ui: ProviderSelectionUiState): ProviderSelectionUiState =
-    if (ui is ProviderSelectionUiState.Loaded) clearLoadedSearching(ui) else ui
+private fun shouldRunSearch(current: SelectionInternals, search: String): Boolean =
+    current.search != search || current.error != null
 
-private fun clearLoadedSearching(ui: ProviderSelectionUiState.Loaded): ProviderSelectionUiState.Loaded =
-    if (ui.searching) ui.copy(searching = false) else ui
+private fun beginSearch(current: SelectionInternals, search: String): SelectionInternals =
+    if (!shouldRunSearch(current, search)) current
+    else current.copy(
+        search = search,
+        generation = current.generation + 1L,
+        searching = true,
+        error = null,
+    )
 
 class ProviderSelectionViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    private val internals = MutableStateFlow(
-        SelectionInternals(canonicalCatalog = session.state.value.canonicalCatalog()),
-    )
-    val state: StateFlow<ProviderSelectionUiState> = internals
-        .map { it.ui }
+    private val internals = MutableStateFlow(SelectionInternals())
+    private val queryRunner = LatestJobRunner(viewModelScope)
+    val state: StateFlow<ProviderSelectionUiState> = combine(internals, session.state, ::projectSelectionState)
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, internals.value.ui)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, projectSelectionState(internals.value, session.state.value))
 
     init {
+        launchQuery(internals.value.generation, internals.value.search, session.state.value.canonicalCatalog())
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.state
                 .map { it.canonicalCatalog() }
                 .distinctUntilChanged()
-                .collect { nextCatalog ->
-                    internals.update { current ->
-                        if (current.canonicalCatalog == nextCatalog) current
-                        else current.copy(
-                            canonicalCatalog = nextCatalog,
-                            generation = current.generation + 1L,
-                            ui = beginSearchState(current.ui),
-                        )
+                .drop(1)
+                .collect { nextCanonical ->
+                    val updated = internals.updateAndGet { current ->
+                        current.copy(generation = current.generation + 1L, searching = true, error = null)
                     }
-                }
-        }
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var activeJob: Job? = null
-            internals
-                .map { it.generation to it.search }
-                .distinctUntilChanged()
-                .collect { (requestGeneration, search) ->
-                    activeJob?.cancel()
-                    activeJob = launch {
-                        var settled = false
-                        try {
-                            val result = executeQuery(search)
-                            currentCoroutineContext().ensureActive()
-                            settled = true
-                            internals.update { current -> applySearchResult(current, requestGeneration, result) }
-                        } finally {
-                            if (!settled) internals.update { current -> clearSearching(current, requestGeneration) }
-                        }
-                    }
+                    launchQuery(updated.generation, updated.search, nextCanonical)
                 }
         }
     }
 
     fun setSearch(search: String) {
-        internals.update { current ->
-            if (current.search == search && !hasQueryError(current.ui)) current
-            else current.copy(
-                search = search,
-                generation = current.generation + 1L,
-                ui = beginSearchState(current.ui),
-            )
+        val previous = internals.getAndUpdate { current -> beginSearch(current, search) }
+        if (shouldRunSearch(previous, search)) {
+            launchQuery(previous.generation + 1L, search, session.state.value.canonicalCatalog())
+        }
+    }
+
+    private fun launchQuery(generation: Long, search: String, canonical: ProviderCatalog?) {
+        queryRunner.launch {
+            try {
+                val result = executeQuery(search)
+                currentCoroutineContext().ensureActive()
+                if (result is Result.Failure || session.state.value !is Readiness.NotSetUp) {
+                    internals.update { current -> applySearchResult(current, generation, canonical, result) }
+                }
+            } catch (cancelled: CancellationException) {
+                internals.update { current -> clearSearching(current, generation) }
+                throw cancelled
+            }
         }
     }
 

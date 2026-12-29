@@ -191,7 +191,7 @@ class ProviderSessionCoordinator(
     }
 
     suspend fun getCatalog(): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.getCatalog(ctx) }
-    suspend fun refreshCatalog(): Result<ProviderCatalog, String> = withRequestTracking {
+    suspend fun refreshCatalog(): Result<ProviderCatalog, String> = withRequestTracking(refreshing = true) {
         operations.withLock { runRefreshCatalogLocked() }
     }
     suspend fun setDefault(model: ModelRef): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.setDefault(ctx, model) }
@@ -449,18 +449,30 @@ class ProviderSessionCoordinator(
         )
     }.activeOwner
 
-    private suspend fun <T> withRequestTracking(block: suspend () -> Result<T, String>): Result<T, String> {
+    private suspend fun <T> withRequestTracking(
+        refreshing: Boolean = false,
+        block: suspend () -> Result<T, String>,
+    ): Result<T, String> {
         currentCoroutineContext().ensureActive()
         val requestId = UUID.randomUUID().toString()
         val accepted = internals.updateAndGet { current ->
             if (!current.available) current
-            else current.copy(inFlightRequests = current.inFlightRequests + requestId, activityRevision = current.activityRevision + 1)
+            else current.copy(
+                inFlightRequests = current.inFlightRequests + requestId,
+                inFlightRefreshes = if (refreshing) current.inFlightRefreshes + (requestId to current.catalogVersion) else current.inFlightRefreshes,
+                activityRevision = current.activityRevision + 1,
+            )
         }
         if (requestId !in accepted.inFlightRequests) return Result.Failure("Provider settings are closed.")
         return try {
             block()
         } finally {
-            internals.update { it.copy(inFlightRequests = it.inFlightRequests - requestId) }
+            internals.update {
+                it.copy(
+                    inFlightRequests = it.inFlightRequests - requestId,
+                    inFlightRefreshes = if (refreshing) it.inFlightRefreshes - requestId else it.inFlightRefreshes,
+                )
+            }
         }
     }
 }

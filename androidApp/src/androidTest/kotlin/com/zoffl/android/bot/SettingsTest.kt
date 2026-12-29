@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -73,14 +74,14 @@ class SettingsTest {
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("Not configured").assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Preparing provider settings...").assertIsDisplayed()
+        compose.onNodeWithTag("loading-layer").assertIsDisplayed()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.onNodeWithText("Add provider").assertDoesNotExist()
         compose.onNodeWithText("Choose model").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.runOnIdle { providers.complete(Result.Failure("Pi settings could not be read.")) }
         compose.onNodeWithText("Pi settings could not be read.").assertIsDisplayed()
-        compose.onNodeWithText("Preparing provider settings...").assertDoesNotExist()
+        compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
