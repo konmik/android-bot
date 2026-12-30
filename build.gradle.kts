@@ -5,6 +5,7 @@ plugins {
     // this is necessary to avoid the plugins to be loaded multiple times
     // in each subproject's classloader
     alias(libs.plugins.androidApplication) apply false
+    alias(libs.plugins.androidLibrary) apply false
     alias(libs.plugins.androidAssetPack) apply false
     alias(libs.plugins.composeCompiler) apply false
     alias(libs.plugins.kotlinSerialization) apply false
@@ -29,7 +30,9 @@ subprojects {
 }
 
 gradle.projectsEvaluated {
-    subprojects.filter { it.pluginManager.hasPlugin("com.android.application") }.forEach { module ->
+    subprojects.filter {
+        it.pluginManager.hasPlugin("com.android.application") || it.pluginManager.hasPlugin("com.android.library")
+    }.forEach { module ->
         module.tasks.withType<Test>().configureEach {
             jvmArgs("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=3")
             classpath = classpath.filter { it.extension == "jar" } + classpath.filter { it.extension != "jar" }
@@ -55,7 +58,7 @@ val checkRuntimeTests = tasks.register<Exec>("checkRuntimeTests") {
 tasks.register("testLocal") {
     group = "verification"
     description = "Runs local unit and runtime tests."
-    dependsOn(":androidApp:testDebugUnitTest", ":coverageCompatibility:test")
+    dependsOn(":shared:testDebugUnitTest", ":privilegedProcess:testDebugUnitTest", ":androidApp:testDebugUnitTest", ":coverageCompatibility:test")
     dependsOn(checkRuntimeTests, ":checkStrategyTests")
 }
 

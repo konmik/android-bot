@@ -1,37 +1,75 @@
 package com.zoffl.android.bot.schedule
 
+import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
-import com.zoffl.android.bot.util.appJson
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.result.assertFailure
-import org.junit.Assert.assertTrue
-import org.junit.runner.RunWith
-import android.app.Application
-import org.robolectric.annotation.Config
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.LooperMode
-import org.junit.Test
+import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.DeviceError
-import com.zoffl.android.bot.gateway.device.HiddenIntents
+import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.schedule.TaskAction
+import com.zoffl.android.bot.result.assertFailure
+import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.util.Result
+import com.zoffl.android.bot.util.appJson
+import io.mockk.every
+import io.mockk.mockkClass
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+@Config(application = Application::class, sdk = [34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class IntentArgumentsTest {
-    private fun parseIntent(args: JsonObject): Result<Intent, DeviceError> {
+    private var capturedIntent: Intent? = null
+
+    @Before
+    fun mockTaskService() {
+        capturedIntent = null
+        val managerType = Class.forName("android.app.IActivityTaskManager")
+        val service = mockkClass(managerType.kotlin)
+        for (method in managerType.methods.filter { it.name in setOf("getTasks", "startActivityAsUser") }) {
+            every { method.invoke(service, *method.parameterTypes.map { any(it.kotlin) }.toTypedArray()) } answers {
+                when (method.name) {
+                    "getTasks" -> emptyList<Any>()
+                    "startActivityAsUser" -> {
+                        capturedIntent = invocation.args[3] as Intent
+                        0
+                    }
+                    else -> null
+                }
+            }
+        }
+        val holder = Class.forName("android.app.ActivityTaskManager")
+        mockkStatic(holder.kotlin)
+        every { holder.getMethod("getService").invoke(null) } returns service
+    }
+
+    @After
+    fun releaseTaskServiceMock() {
+        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+    }
+
+    private fun parseIntent(args: JsonObject): Result<Intent, DeviceError> = runBlocking {
         val raw = buildJsonObject {
             put("id", "req"); put("owner", "owner"); put("command", "schedule")
             put("args", buildJsonObject {
@@ -39,19 +77,25 @@ class IntentArgumentsTest {
                 put("action", buildJsonObject { put("type", "intent"); put("intent", args) })
             })
         }.toString()
-        return when (val decoded = decodeDeviceRequest(raw)) {
+        when (val decoded = decodeDeviceRequest(raw)) {
             is Result.Failure -> Result.Failure(decoded.error.error)
             is Result.Success -> {
                 when (val parsed = (decoded.value.operation as IncomingDeviceOperation.ScheduleAdd).parsed) {
                     is Result.Failure -> Result.Failure(parsed.error)
                     is Result.Success -> {
                         val action = parsed.value.action as TaskAction.AndroidIntent
-                        HiddenIntents.build(RuntimeEnvironment.getApplication(), action.intent)
+                        val tasks = HiddenTasks(RuntimeEnvironment.getApplication(), mockDispatchers(Dispatchers.Unconfined))
+                        capturedIntent = null
+                        when (val started = tasks.startActivity(action.intent, 0)) {
+                            is Result.Failure -> started
+                            is Result.Success -> Result.Success(checkNotNull(capturedIntent))
+                        }
                     }
                 }
             }
         }
     }
+
     @Test
     fun emptySpecificationCreatesViewIntent() {
         val intent = parseIntent(JsonObject(emptyMap())).assertSuccess()

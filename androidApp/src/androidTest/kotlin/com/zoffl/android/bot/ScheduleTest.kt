@@ -13,7 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.gateway.device.ControlStep
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
-import com.zoffl.android.bot.gateway.device.HiddenIntents
+import com.zoffl.android.bot.gateway.device.IntentExtraValue
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
@@ -292,12 +292,11 @@ class ScheduleTest {
         ).toString()
         val op = decodeDeviceRequest(wire).assertSuccess().operation as IncomingDeviceOperation.Control
         val spec = (op.step as ControlStep.LaunchIntent).spec
-        val intent = HiddenIntents.build(app, spec).assertSuccess()
-        assertEquals(42, intent.getIntExtra("small", -1))
-        assertEquals(5000000000L, intent.getLongExtra("large", -1))
-        assertEquals("hello", intent.getStringExtra("text"))
-        assertTrue(intent.getBooleanExtra("flag", false))
-        assertEquals(1.5, intent.getDoubleExtra("fraction", -1.0), 0.0)
+        assertEquals(IntentExtraValue.IntValue(42), spec.extras["small"])
+        assertEquals(IntentExtraValue.LongValue(5000000000L), spec.extras["large"])
+        assertEquals(IntentExtraValue.Text("hello"), spec.extras["text"])
+        assertEquals(IntentExtraValue.Flag(true), spec.extras["flag"])
+        assertEquals(IntentExtraValue.DoubleValue(1.5), spec.extras["fraction"])
     }
 
     private fun shell(command: String): String = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)

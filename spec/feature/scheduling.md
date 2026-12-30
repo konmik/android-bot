@@ -26,7 +26,8 @@ After existing work and history loading finish, the turn clears the conversation
 Dispatch retries do not clear it again. The service saves the result and the same session ID.
 For bot execution, the control-bot skill uses the bot's project folder and a prompt to follow its instructions and update its memory.
 Shell commands run through Bash in the bundled PRoot environment with bounded output, a timeout, and process cleanup.
-Scheduled intents only launch activities on the hidden display through the app's local shell helper. After an app-process restart, device control reconnects through Wireless debugging before launching the intent. Android permissions still apply. Broadcast and service intents are rejected.
+Shared schedule models live in `:shared` for both `:androidApp` and `:privilegedProcess`.
+Scheduled intents only launch activities on the hidden display through the detached shell helper (`:privilegedProcess`, running under `app_process`). After an app-process restart, device control reconnects through Wireless debugging before launching the intent. Android permissions still apply. Broadcast and service intents are rejected.
 
 ### Background execution
 

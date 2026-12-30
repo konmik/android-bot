@@ -71,7 +71,6 @@ import com.zoffl.android.bot.ui.settings.home.SettingsHomeViewModel
 import com.zoffl.android.bot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.android.bot.ui.settings.searchengine.SearchEngineViewModel
-import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.map
 import io.mockk.Runs
@@ -90,16 +89,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-
-fun mockDispatchers(
-    io: CoroutineDispatcher = Dispatchers.Unconfined,
-    main: CoroutineDispatcher = io,
-    mainImmediate: CoroutineDispatcher = main,
-): AppDispatchers = mockk {
-    every { this@mockk.io } returns io
-    every { this@mockk.main } returns main
-    every { this@mockk.mainImmediate } returns mainImmediate
-}
 
 fun mockCrashReporter(): CrashReporter = mockk {
     every { record(any(), any()) } returns Result.Success(Unit)

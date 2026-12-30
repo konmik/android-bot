@@ -13,7 +13,7 @@
 *Spec*
 
 - Store the always-on preference in Android debugging settings preferences.
-- Sync the always-on policy to the detached helper on connect and whenever the toggle changes.
-- Expose a loopback reconnect socket from the detached helper authenticated with a random secret stored in app no-backup files.
-- On helper startup or auto-reconnect, attempt reconnecting to the saved helper endpoint before starting a new helper over ADB.
-- Shut down and replace the helper if the installed APK path changed across an app update.
+- Sync the always-on policy to the detached helper (`HiddenAppServer` in `:privilegedProcess`) on connect and whenever the toggle changes.
+- Expose a loopback reconnect socket from the detached helper authenticated through `HelperAuthentication` and `BoundedLine` from `:shared` with a random secret stored in app no-backup files.
+- On helper startup or auto-reconnect, attempt reconnecting to the saved helper endpoint before starting a new helper under `app_process` over ADB.
+- Shut down and replace the helper if the installed APK path changed across an app update so `app_process` runs the `:privilegedProcess` code packaged in `:androidApp`.

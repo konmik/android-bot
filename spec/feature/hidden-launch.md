@@ -7,7 +7,7 @@
 - Later control commands in the conversation target the hidden display.
 - Hidden control supports screenshots, coordinate gestures, focused text entry, editor actions, and Back.
 
-`control.mjs intent` launches an app on the virtual display by default through a detached shell helper started by ADB. Bot and scheduled conversations always use hidden control, while Open Chat can opt into the main screen with `--main-screen` (`hidden: false`). The helper supplies the display automatically. The first launch requests a separate task so Android does not move an existing main-screen activity into the hidden display. Screenshots and actions use the selected task, and failed hidden launches never fall back to the main screen.
+`control.mjs intent` launches an app on the virtual display by default through the detached shell helper (`HiddenAppServer` in `:privilegedProcess`) started by ADB under `app_process`. Bot and scheduled conversations always use hidden control, while Open Chat can opt into the main screen with `--main-screen` (`hidden: false`). The helper supplies the display automatically. The first launch requests a separate task so Android does not move an existing main-screen activity into the hidden display. Screenshots and actions use the selected task, and failed hidden launches never fall back to the main screen.
 
 Hidden actions temporarily focus the virtual display and restore the previous task afterward. Focus restoration does not override a user takeover.
 
@@ -27,7 +27,7 @@ Hidden actions temporarily focus the virtual display and restore the previous ta
 - Bots do not receive an API for display creation, sharing, expiry, or destruction.
 - The skill's app commands manage the display automatically without instructions about sharing in bot prompts.
 
-The native helper owns one reusable display and its idle deadline. The device command bridge releases the lease at turn completion and cancels pending input before handoff. App launch acquires the display internally. A generation check prevents an old idle callback from destroying an acquired display. Display removal destroys its remaining activity content instead of moving it to the physical screen.
+The detached helper in `:privilegedProcess` runs its own Koin setup (`privilegedModule()`) and owns one reusable display and its idle deadline. The device command bridge releases the lease at turn completion and cancels pending input before handoff. App launch acquires the display internally. A generation check prevents an old idle callback from destroying an acquired display. Display removal destroys its remaining activity content instead of moving it to the physical screen.
 
 ### Hidden typing uses ADB without a transparent window
 
@@ -52,7 +52,7 @@ Android exposes the virtual device's tasks in Recents and moves the selected tas
 - Starting the shell helper requires an authorized ADB connection.
 - Hidden control does not require Accessibility access.
 
-Settings opens a separate pairing screen. The bundled ADB client connects to this phone through loopback and starts the helper from the installed APK. Hidden control then uses the authenticated local connection described in [Device control](device-control.md#device-control-survives-network-changes). The ADB identity stays in private storage excluded from backups. Disconnect removes hidden displays without moving their remaining apps to the main screen.
+Settings opens a separate pairing screen. The bundled ADB client connects to this phone through loopback and starts `HiddenAppServer` (packaged from `:privilegedProcess` into the `:androidApp` APK) under `app_process`. Hidden control then uses the authenticated local connection described in [Device control](device-control.md#device-control-survives-network-changes). The ADB identity stays in private storage excluded from backups. Disconnect removes hidden displays without moving their remaining apps to the main screen.
 
 ### Hidden launch works on Android 14.
 

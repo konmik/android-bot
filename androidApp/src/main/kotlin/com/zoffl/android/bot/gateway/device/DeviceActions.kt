@@ -5,23 +5,6 @@ import android.content.Intent
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 
-enum class DisplayPolicy { PhysicalAllowed, VirtualOnly }
-
-sealed interface IntentExtraValue {
-    data object NullValue : IntentExtraValue
-    data class Text(val value: String) : IntentExtraValue
-    data class Flag(val value: Boolean) : IntentExtraValue
-    data class IntValue(val value: Int) : IntentExtraValue
-    data class LongValue(val value: Long) : IntentExtraValue
-    data class DoubleValue(val value: Double) : IntentExtraValue
-}
-
-data class IntentLaunchSpec(
-    val uri: String? = null, val action: String? = null, val data: String? = null, val type: String? = null,
-    val packageName: String? = null, val component: String? = null,
-    val categories: List<String> = emptyList(), val extras: Map<String, IntentExtraValue> = emptyMap(),
-)
-
 object DeviceActions {
     fun validateIntent(spec: IntentLaunchSpec): Result<Unit, DeviceError> {
         spec.component?.let {

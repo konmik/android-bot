@@ -24,8 +24,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-enum class CredentialKind { Pin, Password, None }
-
 enum class ScreenCredentialAttempt { Armed, Reserved }
 
 data class StoredCredentialStatus(val kind: CredentialKind, val attempt: ScreenCredentialAttempt)

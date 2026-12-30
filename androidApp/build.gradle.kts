@@ -33,6 +33,8 @@ tasks.withType<CompileUsingKotlinDaemon>().matching { name in setOf("compileDebu
 val fixtureRuntime by configurations.creating
 
 dependencies {
+    implementation(project(":shared"))
+    implementation(project(":privilegedProcess"))
     implementation(libs.koin.android)
     implementation(libs.koin.compose.viewmodel)
     fixtureRuntime(libs.kotlin.stdlib)
@@ -110,7 +112,9 @@ val analyticsCollectionOverride = providers.gradleProperty("analyticsCollectionE
 
 android {
     sourceSets.getByName("test").kotlin.srcDir("src/testSupport/kotlin")
+    sourceSets.getByName("test").kotlin.srcDir("../shared/src/testSupport/kotlin")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/kotlin")
+    sourceSets.getByName("androidTest").kotlin.srcDir("../shared/src/testSupport/kotlin")
     namespace = "com.zoffl.android.bot"
     assetPacks += listOf(":runtimeAssets")
     compileSdk {

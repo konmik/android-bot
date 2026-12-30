@@ -10,12 +10,21 @@
 
 The default build uses the ADB backend. Accessibility code and Android service declarations belong only to builds that include that feature.
 
+### Gradle module layout
+
+- `:privilegedProcess` holds the detached ADB shell helper (`HiddenAppServer` and its hidden display, capture, task, input, focus, and screen unlock operations) with its own Koin setup (`privilegedModule()`).
+- `:androidApp` packages `:privilegedProcess` into the app APK and launches it under `app_process`.
+- `:shared` holds shared utilities (`Result`, `AppDispatchers`, `Log`, `AppJson`, `coroutineModule`), helper wire and authentication utilities (`HelperAuthentication`, `BoundedLine`), and shared device, schedule, and credential models used by both `:androidApp` and `:privilegedProcess`.
+- All checks (source checks, inspections, lint, unit tests, coverage, and CRAP) cover `:androidApp`, `:privilegedProcess`, and `:shared`.
+
+The app and the detached shell helper share wire framing, mutual authentication, and models through `:shared`, while privileged `app_process` operations remain isolated in `:privilegedProcess`.
+
 ### The app controls other Android apps through ADB.
 
 - Implement screenshots, coordinate gestures, text replacement, editor actions, navigation, intents, and idle waits without Accessibility access.
 - Support visible apps and [hidden apps](hidden-launch.md).
 
-The backend uses a shell helper on this phone. The private device bridge keeps the same command and screenshot records for both displays.
+The backend uses the detached shell helper from `:privilegedProcess` on this phone. The private device bridge keeps the same command and screenshot records for both displays.
 
 ### The user enables device control through Android debugging setup.
 
@@ -34,7 +43,7 @@ The app uses a pairing notification for code entry, discovers this phone's ADB e
 - Keep active device control working without Wi-Fi or mobile data.
 - Do not require a cable for active device control.
 
-ADB starts a detached helper. The app and helper authenticate each other using separate proofs from a random launch secret. Commands continue over loopback when Wireless debugging or network connections stop. When always on is enabled in [Virtual screen](virtual-screen.md), the detached helper stays alive across app restarts and the app reconnects over loopback without requiring Wireless debugging. Starting a fresh helper after an app-process or phone restart requires Wireless debugging.
+ADB starts the detached helper (`HiddenAppServer` from `:privilegedProcess`) under `app_process`. The app and helper authenticate each other through `HelperAuthentication` and `BoundedLine` from `:shared` using separate proofs from a random launch secret. Commands continue over loopback when Wireless debugging or network connections stop. When always on is enabled in [Virtual screen](virtual-screen.md), the detached helper stays alive across app restarts and the app reconnects over loopback without requiring Wireless debugging. Starting a fresh helper after an app-process or phone restart requires Wireless debugging.
 
 ### Phone commands preserve a healthy helper connection.
 

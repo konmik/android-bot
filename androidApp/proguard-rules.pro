@@ -1,7 +1,4 @@
 -keep class com.zoffl.android.bot.AndroidComponentFactory { *; }
--keep class com.zoffl.android.bot.service.device.HiddenAppServer {
-    public static void main(java.lang.String[]);
-}
 -keepclassmembers class io.github.muntashirakon.adb.PairingConnectionCtx {
     javax.net.ssl.SSLContext mSslContext;
 }

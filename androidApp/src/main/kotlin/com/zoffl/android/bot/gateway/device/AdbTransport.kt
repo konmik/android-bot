@@ -407,9 +407,9 @@ class AdbTransport(
     private fun closeSession(expectedGeneration: Long?) {
         val detached = detachActiveSession(expectedGeneration) ?: return
         mutableStatusEvents.tryEmit(detached.status)
-        detached.scope?.cancel()
         detached.session?.close()
         detached.attempt?.close()
+        detached.scope?.cancel()
     }
 
     private fun detachActiveSession(expectedGeneration: Long?): DetachedSession? = lock.withLock {

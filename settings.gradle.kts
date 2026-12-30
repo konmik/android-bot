@@ -31,6 +31,8 @@ dependencyResolutionManagement {
     }
 }
 
+include(":shared")
+include(":privilegedProcess")
 include(":androidApp")
 include(":runtimeAssets")
 include(":coverageCompatibility")

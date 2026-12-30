@@ -7,8 +7,6 @@ import com.zoffl.android.bot.gateway.schedule.TaskSchedule
 import com.zoffl.android.bot.util.Result
 import kotlin.reflect.KClass
 
-data class DeviceError(val code: String, val message: String, val access: ScheduleAccess? = null)
-
 data class DeviceWireError(val id: String, val error: DeviceError)
 
 data class IncomingDeviceRequest(val id: String, val owner: String, val timeoutMs: Long, val operation: IncomingDeviceOperation)

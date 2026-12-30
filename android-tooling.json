@@ -6,6 +6,10 @@
   "atomicWriter": "com.zoffl.android.bot.util.writeAtomically",
   "componentFactory": "com.zoffl.android.bot.AndroidComponentFactory",
   "module": ":androidApp",
+  "libraryModules": [
+    ":shared",
+    ":privilegedProcess"
+  ],
   "coveragePackage": "com/zoffl/android/bot/**",
   "additionalCoverage": [
     "**/hidden-helper-*.ec"

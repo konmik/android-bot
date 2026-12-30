@@ -83,13 +83,15 @@ abstract class CheckCoverageDataTask extends DefaultTask {
     abstract ConfigurableFileCollection getExtraCoverage()
 
     @Input
+    abstract ListProperty<String> getUnitTestCoverageDirs()
+
+    @Input
     abstract Property<Boolean> getRequireExtraCoverage()
 
     @TaskAction
     void verify() {
         def requiredRoots = [
             debugAndroidTestCoverage,
-            debugUnitTestCoverage,
             slowAndroidTestCoverage,
         ]
         if (requireExtraCoverage.get()) requiredRoots.add(extraCoverage)
@@ -101,12 +103,26 @@ abstract class CheckCoverageDataTask extends DefaultTask {
                 throw new GradleException("Invalid Android coverage data in $root. The test process must finish before coverage can be reported.")
             }
         }
+        def unitFiles = debugUnitTestCoverage.files
+        unitTestCoverageDirs.get().each { dir ->
+            def matched = unitFiles.findAll { it.isFile() && it.length() > 0 && it.absolutePath.startsWith(dir) }
+            if (matched.isEmpty()) {
+                throw new GradleException("Missing unit test coverage data in $dir. Run appCoverageReport to collect it.")
+            }
+            if (!matched.every { data -> data.withInputStream { it.read() == 1 && it.read() == 192 && it.read() == 192 } }) {
+                throw new GradleException("Invalid unit test coverage data in $dir. The test process must finish before coverage can be reported.")
+            }
+        }
     }
 }
 
 def configuration = new JsonSlurper().parse(rootProject.file('android-tooling.json'))
 def appModule = configuration.module.toString()
 def appDirectory = appModule.substring(1).replace(':', '/')
+def libraryModules = (configuration.libraryModules ?: []).collect { it.toString() }
+def libraryDirectories = libraryModules.collect { it.substring(1).replace(':', '/') }
+def allModules = [appModule] + libraryModules
+def allDirectories = [appDirectory] + libraryDirectories
 def coveragePackage = configuration.coveragePackage.toString()
 def additionalCoverage = configuration.additionalCoverage.collect { it.toString() }
 apply from: rootProject.file('android-tooling/gradle/source-checks.gradle')
@@ -122,13 +138,20 @@ gradle.projectsEvaluated {
     project(appModule).tasks.named('check') {
         setDependsOn(normalChecks.collect { ":$it" } + [checkStrategyTests, 'lintDebug', 'testDebugUnitTest'])
     }
+    libraryModules.each { modulePath ->
+        project(modulePath).tasks.named('check') {
+            setDependsOn(['lintDebug', 'testDebugUnitTest'])
+        }
+    }
 }
 
 tasks.register('check') {
     group = 'verification'
     description = 'Runs all normal checks and tests.'
     dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests,
-        "${appModule}:lintDebug", "${appModule}:testDebugUnitTest", "${appModule}:connectedDebugAndroidTest")
+        allModules.collect { "${it}:lintDebug" },
+        allModules.collect { "${it}:testDebugUnitTest" },
+        "${appModule}:connectedDebugAndroidTest")
 }
 
 tasks.register('verify') {
@@ -143,23 +166,31 @@ tasks.register('checkSlow') {
     dependsOn("${appModule}:connectedSlowAndroidTest")
 }
 
-def appCoverageSources = files("$appDirectory/src/main/kotlin", "$appDirectory/src/main/java")
-def debugClasses = file("$appDirectory/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
-def slowClasses = file("$appDirectory/build/intermediates/built_in_kotlinc/slow/compileSlowKotlin/classes")
+def appCoverageSources = files(allDirectories.collectMany { ["$it/src/main/kotlin", "$it/src/main/java"] })
 def coverageExclusions = ['**/R.class', '**/R$*.class', '**/BuildConfig.class']
-def appCoverageClasses = fileTree(debugClasses).matching {
-    include(coveragePackage)
-    exclude(coverageExclusions)
+def moduleClassPairs = allDirectories.collect { dir ->
+    def debugDir = file("$dir/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+    def slowDir = file("$dir/build/intermediates/built_in_kotlinc/slow/compileSlowKotlin/classes")
+    [
+        name: dir,
+        debugRoot: debugDir,
+        slowRoot: slowDir,
+        normal: fileTree(debugDir).matching { include(coveragePackage); exclude(coverageExclusions) },
+        slow: fileTree(slowDir).matching { include(coveragePackage); exclude(coverageExclusions) },
+    ]
 }
-def slowCoverageClasses = fileTree(slowClasses).matching {
-    include(coveragePackage)
-    exclude(coverageExclusions)
-}
-def appCoverageClassRoots = [appCoverageClasses, slowCoverageClasses]
+def appCoverageClasses = files(moduleClassPairs.collect { it.normal })
+def appCoverageClassRoots = moduleClassPairs.collectMany { [it.normal, it.slow] }
 def coverageSuites = ['debug', 'slow']
+def unitTestCoverageRoots = allDirectories.collect { dir ->
+    fileTree("$dir/build/outputs/unit_test_code_coverage/debugUnitTest") { include('**/*.exec') }
+}
+def unitTestCoverageDirPaths = allDirectories.collect { dir ->
+    file("$dir/build/outputs/unit_test_code_coverage/debugUnitTest").absolutePath
+}
 def appCoverageDataRoots = [
     fileTree("$appDirectory/build/outputs/code_coverage/debugAndroidTest/connected") { include('**/*.ec') },
-    fileTree("$appDirectory/build/outputs/unit_test_code_coverage/debugUnitTest") { include('**/*.exec') },
+    files(unitTestCoverageRoots),
     fileTree("$appDirectory/build/outputs/code_coverage/slowAndroidTest/connected") { include('**/*.ec') },
 ]
 def extraCoverageData = coverageSuites.collect { suite ->
@@ -168,8 +199,7 @@ def extraCoverageData = coverageSuites.collect { suite ->
     }
 }
 def appCoverageData = files(appCoverageDataRoots, extraCoverageData)
-def appCoverageTests = [
-    "${appModule}:testDebugUnitTest",
+def appCoverageTests = allModules.collect { "${it}:testDebugUnitTest" } + [
     "${appModule}:connectedDebugAndroidTest",
     "${appModule}:connectedSlowAndroidTest",
 ]
@@ -177,19 +207,26 @@ def appCoverageTests = [
 def checkCoverageClasses = tasks.register('checkCoverageClasses') {
     group = 'verification'
     description = 'Requires identical app classes in normal and slow coverage suites.'
-    dependsOn("${appModule}:compileDebugKotlin", "${appModule}:compileSlowKotlin")
+    dependsOn(allModules.collectMany { ["${it}:compileDebugKotlin", "${it}:compileSlowKotlin"] })
     inputs.files(appCoverageClassRoots)
-    def debugRoot = debugClasses
-    def slowRoot = slowClasses
-    def normal = appCoverageClasses
-    def slow = slowCoverageClasses
+    def pairsToVerify = moduleClassPairs
     doLast {
-        def normalFiles = normal.files.collectEntries { [(debugRoot.toPath().relativize(it.toPath()).toString()): it] }
-        def slowFiles = slow.files.collectEntries { [(slowRoot.toPath().relativize(it.toPath()).toString()): it] }
-        if (normalFiles.isEmpty() || normalFiles.keySet() != slowFiles.keySet()) throw new GradleException('Normal and slow coverage class sets differ.')
-        def different = normalFiles.findAll { name, file -> !Arrays.equals(file.bytes, slowFiles[name].bytes) }.keySet()
-        if (different) throw new GradleException("Normal and slow app classes differ; coverage cannot be combined: ${different.join(', ')}")
-        println "Normal and slow coverage use ${normalFiles.size()} identical app classes."
+        def totalCount = 0
+        pairsToVerify.each { entry ->
+            def debugRoot = entry.debugRoot
+            def slowRoot = entry.slowRoot
+            def normalFiles = entry.normal.files.collectEntries { [(debugRoot.toPath().relativize(it.toPath()).toString()): it] }
+            def slowFiles = entry.slow.files.collectEntries { [(slowRoot.toPath().relativize(it.toPath()).toString()): it] }
+            if (normalFiles.isEmpty() || normalFiles.keySet() != slowFiles.keySet()) {
+                throw new GradleException("Normal and slow coverage class sets differ in ${entry.name}.")
+            }
+            def different = normalFiles.findAll { name, file -> !Arrays.equals(file.bytes, slowFiles[name].bytes) }.keySet()
+            if (different) {
+                throw new GradleException("Normal and slow classes differ in ${entry.name}; coverage cannot be combined: ${different.join(', ')}")
+            }
+            totalCount += normalFiles.size()
+        }
+        println "Normal and slow coverage use ${totalCount} identical app classes."
     }
 }
 
@@ -199,6 +236,7 @@ def checkAppCoverageData = tasks.register('checkAppCoverageData', CheckCoverageD
     debugUnitTestCoverage.from(appCoverageDataRoots[1])
     slowAndroidTestCoverage.from(appCoverageDataRoots[2])
     extraCoverage.from(extraCoverageData)
+    unitTestCoverageDirs.set(unitTestCoverageDirPaths)
     requireExtraCoverage.set(!additionalCoverage.isEmpty())
 }
 
@@ -263,18 +301,22 @@ def requiredChecks = normalChecks.collect { ":$it" } + [
     ':coverageCompatibility:test',
     ':checkStrategyTests', ':checkRuntimeTests',
     ':appCoverageVerification', ':checkCrap',
-    "${appModule}:assembleDebug", "${appModule}:assembleRelease", "${appModule}:lintDebug",
-] + appCoverageTests
+    "${appModule}:assembleDebug", "${appModule}:assembleRelease",
+] + allModules.collect { "${it}:lintDebug" } + appCoverageTests
+
+def expectedTestResults = [
+    (':coverageCompatibility:test'): file('android-tooling/coverage-compatibility/build/test-results/test').absolutePath,
+    ("${appModule}:connectedDebugAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/debug").absolutePath,
+    ("${appModule}:connectedSlowAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/slow").absolutePath,
+]
+allModules.eachWithIndex { mod, idx ->
+    expectedTestResults["${mod}:testDebugUnitTest"] = file("${allDirectories[idx]}/build/test-results/testDebugUnitTest").absolutePath
+}
 
 def results = gradle.sharedServices.registerIfAbsent('requiredCheckResults', RequiredCheckResults) {
     parameters.requiredTasks.set(requiredChecks)
     parameters.testSuitesThatMayBeEmpty.set([])
-    parameters.testResults.set([
-        (':coverageCompatibility:test'): file('android-tooling/coverage-compatibility/build/test-results/test').absolutePath,
-        ("${appModule}:testDebugUnitTest"): file("$appDirectory/build/test-results/testDebugUnitTest").absolutePath,
-        ("${appModule}:connectedDebugAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/debug").absolutePath,
-        ("${appModule}:connectedSlowAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/slow").absolutePath,
-    ])
+    parameters.testResults.set(expectedTestResults)
 }
 objects.newInstance(CheckEventRegistration).registry.onTaskCompletion(results)
 def prepareCheckAll = tasks.register('prepareCheckAll') {

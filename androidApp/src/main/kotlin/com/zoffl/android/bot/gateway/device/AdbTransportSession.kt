@@ -259,7 +259,7 @@ class AdbIncomingDispatcher {
 fun adbSessionLines(active: AdbSession, ioDispatcher: CoroutineDispatcher): Flow<Result<String, DeviceError>> = flow {
     while (true) {
         when (
-            val result = readBoundedLine(active.reader(), 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher)
+            val result = readBoundedLine(active.reader(), 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher, active)
         ) {
             is Result.Failure -> {
                 emit(result)

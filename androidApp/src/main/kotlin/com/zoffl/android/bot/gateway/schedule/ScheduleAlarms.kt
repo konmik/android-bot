@@ -36,13 +36,6 @@ class ScheduleWakeLock(private val app: Application) {
     }
 }
 
-data class ScheduleAccess(
-    val exactAlarmsAllowed: Boolean,
-    val notificationsAllowed: Boolean,
-    val settingsAction: String,
-    val settingsData: String,
-)
-
 class AndroidScheduleAlarms(private val app: Application, private val dispatchers: AppDispatchers) {
     private val manager = app.getSystemService(AlarmManager::class.java)
 
