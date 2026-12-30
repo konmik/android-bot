@@ -5,7 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.settings.AuthInputKind
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 class ProviderAuthViewModel(
     private val session: ProviderModelsClient,
     private val authentication: ProviderAuthentication,
-    private val browser: AndroidBrowserLauncher,
+    private val linkLauncher: AndroidLinkLauncher,
     private val clipboard: AndroidClipboard,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
@@ -320,21 +320,14 @@ class ProviderAuthViewModel(
 
     private suspend fun performOpenBrowser(url: String, token: String) {
         updatePhase { current ->
-            if (current is AuthLifecyclePhase.Running && current.token == token) current.copy(browserError = null) else current
+            if (isRunningToken(current, token)) (current as AuthLifecyclePhase.Running).copy(browserError = null) else current
         }
-        val result = captureResult({ UiText.Resource(R.string.provider_auth_open_browser_error) }) {
-            browser.openBrowser(url).fold(
-                onSuccess = { Result.Success(it) },
-                onFailure = { Result.Failure(UiText.Literal(it)) },
-            )
-        }.flatMap { it }
+        val succeeded = captureResult({ }) { linkLauncher.openBrowser(url) }
+            .fold(onSuccess = { it is Result.Success }, onFailure = { false })
         currentCoroutineContext().ensureActive()
+        val browserError = if (succeeded) null else ScopedBrowserError(url, UiText.Resource(R.string.provider_auth_open_browser_error))
         updatePhase { current ->
-            if (current !is AuthLifecyclePhase.Running || current.token != token) current
-            else when (result) {
-                is Result.Success -> current.copy(browserError = null)
-                is Result.Failure -> current.copy(browserError = ScopedBrowserError(url, result.error))
-            }
+            if (isRunningToken(current, token)) (current as AuthLifecyclePhase.Running).copy(browserError = browserError) else current
         }
     }
 

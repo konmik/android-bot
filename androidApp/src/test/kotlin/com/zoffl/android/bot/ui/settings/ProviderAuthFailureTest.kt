@@ -3,7 +3,8 @@ package com.zoffl.android.bot.ui.settings
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.fixtures.fixtureProviderAuth
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
+import com.zoffl.android.bot.gateway.links.LinkOpenError
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
 import com.zoffl.android.bot.ui.settings.providerauth.ProviderAuthCopyFeedback
@@ -28,9 +29,9 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderAuthFailureTest {
     private class InteractionScenario {
-        var browser: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) }
+        var browser: suspend (String) -> Result<Unit, LinkOpenError> = { Result.Success(Unit) }
         var clipboard: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) }
-        val browserMock = mockk<AndroidBrowserLauncher> {
+        val browserMock = mockk<AndroidLinkLauncher> {
             coEvery { openBrowser(any()) } coAnswers { browser(firstArg()) }
         }
         val clipboardMock = mockk<AndroidClipboard> {
@@ -103,10 +104,10 @@ class ProviderAuthFailureTest {
         runCurrent()
         scenario.auth.value = ProviderAuthState.Active(url = "https://example.test/sign-in", sessionToken = scenario.activeSessionToken!!)
         runCurrent()
-        interaction.browser = { Result.Failure("No browser installed") }
+        interaction.browser = { Result.Failure(LinkOpenError.BrowserUnavailable) }
         model.openBrowserAndCopyCode("https://example.test/sign-in")
         runCurrent()
-        assertEquals(UiText.Literal("No browser installed"), assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.browserError)
+        assertEquals(UiText.Resource(R.string.provider_auth_open_browser_error), assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.browserError)
         interaction.browser = { throw IllegalStateException("Activity unavailable") }
         model.openBrowserAndCopyCode("https://example.test/sign-in")
         runCurrent()

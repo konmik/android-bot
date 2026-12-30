@@ -7,7 +7,8 @@ import com.zoffl.android.bot.fixtures.mockAdbConnection
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.AdbSettingsStore
 import com.zoffl.android.bot.gateway.search.SearchEngine
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
+import com.zoffl.android.bot.gateway.links.LinkOpenError
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.ModelEffort
@@ -82,8 +83,8 @@ class ProviderSettingsViewModelsBranchCoverageTest {
 
     @Test
     fun providerAuthCoversRestoredPhasesCancelDiscardAndCopyBranches() = test { store ->
-        val browser = mockk<AndroidBrowserLauncher> {
-            coEvery { openBrowser(any()) } returns Result.Failure("No browser")
+        val browser = mockk<AndroidLinkLauncher> {
+            coEvery { openBrowser(any()) } returns Result.Failure(LinkOpenError.BrowserUnavailable)
         }
         val clipboard = mockk<AndroidClipboard> {
             coEvery { copy("code-1") } returns Result.Failure("")
@@ -146,7 +147,7 @@ class ProviderSettingsViewModelsBranchCoverageTest {
         runCurrent()
         val activeAfterCode = assertIs<ProviderAuthStage.Active>(live.state.value.stage)
         assertIs<ProviderAuthCopyFeedback.Failed>(activeAfterCode.urlAction?.copyFeedback)
-        assertEquals(UiText.Literal("No browser"), activeAfterCode.urlAction?.browserError)
+        assertEquals(UiText.Resource(R.string.provider_auth_open_browser_error), activeAfterCode.urlAction?.browserError)
 
         live.copyUrl("https://a.test")
         runCurrent()

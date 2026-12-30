@@ -144,6 +144,7 @@ class ChatViewModelTest {
             mockk(relaxed = true),
             mockVirtualScreenPreview(),
             mockk(relaxed = true),
+            mockk(relaxed = true),
             mockCrashReporter(),
         )
         val store = ViewModelStore().apply { put("chat", model) }

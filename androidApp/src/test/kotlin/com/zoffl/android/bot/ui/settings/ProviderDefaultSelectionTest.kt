@@ -3,7 +3,7 @@ package com.zoffl.android.bot.ui.settings
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.fixtures.fixtureProviderAuth
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.ModelProvider
@@ -118,7 +118,7 @@ class ProviderDefaultSelectionTest {
             session.state.value = providerFixtureState(catalog(true).copy(connectedDraftId = "draft"))
             Result.Success(Unit)
         }
-        val model = fixtureProviderAuth(session.mock, session.authentication, mockk<AndroidBrowserLauncher>(), mockk<AndroidClipboard>(), "added", "oauth",
+        val model = fixtureProviderAuth(session.mock, session.authentication, mockk<AndroidLinkLauncher>(), mockk<AndroidClipboard>(), "added", "oauth",
             savedState = SavedStateHandle(mapOf("draft-id" to "draft")))
         store.put("auth", model)
 

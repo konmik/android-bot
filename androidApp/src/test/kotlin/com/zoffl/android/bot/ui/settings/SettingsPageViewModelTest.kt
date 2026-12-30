@@ -4,7 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.fixtures.fixtureProviderAuth
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.settings.AuthInputKind
 import com.zoffl.android.bot.gateway.settings.AuthOption
@@ -86,7 +86,7 @@ class SettingsPageViewModelTest {
     private class InteractionScenario {
         var copyAction: suspend (String) -> Unit = {}
         val opened = mutableListOf<String>()
-        val browser = mockk<AndroidBrowserLauncher> {
+        val browser = mockk<AndroidLinkLauncher> {
             coEvery { openBrowser(any()) } coAnswers {
                 opened.add(firstArg())
                 Result.Success(Unit)

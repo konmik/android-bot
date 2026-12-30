@@ -47,6 +47,7 @@ import com.zoffl.android.bot.ui.chat.ChatViewModel
 import com.zoffl.android.bot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
 import com.zoffl.android.bot.gateway.settings.CredentialKind
 import com.zoffl.android.bot.stateful.chat.data
 
@@ -95,6 +96,7 @@ fun ChatTestScreen(
     val cameraCaptures = koinInject<CameraCaptures>()
     val preview = virtualScreenPreview ?: koinInject<VirtualScreenPreview>()
     val surface = previewSurface ?: koinInject<PreviewSurfaceGateway>()
+    val linkLauncher = koinInject<AndroidLinkLauncher>()
     val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
         val actions = mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentStop() }, { currentClear() })
         val chatFlow = service.chat(cwd)
@@ -115,7 +117,7 @@ fun ChatTestScreen(
         }
         fixtureChat(createSavedStateHandle(), cwd, service.sessions,
             actions, Result.Success(chatFlow), dictation,
-            { images.import(attachmentSessionId, it) }, cameraCaptures, openingProjects = projectsMock, virtualScreenPreview = preview, previewSurface = surface)
+            { images.import(attachmentSessionId, it) }, cameraCaptures, openingProjects = projectsMock, virtualScreenPreview = preview, previewSurface = surface, linkLauncher = linkLauncher)
     }
     val uiState by model.state.collectAsState()
     val imageLoader = koinInject<ChatImageLoader>()

@@ -12,7 +12,7 @@ import com.zoffl.android.bot.fixtures.mockPermissions
 import com.zoffl.android.bot.gateway.permissions.AppPermission
 import com.zoffl.android.bot.gateway.permissions.AppPermissionState
 import com.zoffl.android.bot.gateway.search.SearchEngine
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.settings.AuthInputKind
 import com.zoffl.android.bot.gateway.settings.AuthOption
@@ -302,7 +302,7 @@ class UiAndBranchCoverageTest {
             runCurrent()
             assertEquals(ProviderEditorUiState.Discarded, editor.state.value)
 
-            val browser = mockk<AndroidBrowserLauncher> { coEvery { openBrowser(any()) } returns Result.Success(Unit) }
+            val browser = mockk<AndroidLinkLauncher> { coEvery { openBrowser(any()) } returns Result.Success(Unit) }
             val clipboard = mockk<AndroidClipboard> { coEvery { copy(any()) } returns Result.Success(Unit) }
             val blankLoadScenario = ProviderScenario().apply { loadAction = { Result.Failure("   ") } }
             val blankAuth = ProviderAuthViewModel(

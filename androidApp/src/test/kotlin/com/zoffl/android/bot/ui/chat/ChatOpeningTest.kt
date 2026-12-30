@@ -70,7 +70,7 @@ class ChatOpeningTest {
         saved: SavedStateHandle = SavedStateHandle()): ChatViewModel {
         return ChatViewModel(saved.apply { set("project-folder", projectFolder) }, sessions, mockk<Dictation>(relaxed = true) {
             every { state } returns MutableStateFlow(DictationState.Idle())
-        }, mockk(relaxed = true), mockVirtualScreenPreview(), mockk(relaxed = true), mockCrashReporter())
+        }, mockk(relaxed = true), mockVirtualScreenPreview(), mockk(relaxed = true), mockk(relaxed = true), mockCrashReporter())
     }
 
     private fun ChatViewModel.conversation(): ChatUiState.Conversation = assertIs(state.value)

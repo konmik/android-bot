@@ -11,6 +11,7 @@ import com.zoffl.android.bot.gateway.chat.ChatImage
 import com.zoffl.android.bot.gateway.chat.StoredChatImages
 import com.zoffl.android.bot.gateway.device.AdbPairingLauncher
 import com.zoffl.android.bot.gateway.device.PreviewSurfaceGateway
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
 import com.zoffl.android.bot.gateway.monitor.AndroidAppVersion
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.android.bot.gateway.permissions.AppPermissionState
@@ -18,7 +19,6 @@ import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.search.SearchEngine
 import com.zoffl.android.bot.gateway.search.SearchEngineCatalogue
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
@@ -231,12 +231,12 @@ fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor) =
 fun fixtureProviderAuth(
     session: ProviderModelsClient,
     authentication: ProviderAuthentication,
-    browser: AndroidBrowserLauncher,
+    linkLauncher: AndroidLinkLauncher,
     clipboard: AndroidClipboard,
     providerId: String,
     method: String,
     savedState: SavedStateHandle = SavedStateHandle(),
-) = ProviderAuthViewModel(session, authentication, browser, clipboard, savedState.apply { set("provider", providerId); set("method", method) })
+) = ProviderAuthViewModel(session, authentication, linkLauncher, clipboard, savedState.apply { set("provider", providerId); set("method", method) })
 
 fun fixtureProviderSelection(session: ProviderModelsClient) = ProviderSelectionViewModel(session)
 
@@ -262,6 +262,7 @@ fun fixtureChat(
     openingProjects: ProjectChats? = null,
     virtualScreenPreview: VirtualScreenPreview = mockVirtualScreenPreview(),
     previewSurface: PreviewSurfaceGateway = PreviewSurfaceGateway(),
+    linkLauncher: AndroidLinkLauncher = mockk(relaxed = true),
 ): ChatViewModel {
     val images = mockk<StoredChatImages> { coEvery { import(any(), any()) } coAnswers { importAttachment(secondArg()) } }
     val directory = cwd ?: "/workspace"
@@ -290,7 +291,7 @@ fun fixtureChat(
     val store = mockk<ProjectStore> { coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture") }
     val attachmentStore = ChatAttachmentStore(registry, ProjectLock(mockDispatchers()), store, images, cameraCaptures)
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, mockk(relaxed = true), mockCrashReporter())
+    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, linkLauncher, mockk(relaxed = true), mockCrashReporter())
 }
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {

@@ -13,6 +13,8 @@ import com.zoffl.android.bot.crashlytics.CrashReporter
 import com.zoffl.android.bot.crashlytics.CrashSource
 import com.zoffl.android.bot.gateway.chat.ChatImage
 import com.zoffl.android.bot.gateway.chat.PreparedCameraCapture
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
+import com.zoffl.android.bot.gateway.links.LinkOpenError
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt
 import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
 import com.zoffl.android.bot.stateful.device.VirtualScreenPreview
@@ -53,6 +55,7 @@ class ChatViewModel(
     private val dictation: Dictation,
     private val attachments: ChatAttachmentStore,
     private val virtualScreenPreview: VirtualScreenPreview,
+    private val linkLauncher: AndroidLinkLauncher,
     private val analytics: AppAnalytics,
     private val crashReporter: CrashReporter,
 ) : ViewModel() {
@@ -243,6 +246,16 @@ class ChatViewModel(
 
     fun detachVirtualScreenSurface(surface: Surface) {
         virtualScreenPreview.detachSurface(surface)
+    }
+
+    suspend fun openLink(url: String): Result<Unit, UiText> = linkLauncher.openLink(url).fold(
+        onSuccess = { Result.Success(it) },
+        onFailure = { Result.Failure(linkErrorText(it)) },
+    )
+
+    private fun linkErrorText(error: LinkOpenError): UiText = when (error) {
+        LinkOpenError.BrowserUnavailable -> UiText.Resource(R.string.chat_error_open_browser)
+        LinkOpenError.AppUnavailable -> UiText.Resource(R.string.chat_error_open_link)
     }
 
     fun reportAiContent(reason: AiReportReason) {

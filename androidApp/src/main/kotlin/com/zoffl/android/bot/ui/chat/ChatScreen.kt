@@ -5,15 +5,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.coerceIn
@@ -28,6 +32,7 @@ import com.zoffl.android.bot.ui.components.asString
 import com.zoffl.android.bot.ui.viewModelArguments
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
+import com.zoffl.android.bot.util.handleFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -172,6 +177,8 @@ fun ChatContent(
     var stopping by remember(cwd) { mutableStateOf(false) }
     var clearing by remember(cwd) { mutableStateOf(false) }
     var requestError by remember(cwd) { mutableStateOf<UiText?>(null) }
+    var requestErrorGeneration by remember(cwd) { mutableStateOf(0L) }
+    var linkOpenJob by remember(cwd) { mutableStateOf<Job?>(null) }
     var isImporting by remember(cwd) { mutableStateOf(false) }
     var preparingCamera by remember(cwd) { mutableStateOf(false) }
     var importJob by remember(cwd) { mutableStateOf<Job?>(null) }
@@ -179,7 +186,7 @@ fun ChatContent(
     var importGeneration by remember(cwd) { mutableStateOf(0L) }
     var clearGeneration by rememberSaveable(cwd) { mutableStateOf(0) }
     var awaitingSubmittedTurn by remember(cwd) { mutableStateOf(false) }
-    val actionScope = rememberCoroutineScope()
+    val actionScope = key(cwd) { rememberCoroutineScope() }
     val attachFallback = stringResource(R.string.chat_error_attach_image)
 
     val rejectedPrompt = state.rejectedPrompt
@@ -229,13 +236,31 @@ fun ChatContent(
         if (isSteer) steering = value else sending = value
     }
 
-    fun finishSubmit(revision: Long, result: Result<Unit, UiText>) {
+    fun resetRequestError(): Long {
+        val generation = ++requestErrorGeneration
+        requestError = null
+        return generation
+    }
+
+    fun setRequestErrorIfCurrent(generation: Long, error: UiText) {
+        if (requestErrorGeneration == generation) requestError = error
+    }
+
+    fun openLink(uri: String) {
+        linkOpenJob?.cancel()
+        val generation = resetRequestError()
+        linkOpenJob = actionScope.launch {
+            chatModel.openLink(uri).handleFailure { setRequestErrorIfCurrent(generation, it) }
+        }
+    }
+
+    fun finishSubmit(revision: Long, errorGeneration: Long, result: Result<Unit, UiText>) {
         when (result) {
             is Result.Success -> {
                 if (draftRevision == revision) clearDraft()
                 awaitingSubmittedTurn = true
             }
-            is Result.Failure -> requestError = result.error
+            is Result.Failure -> setRequestErrorIfCurrent(errorGeneration, result.error)
         }
     }
 
@@ -247,14 +272,14 @@ fun ChatContent(
         if (!allowed) return
         val prompt = ChatPrompt(draftText, attachments)
         val revision = draftRevision
+        val errorGeneration = resetRequestError()
         setSubmitting(isSteer, true)
-        requestError = null
         submittedText = prompt.text
         submittedAttachments = encodeImages(prompt.images)
         editedAfterSubmit = false
         actionScope.launch {
             try {
-                finishSubmit(revision, dispatchPrompt(isSteer, prompt))
+                finishSubmit(revision, errorGeneration, dispatchPrompt(isSteer, prompt))
             } finally {
                 setSubmitting(isSteer, false)
             }
@@ -294,12 +319,18 @@ fun ChatContent(
         }
     }
 
-    fun finishClear(revision: Long, result: Result<Unit, String>) {
+    fun cancelPendingJobs() {
+        importJob?.cancel()
+        importJob = null
+        linkOpenJob?.cancel()
+        linkOpenJob = null
+    }
+
+    fun finishClear(revision: Long, errorGeneration: Long, result: Result<Unit, String>) {
         when (result) {
             is Result.Success -> {
                 if (draftRevision == revision) clearDraft()
-                importJob?.cancel()
-                importJob = null
+                cancelPendingJobs()
                 isImporting = false
                 awaitingSubmittedTurn = false
                 submittedText = null
@@ -309,7 +340,7 @@ fun ChatContent(
                 importGeneration++
                 attachmentError = null
             }
-            is Result.Failure -> requestError = UiText.Literal(result.error)
+            is Result.Failure -> setRequestErrorIfCurrent(errorGeneration, UiText.Literal(result.error))
         }
     }
 
@@ -321,108 +352,115 @@ fun ChatContent(
     fun performClear() {
         if (!flags.clearEnabled) return
         clearing = true
-        requestError = null
+        val errorGeneration = resetRequestError()
         val revision = draftRevision
         actionScope.launch {
             try {
-                finishClear(revision, chatModel.clearChat())
+                finishClear(revision, errorGeneration, chatModel.clearChat())
             } finally {
                 clearing = false
             }
         }
     }
 
-    ChatConversationLayout(
-        history = history,
-        cwd = cwd,
-        awaitingSubmittedTurn = awaitingSubmittedTurn,
-        hasError = hasChatError(composer.chatError, requestError),
-        onSubmittedTurnShown = { awaitingSubmittedTurn = false },
-        onRequestOlderMessages = chatModel::loadOlder,
-        topBar = {
-            ChatTopBar(
-                state = topBar,
-                stopEnabled = flags.stopEnabled,
-                clearEnabled = flags.clearEnabled,
-                requestError = requestError,
-                onBack = onBack,
-                onTogglePreview = chatModel::toggleVirtualScreenPreview,
-                onAttachPreviewSurface = chatModel::attachVirtualScreenSurface,
-                onDetachPreviewSurface = chatModel::detachVirtualScreenSurface,
-                onStop = {
-                    if (!flags.stopEnabled) return@ChatTopBar
-                    stopping = true
-                    requestError = null
-                    actionScope.launch {
-                        try {
-                            val result = chatModel.stop()
-                            if (result is Result.Failure) requestError = UiText.Literal(result.error)
-                        } finally {
-                            stopping = false
+    val uriHandler = remember(cwd, chatModel, actionScope) {
+        object : UriHandler {
+            override fun openUri(uri: String) = openLink(uri)
+        }
+    }
+
+    CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+        ChatConversationLayout(
+            history = history,
+            cwd = cwd,
+            awaitingSubmittedTurn = awaitingSubmittedTurn,
+            hasError = hasChatError(composer.chatError, requestError),
+            onSubmittedTurnShown = { awaitingSubmittedTurn = false },
+            onRequestOlderMessages = chatModel::loadOlder,
+            topBar = {
+                ChatTopBar(
+                    state = topBar,
+                    stopEnabled = flags.stopEnabled,
+                    clearEnabled = flags.clearEnabled,
+                    requestError = requestError,
+                    onBack = onBack,
+                    onTogglePreview = chatModel::toggleVirtualScreenPreview,
+                    onAttachPreviewSurface = chatModel::attachVirtualScreenSurface,
+                    onDetachPreviewSurface = chatModel::detachVirtualScreenSurface,
+                    onStop = {
+                        if (!flags.stopEnabled) return@ChatTopBar
+                        stopping = true
+                        val errorGeneration = resetRequestError()
+                        actionScope.launch {
+                            try {
+                                chatModel.stop().handleFailure { setRequestErrorIfCurrent(errorGeneration, UiText.Literal(it)) }
+                            } finally {
+                                stopping = false
+                            }
                         }
-                    }
-                },
-                onClear = {
-                    if (!flags.clearEnabled) return@ChatTopBar
-                    if (hasContentToClear) showClearDialog = true else performClear()
-                },
-                onReport = { showReportDialog = true },
-            )
-        },
-        composerContent = {
-            val selection = TextRange(selectionStart, selectionEnd).coerceIn(0, draftText.length)
-            val editorValue = TextFieldValue(
-                draftText,
-                selection,
-                composition?.takeIf { it.max <= draftText.length && !it.collapsed },
-            )
-            ChatPromptComposer(
-                state = composer,
-                attachments = attachments,
-                isImporting = isImporting,
-                sendEnabled = flags.sendEnabled,
-                steerEnabled = flags.steerEnabled,
-                dictationEnabled = flags.dictationEnabled,
-                editorValue = editorValue,
-                onEditorValueChange = { value ->
-                    selectionStart = value.selection.start
-                    selectionEnd = value.selection.end
-                    composition = value.composition
-                    if (draftText != value.text) {
-                        draftText = value.text
+                    },
+                    onClear = {
+                        if (!flags.clearEnabled) return@ChatTopBar
+                        if (hasContentToClear) showClearDialog = true else performClear()
+                    },
+                    onReport = { showReportDialog = true },
+                )
+            },
+            composerContent = {
+                val selection = TextRange(selectionStart, selectionEnd).coerceIn(0, draftText.length)
+                val editorValue = TextFieldValue(
+                    draftText,
+                    selection,
+                    composition?.takeIf { it.max <= draftText.length && !it.collapsed },
+                )
+                ChatPromptComposer(
+                    state = composer,
+                    attachments = attachments,
+                    isImporting = isImporting,
+                    sendEnabled = flags.sendEnabled,
+                    steerEnabled = flags.steerEnabled,
+                    dictationEnabled = flags.dictationEnabled,
+                    editorValue = editorValue,
+                    onEditorValueChange = { value ->
+                        selectionStart = value.selection.start
+                        selectionEnd = value.selection.end
+                        composition = value.composition
+                        if (draftText != value.text) {
+                            draftText = value.text
+                            draftRevision++
+                            editedAfterSubmit = true
+                        }
+                    },
+                    onRemoveAttachment = { image ->
+                        savedAttachments = encodeImages(attachments.filterNot { it.path == image.path })
                         draftRevision++
                         editedAfterSubmit = true
-                    }
-                },
-                onRemoveAttachment = { image ->
-                    savedAttachments = encodeImages(attachments.filterNot { it.path == image.path })
-                    draftRevision++
-                    editedAfterSubmit = true
-                },
-                onSend = { submitDraft(isSteer = false) },
-                onSteer = { submitDraft(isSteer = true) },
-                onToggleDictation = {
-                    if (flags.dictationEnabled) {
-                        actionScope.launch { chatModel.toggleDictation() }
-                    }
-                },
-                onCancelDictation = chatModel::cancelDictation,
-            ) {
-                ImageAttachmentMenu(
-                    cwd = cwd,
-                    clearGeneration = clearGeneration,
-                    enabled = flags.attachEnabled,
-                    error = attachmentError,
-                    preparingCamera = preparingCamera,
-                    onPreparingCameraChange = { preparingCamera = it },
-                    onCreateCameraCapture = chatModel::createCameraCapture,
-                    onImportPickedImage = { uri -> startImport { chatModel.importAttachment(uri) } },
-                    onImportCameraCapture = { id -> startImport { chatModel.importCameraCapture(id) } },
-                    onError = { attachmentError = it },
-                )
-            }
-        },
-    )
+                    },
+                    onSend = { submitDraft(isSteer = false) },
+                    onSteer = { submitDraft(isSteer = true) },
+                    onToggleDictation = {
+                        if (flags.dictationEnabled) {
+                            actionScope.launch { chatModel.toggleDictation() }
+                        }
+                    },
+                    onCancelDictation = chatModel::cancelDictation,
+                ) {
+                    ImageAttachmentMenu(
+                        cwd = cwd,
+                        clearGeneration = clearGeneration,
+                        enabled = flags.attachEnabled,
+                        error = attachmentError,
+                        preparingCamera = preparingCamera,
+                        onPreparingCameraChange = { preparingCamera = it },
+                        onCreateCameraCapture = chatModel::createCameraCapture,
+                        onImportPickedImage = { uri -> startImport { chatModel.importAttachment(uri) } },
+                        onImportCameraCapture = { id -> startImport { chatModel.importCameraCapture(id) } },
+                        onError = { attachmentError = it },
+                    )
+                }
+            },
+        )
+    }
 
     ChatDialogs(
         showClearDialog = canShowClearDialog(showClearDialog, flags),

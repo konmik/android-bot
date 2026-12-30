@@ -115,6 +115,8 @@
     <string name="chat_error_attach_image">Could not attach the image.</string>
     <string name="chat_error_open_chat">Could not open the chat.</string>
     <string name="chat_error_open_project">Could not open the project.</string>
+    <string name="chat_error_open_browser">Could not open the browser.</string>
+    <string name="chat_error_open_link">Could not open the link.</string>
     <string name="chat_error_empty_input">Enter a message or attach an image.</string>
     <string name="chat_error_load_older_messages">Could not load older messages.</string>
     <string name="chat_error_rejected_request">%1$s rejected the request.</string>

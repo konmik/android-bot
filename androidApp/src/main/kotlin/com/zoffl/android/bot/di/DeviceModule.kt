@@ -15,9 +15,9 @@ import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
 import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.android.bot.gateway.device.ScreenshotFrames
+import com.zoffl.android.bot.gateway.links.AndroidLinkLauncher
 import com.zoffl.android.bot.gateway.monitor.AndroidAppVersion
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.speech.SpeechGateway
 import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
@@ -38,7 +38,7 @@ import org.koin.dsl.module
 
 fun deviceModule() = module {
     singleOf(::AndroidAppVersion)
-    singleOf(::AndroidBrowserLauncher)
+    singleOf(::AndroidLinkLauncher)
     singleOf(::AndroidClipboard)
     singleOf(::AdbIdentityStore)
     singleOf(::AdbDiscovery)

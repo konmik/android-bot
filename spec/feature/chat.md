@@ -46,9 +46,9 @@ The top bar reserves a fixed space on the right for the ten Braille spinner fram
 
 The chat renders bot text with a selectable Material Markdown renderer that supports headings, emphasis, lists, code, quotes, and tables, and updates as answers stream in.
 
-### Links in bot answers open in registered Android apps.
+### Links in bot answers open web URLs in the default system browser.
 
-Markdown links and bare web URLs are clickable and use Android's ACTION_VIEW intent to open the registered app or browser.
+Markdown links and bare web URLs open in the default system browser via a browsable ACTION_VIEW browser selector intent, while non-web links use ACTION_VIEW for their registered Android app.
 
 ### Tool calls use a compact timeline in the message stream.
 
