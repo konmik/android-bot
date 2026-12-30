@@ -16,26 +16,34 @@ import com.zoffl.android.bot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
 import io.mockk.mockk
-import java.io.Closeable
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 
 class ProviderHostTestClient(
     context: suspend () -> Result<ProviderContext, String>,
     deviceControl: AndroidDeviceControl,
     ioDispatcher: CoroutineDispatcher,
     host: AgentHostGateway,
-) : Closeable {
+) {
     val visibility = AppVisibility(mockDispatchers())
+    private val providerHost = ProviderHostGateway(host, mockDispatchers(ioDispatcher))
     val gateway = ProviderSessionCoordinator(
         deviceControl,
         mockDispatchers(ioDispatcher),
-        ProviderHostGateway(host, mockDispatchers(ioDispatcher)),
+        providerHost,
         mockk<ProjectChats> { coEvery { providerContext() } coAnswers { context() } },
         ProjectLock(mockDispatchers()),
         visibility,
     )
-    val authentication = ProviderAuthentication(gateway, mockDispatchers(ioDispatcher))
-    private val client = ProviderModelsClient(gateway)
+    val authentication = ProviderAuthentication(
+        gateway,
+        providerHost,
+        mockDispatchers(io = ioDispatcher, main = Dispatchers.Unconfined, mainImmediate = Dispatchers.Unconfined),
+    )
+    private val client = ProviderModelsClient(
+        gateway,
+        mockDispatchers(io = ioDispatcher, main = Dispatchers.Unconfined, mainImmediate = Dispatchers.Unconfined),
+    )
     val state = client.state
     suspend fun load() = client.load()
     suspend fun query(query: ProviderQuery) = client.query(query)
@@ -44,5 +52,5 @@ class ProviderHostTestClient(
     suspend fun signIn(provider: String, method: String) = authentication.signIn(provider, method)
     fun respond(value: String) = authentication.respond(value)
     fun setUiVisible(visible: Boolean) = visibility.setVisible(visible)
-    override fun close() = client.close()
+    suspend fun close() = client.close()
 }

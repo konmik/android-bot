@@ -79,10 +79,10 @@ class ProviderScenario {
             val current = auth.value as? ProviderAuthState.Active
             val activePrompt = current?.activePrompt
             if (current != null && (token == null || current.sessionToken == token) &&
-                activePrompt != null && activePrompt.prompt is AuthPrompt.Input && !activePrompt.submitting
+                activePrompt != null && activePrompt.prompt is AuthPrompt.Input
             ) {
                 responses.add(answer)
-                auth.value = current.copy(activePrompt = activePrompt.copy(submitting = true))
+                auth.value = current.copy(activePrompt = null)
             }
             Result.Success(Unit)
         }
@@ -93,10 +93,10 @@ class ProviderScenario {
             val activePrompt = current?.activePrompt
             val prompt = activePrompt?.prompt as? AuthPrompt.Select
             if (current != null && (token == null || current.sessionToken == token) &&
-                prompt != null && prompt.options.any { it.id == optionId } && !activePrompt.submitting
+                prompt != null && prompt.options.any { it.id == optionId }
             ) {
                 responses.add(optionId)
-                auth.value = current.copy(activePrompt = activePrompt.copy(submitting = true))
+                auth.value = current.copy(activePrompt = null)
             }
             Result.Success(Unit)
         }

@@ -9,6 +9,8 @@ import com.zoffl.android.bot.stateful.device.VirtualScreenSettingsState
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.Stateful
+import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -16,10 +18,7 @@ import kotlinx.coroutines.launch
 
 sealed interface VirtualScreenSectionState {
     data object Loading : VirtualScreenSectionState
-    data class Loaded(
-        val alwaysOn: Boolean,
-        val saving: Boolean = false,
-    ) : VirtualScreenSectionState
+    data class Loaded(val alwaysOn: Boolean) : VirtualScreenSectionState
 }
 
 data class DeviceControlUiState(
@@ -36,7 +35,6 @@ private fun deviceControlUiState(
         VirtualScreenSettingsState.Unloaded -> VirtualScreenSectionState.Loading
         is VirtualScreenSettingsState.Loaded -> VirtualScreenSectionState.Loaded(
             alwaysOn = virtualScreen.alwaysOn,
-            saving = virtualScreen.saving,
         )
     },
 )
@@ -54,7 +52,7 @@ class DeviceControlViewModel(
     val state: StateFlow<DeviceControlUiState> = stateful.state
 
     init {
-        viewModelScope.launch { virtualScreenSettings.ensureLoaded() }
+        viewModelScope.launch { virtualScreenSettings.ensureLoaded().handleFailure { log { it } } }
     }
 
     suspend fun setVirtualScreenAlwaysOn(enabled: Boolean): Result<Unit, String> =

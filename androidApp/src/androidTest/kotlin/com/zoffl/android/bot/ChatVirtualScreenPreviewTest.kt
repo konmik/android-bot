@@ -118,8 +118,8 @@ class ChatVirtualScreenPreviewTest {
             every { hide() } answers {
                 previewState.value = VirtualScreenPreviewState.Hidden
             }
-            every { attachSurface(any()) } just Runs
-            every { detachSurface(any()) } just Runs
+            every { attachSurface(any()) } returns Unit
+            every { detachSurface(any()) } returns Unit
         }
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")

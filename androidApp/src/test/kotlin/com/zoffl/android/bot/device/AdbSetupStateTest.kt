@@ -1,51 +1,55 @@
 package com.zoffl.android.bot.device
 
-import com.zoffl.android.bot.util.AppDispatchers
-import com.zoffl.android.bot.fixtures.mockDispatchers
-import io.mockk.every
-import io.mockk.coEvery
-import io.mockk.spyk
-import io.mockk.mockk
-import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.AdbDiscovery
+import com.zoffl.android.bot.gateway.device.AdbIdentityStore
+import com.zoffl.android.bot.gateway.device.AdbSettingsStore
+import com.zoffl.android.bot.gateway.device.AdbTransport
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
+import com.zoffl.android.bot.stateful.device.AdbConnection
+import com.zoffl.android.bot.stateful.device.AdbConnectionState
+import com.zoffl.android.bot.stateful.device.AdbSetupState
+import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
+import com.zoffl.android.bot.stateful.device.generation
+import com.zoffl.android.bot.util.Result
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.runs
+import io.mockk.spyk
 import java.io.File
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.android.bot.gateway.device.AdbDiscovery
-import com.zoffl.android.bot.gateway.device.AdbIdentityStore
-import com.zoffl.android.bot.gateway.device.AdbPairingClient
-import com.zoffl.android.bot.gateway.device.AdbSettingsStore
-import com.zoffl.android.bot.gateway.device.AdbTransport
-import com.zoffl.android.bot.stateful.device.AdbConnection
-import com.zoffl.android.bot.stateful.device.AdbSetupState
-import com.zoffl.android.bot.stateful.device.AdbConnectionState
-import com.zoffl.android.bot.util.Result
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
-import org.junit.After
-import org.junit.Before
-import com.zoffl.android.bot.stateful.device.generation
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -54,10 +58,20 @@ class AdbSetupStateTest {
     @Before fun ownDiscoveryCallbacksOnTheAppDispatchers() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun restoreAppDispatchers() { Dispatchers.resetMain() }
 
-    private fun adbSetup(context: Context, dispatcher: CoroutineDispatcher, connection: AdbConnection? = null): AndroidAdbSetup {
+    private fun adbSetup(
+        context: Context,
+        dispatcher: CoroutineDispatcher,
+        connection: AdbConnection? = null,
+    ): Pair<AndroidAdbSetup, AdbConnection> {
         val identity = AdbIdentityStore(context, mockDispatchers(dispatcher))
         val conn = connection ?: AdbConnection(AdbTransport(context, identity, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
-        return AndroidAdbSetup(conn, AdbSettingsStore(context, mockDispatchers(dispatcher)), AdbPairingClient(identity, mockDispatchers(dispatcher)), AdbDiscovery(context, mockDispatchers(dispatcher, Dispatchers.Main.immediate)), mockDispatchers(dispatcher))
+        val setup = AndroidAdbSetup(
+            AdbSettingsStore(context, mockDispatchers(dispatcher)),
+            conn,
+            AdbDiscovery(context, mockDispatchers(dispatcher, Dispatchers.Main.immediate)),
+            mockDispatchers(dispatcher),
+        )
+        return setup to conn
     }
 
     @Test
@@ -71,11 +85,11 @@ class AdbSetupStateTest {
         val transport = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
         val connection = mockk<AdbConnection> {
             every { state } returns transport
-            coEvery { restartHelper() } returns Result.Failure("Android debugging disconnected.")
+            coEvery { reconnectHelper() } returns Result.Failure("Android debugging disconnected.")
             coEvery { disconnectTransport(any()) } answers { transport.value = AdbConnectionState.Disconnected(generation = transport.value.generation) }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = adbSetup(context, dispatcher, connection)
+        val [setup] = adbSetup(context, dispatcher, connection)
         setup.start()
         try {
             setup.disconnect().assertSuccess()
@@ -118,7 +132,7 @@ class AdbSetupStateTest {
             }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = adbSetup(context, dispatcher)
+        val [setup] = adbSetup(context, dispatcher)
         setup.start()
         try {
             for (message in listOf(null, "Settings storage was denied")) {
@@ -148,14 +162,13 @@ class AdbSetupStateTest {
     }
 
     @Test
-    fun unreadableIdentityFailsPairingAndConnectionWithoutEnablingAutomaticConnection() = runTest {
+    fun unreadableIdentityFailsConnectionWithoutEnablingAutomaticConnection() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val identity = File(context.noBackupFilesDir, "adb-identity.p12").apply { writeText("damaged identity") }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = adbSetup(context, dispatcher)
+        val [setup] = adbSetup(context, dispatcher)
         setup.start()
         repeat(2) {
-            assertTrue(setup.pair(1234, "123456").assertFailure().isNotEmpty())
             assertTrue(setup.connect(1234).assertFailure().isNotEmpty())
         }
         assertFalse(setup.state.value.enabled)
@@ -168,26 +181,21 @@ class AdbSetupStateTest {
     fun rejectsSetupBeforeTheApplicationStarts() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = adbSetup(context, dispatcher)
+        val [setup] = adbSetup(context, dispatcher)
         assertEquals("Device control has not started.", setup.enableAutoConnect().assertFailure())
         assertEquals("Device control has not started.", setup.disconnect().assertFailure())
-        assertEquals("Device control has not started.", setup.pair(1234, "123456").assertFailure())
         assertEquals("Device control has not started.", setup.connect(1234).assertFailure())
         assertEquals("Device control has not started.", setup.awaitConnection().assertFailure())
         assertEquals(AdbSetupState(), setup.state.value)
     }
 
     @Test
-    fun rejectsInvalidPairingAndConnectionInputsWithoutStartingNativeWork() = runTest {
+    fun rejectsInvalidConnectionInputsWithoutStartingNativeWork() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = adbSetup(context, dispatcher)
+        val [setup] = adbSetup(context, dispatcher)
         for (port in listOf(-1, 0, 65536)) {
-            assertEquals("Enter a valid pairing port.", setup.pair(port, "123456").assertFailure())
             assertEquals("Enter a valid connection port.", setup.connect(port).assertFailure())
-        }
-        for (code in listOf("", "12345", "1234567", "12345x", "123 56")) {
-            assertEquals("Enter the six-digit pairing code.", setup.pair(1234, code).assertFailure())
         }
         assertFalse(setup.state.value.enabled)
     }
@@ -196,7 +204,7 @@ class AdbSetupStateTest {
     fun disconnectPersistsDisabledStateAndRejectsAnOldEnableRequest() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = adbSetup(context, dispatcher)
+        val [setup] = adbSetup(context, dispatcher)
         setup.start()
         setup.enableAutoConnect().assertSuccess()
         runCurrent()
@@ -208,7 +216,7 @@ class AdbSetupStateTest {
         assertFalse(setup.state.value.enabled)
         assertEquals(previousGeneration + 1, setup.state.value.setupGeneration)
         assertFalse(context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", true))
-        setup.enableAutoConnect(previousGeneration).assertSuccess()
+        assertEquals("Android debugging setup was cancelled.", setup.enableAutoConnect(previousGeneration).assertFailure())
         assertFalse(setup.state.value.enabled)
         setup.enableAutoConnect().assertSuccess()
         runCurrent()
@@ -218,12 +226,44 @@ class AdbSetupStateTest {
     }
 
     @Test
+    fun disconnectRacingWithConnectReturnsFailureAndDisconnectsStaleTransport() = runTest {
+        val context = RuntimeEnvironment.getApplication()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
+        lateinit var setup: AndroidAdbSetup
+        var disconnectJob: Job? = null
+        val connection = mockk<AdbConnection> {
+            every { state } returns connectionState
+            coEvery { reconnectHelper() } returns Result.Failure("Android debugging disconnected.")
+            coEvery { disconnectTransport(any()) } just runs
+            coEvery { connect(1234, any()) } coAnswers {
+                disconnectJob = launch { setup.disconnect() }
+                setup.state.first { it.setupGeneration > 0 }
+                Result.Success(Unit)
+            }
+        }
+        setup = AndroidAdbSetup(
+            AdbSettingsStore(context, mockDispatchers(dispatcher)),
+            connection,
+            AdbDiscovery(context, mockDispatchers(dispatcher, Dispatchers.Main.immediate)),
+            mockDispatchers(dispatcher),
+        )
+        setup.start()
+
+        assertEquals("Android debugging setup was cancelled.", setup.connect(1234).assertFailure())
+        disconnectJob?.join()
+        runCurrent()
+        assertFalse(setup.state.value.enabled)
+        coVerify(atLeast = 1) { connection.disconnectTransport(any()) }
+    }
+
+    @Test
     fun restoresSavedAutoConnectOnlyOnFirstStart() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val preferences = context.getSharedPreferences("adb", Context.MODE_PRIVATE)
         preferences.edit().putBoolean("enabled", true).commit()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = adbSetup(context, dispatcher)
+        val [setup] = adbSetup(context, dispatcher)
         setup.start()
         runCurrent()
         assertTrue(setup.state.value.enabled)

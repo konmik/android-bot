@@ -95,7 +95,7 @@ class AdbSession(
         }
     }
 
-    fun nextFrame(): ByteArray? =
+    fun takeNextFrame(): ByteArray? =
         nextCancelFrame() ?: nextPendingFrame()
 
     private fun nextCancelFrame(): ByteArray? {
@@ -166,14 +166,14 @@ class AdbConnectionManager(private val identity: Pair<PrivateKey, Certificate>) 
     override fun getDeviceName(): String = BuildConfig.APP_NAME
 }
 
-class AdbClientPool(private val identityStore: AdbIdentityStore) {
+class AdbClientHolder(
+    private val identityStore: AdbIdentityStore,
+    private val ioDispatcher: CoroutineDispatcher,
+) {
     private val adbLock = Mutex()
     private var adbManager: AdbConnectionManager? = null
 
-    suspend fun isConnected(): Boolean = adbLock.withLock { isManagerConnected(adbManager) }
-
-    private fun isManagerConnected(manager: AdbConnectionManager?): Boolean =
-        manager?.isConnected == true
+    suspend fun isConnected(): Boolean = adbLock.withLock { adbManager?.isConnected == true }
 
     suspend fun connect(port: Int?, allowAuthorizationPrompt: Boolean): Result<AdbConnectionManager, String> = adbLock.withLock {
         reuseConnectedAdbManager()?.let { return@withLock Result.Success(it) }
@@ -183,10 +183,6 @@ class AdbClientPool(private val identityStore: AdbIdentityStore) {
 
     private fun reuseConnectedAdbManager(): AdbConnectionManager? {
         val previous = adbManager ?: return null
-        return checkConnectedAdbManager(previous)
-    }
-
-    private fun checkConnectedAdbManager(previous: AdbConnectionManager): AdbConnectionManager? {
         if (previous.isConnected) return previous
         disconnectManagerQuietly(previous)
         adbManager = null
@@ -197,7 +193,7 @@ class AdbClientPool(private val identityStore: AdbIdentityStore) {
         val identity = identityStore.load().getOrElse { return Result.Failure(it) }
         val manager = AdbConnectionManager(identity).apply { isThrowOnUnauthorised = !allowAuthorizationPrompt }
         return try {
-            if (runInterruptible { manager.connect("127.0.0.1", port) }) Result.Success(manager)
+            if (runInterruptible(ioDispatcher) { manager.connect("127.0.0.1", port) }) Result.Success(manager)
             else Result.Failure("Android debugging connection failed.")
         } finally {
             finalizeAdbManagerConnection(manager)
@@ -214,97 +210,64 @@ class AdbClientPool(private val identityStore: AdbIdentityStore) {
     }
 }
 
-class AdbIncomingDispatcher(
-    private val emitTransportEvent: (AdbTransportEvent) -> Unit,
-    private val emitPreviewEvent: (AdbPreviewEvent) -> Unit,
-) {
-    private val incomingEventHandlers: Map<String, (AdbSession, WireHelperIncomingEvent) -> Unit> = mapOf(
-        "takeover" to ::emitTakeoverEvent,
-        "preview-inactive" to { active, _ -> emitPreviewEvent(AdbPreviewEvent.Inactive(active.generation())) },
-        "preview-active" to ::emitPreviewActiveEvent,
-    )
+sealed interface AdbIncomingEvent {
+    data class TargetTakenOver(val event: AdbTakeoverEvent) : AdbIncomingEvent
+    data class Preview(val event: AdbPreviewEvent) : AdbIncomingEvent
+}
 
-    fun dispatch(active: AdbSession, value: WireHelperIncomingEvent, line: String) {
-        val event = value.event
-        if (event != null) dispatchNamedIncomingEvent(active, event, value, line)
-        else deliverPendingReply(active, value.id, line)
+class AdbIncomingDispatcher {
+    fun dispatch(active: AdbSession, value: WireHelperIncomingEvent, line: String): AdbIncomingEvent? = when (value.event) {
+        "takeover" -> takeoverEvent(value)
+        "preview-inactive" -> AdbIncomingEvent.Preview(AdbPreviewEvent.Inactive)
+        "preview-active" -> previewActiveEvent(value)
+        else -> deliverPendingReply(active, value.id, line)
     }
 
-    private fun dispatchNamedIncomingEvent(
-        active: AdbSession,
-        event: String,
-        value: WireHelperIncomingEvent,
-        line: String,
-    ) {
-        val handler = incomingEventHandlers[event]
-        if (handler != null) handler(active, value) else deliverPendingReply(active, value.id, line)
+    private fun takeoverEvent(value: WireHelperIncomingEvent): AdbIncomingEvent? {
+        val owner = value.owner ?: return null
+        val generation = value.generation ?: return null
+        return AdbIncomingEvent.TargetTakenOver(AdbTakeoverEvent(owner, generation))
     }
 
-    private fun emitTakeoverEvent(active: AdbSession, value: WireHelperIncomingEvent) {
-        val owner = value.owner ?: return
-        emitTakeoverForOwner(active, owner, value.generation)
+    private fun previewActiveEvent(value: WireHelperIncomingEvent): AdbIncomingEvent? {
+        val width = positiveAdbDimension(value.width) ?: return null
+        val height = positiveAdbDimension(value.height) ?: return null
+        return AdbIncomingEvent.Preview(AdbPreviewEvent.Active(width, height))
     }
 
-    private fun emitTakeoverForOwner(active: AdbSession, owner: String, generation: Long?) {
-        if (generation != null) {
-            emitTransportEvent(AdbTransportEvent.TargetTakenOver(owner, active.generation(), generation))
-        }
-    }
-
-    private fun emitPreviewActiveEvent(active: AdbSession, value: WireHelperIncomingEvent) {
-        val width = positiveAdbDimension(value.width) ?: return
-        emitPreviewActiveWithWidth(active, width, value.height)
-    }
-
-    private fun emitPreviewActiveWithWidth(active: AdbSession, width: Int, rawHeight: Int?) {
-        val height = positiveAdbDimension(rawHeight) ?: return
-        emitPreviewEvent(AdbPreviewEvent.Active(active.generation(), width, height))
-    }
-
-    private fun deliverPendingReply(active: AdbSession, id: String?, line: String) {
-        val pending = active.removePending(id) ?: return
+    private fun deliverPendingReply(active: AdbSession, id: String?, line: String): AdbIncomingEvent? {
+        val pending = active.removePending(id) ?: return null
         val result = decodeAdbReply(line)
-        emitReplyTakeoverIfNeeded(active, pending, result)
+        val event = replyTakeoverEvent(pending, result)
         pending.deliver(result)
+        return event
     }
 
-    private fun emitReplyTakeoverIfNeeded(active: AdbSession, pending: AdbPendingRequest, result: Result<String, DeviceError>) {
-        val targetGeneration = pending.targetGeneration()
-        if (result is Result.Failure && result.error.code == "user_takeover" && targetGeneration != null) {
-            emitTransportEvent(AdbTransportEvent.TargetTakenOver(pending.owner(), active.generation(), targetGeneration))
+    private fun replyTakeoverEvent(
+        pending: AdbPendingRequest,
+        result: Result<String, DeviceError>,
+    ): AdbIncomingEvent? {
+        val targetGeneration = pending.targetGeneration() ?: return null
+        return if (result is Result.Failure && result.error.code == "user_takeover") {
+            AdbIncomingEvent.TargetTakenOver(AdbTakeoverEvent(pending.owner(), targetGeneration))
+        } else {
+            null
         }
     }
 }
 
-suspend fun runAdbSessionWriteLoop(
-    active: AdbSession,
-    nextFrame: () -> ByteArray?,
-    onRetire: (AdbSession) -> Unit,
-) {
-    try {
-        active.forEachOutgoingSignal {
-            while (true) {
-                val frame = nextFrame() ?: break
-                active.write(frame)
-            }
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-    } finally {
-        onRetire(active)
-    }
-}
-
-fun adbSessionLines(active: AdbSession, ioDispatcher: CoroutineDispatcher): Flow<String> = flow {
+fun adbSessionLines(active: AdbSession, ioDispatcher: CoroutineDispatcher): Flow<Result<String, DeviceError>> = flow {
     while (true) {
         when (
             val result = readBoundedLine(active.reader(), 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher)
         ) {
-            is Result.Failure -> continue
+            is Result.Failure -> {
+                emit(result)
+                break
+            }
             is Result.Success -> {
                 val line = result.value ?: break
-                emit(line)
+                emit(Result.Success(line))
             }
         }
     }

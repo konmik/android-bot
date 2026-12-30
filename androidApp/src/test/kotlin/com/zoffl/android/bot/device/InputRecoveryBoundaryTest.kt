@@ -1,16 +1,16 @@
 package com.zoffl.android.bot.device
 
-import com.zoffl.android.bot.util.AppDispatchers
-import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Process
-import com.zoffl.android.bot.fixtures.mockAdbConnection
-import com.zoffl.android.bot.gateway.device.AdbInputRecoveryStore
-import com.zoffl.android.bot.gateway.device.InputRecoveryRecord
 import com.zoffl.android.bot.AdbInputMethod
 import com.zoffl.android.bot.AdbInputProvider
+import com.zoffl.android.bot.fixtures.mockAdbConnection
+import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.AdbInputGateway
+import com.zoffl.android.bot.gateway.device.AdbInputRecoveryStore
+import com.zoffl.android.bot.gateway.device.InputRecoveryRecord
 import com.zoffl.android.bot.stateful.device.AdbInputSession
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -46,19 +47,21 @@ class InputRecoveryBoundaryTest {
     @After fun teardownMain() { Dispatchers.resetMain() }
 
     @Test
-    fun recoveryRestoresTheMainKeyboardAndIgnoresADestroyedService() {
-        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
-        val native = withInput(session) {
-            session.requestRecoveryIfIdle("previous/.Keyboard")
+    fun recoveryRestoresTheMainKeyboardAndIgnoresADestroyedService() = runTest(dispatcher) {
+        val dispatchers = mockDispatchers(dispatcher)
+        val gateway = AdbInputGateway(dispatchers)
+        val native = withInput(gateway) {
+            gateway.recoverKeyboard("previous/.Keyboard")
             assertEquals(listOf("previous/.Keyboard"), it.switched)
         }
-        session.requestRecoveryIfIdle("another/.Keyboard")
+        gateway.recoverKeyboard("another/.Keyboard")
         assertEquals(listOf("previous/.Keyboard"), native.switched)
     }
 
     @Test
-    fun recoveryDoesNotReplaceAnUnrelatedKeyboardOrUseAnAbsentPreviousKeyboard() {
-        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
+    fun recoveryDoesNotReplaceAnUnrelatedKeyboardOrUseAnAbsentPreviousKeyboard() = runTest(dispatcher) {
+        val dispatchers = mockDispatchers(dispatcher)
+        val gateway = AdbInputGateway(dispatchers)
         var currentIme: String? = null
         var previousIme = "previous/.Keyboard"
         val store = mockk<AdbInputRecoveryStore> {
@@ -66,15 +69,16 @@ class InputRecoveryBoundaryTest {
             coEvery { currentDefaultIme() } answers { Result.Success(currentIme) }
             coEvery { read() } answers { Result.Success(InputRecoveryRecord(previousIme, "")) }
         }
-        val provider = AdbInputProvider(session, store, mockDispatchers(dispatcher))
+        val session = AdbInputSession(mockAdbConnection(), gateway, store, dispatchers)
+        val provider = AdbInputProvider(session, dispatchers)
         ShadowBinder.setCallingUid(Process.myUid())
-        withInput(session) { native ->
+        withInput(gateway) { native ->
             currentIme = null; provider.call("recover", null, null)
             currentIme = "user/.Keyboard"; provider.call("recover", null, null)
             currentIme = "bot/.Keyboard"; previousIme = ""; provider.call("recover", null, null)
             previousIme = "null"; provider.call("recover", null, null)
-            session.requestRecoveryIfIdle("")
-            session.requestRecoveryIfIdle("null")
+            gateway.recoverKeyboard("")
+            gateway.recoverKeyboard("null")
             assertTrue(native.switched.isEmpty())
             previousIme = "previous/.Keyboard"; provider.call("recover", null, null)
             assertEquals(listOf("previous/.Keyboard"), native.switched)
@@ -82,32 +86,38 @@ class InputRecoveryBoundaryTest {
     }
 
     @Test
-    fun aRejectedKeyboardSwitchDoesNotCrashRecoveryOrPreventAnotherAttempt() {
-        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
-        withInput(session) { native ->
+    fun aRejectedKeyboardSwitchDoesNotCrashRecoveryOrPreventAnotherAttempt() = runTest(dispatcher) {
+        val dispatchers = mockDispatchers(dispatcher)
+        val gateway = AdbInputGateway(dispatchers)
+        withInput(gateway) { native ->
             native.failure = SecurityException("The keyboard is unavailable")
-            session.requestRecoveryIfIdle("previous/.Keyboard")
+            assertTrue(gateway.recoverKeyboard("previous/.Keyboard") is Result.Failure)
             native.failure = null
-            session.requestRecoveryIfIdle("previous/.Keyboard")
+            assertTrue(gateway.recoverKeyboard("previous/.Keyboard") is Result.Success)
             assertEquals(listOf("previous/.Keyboard", "previous/.Keyboard"), native.switched)
         }
     }
 
     @Test
-    fun aVirtualDisplayKeyboardCannotChangeTheMainKeyboard() {
+    fun aVirtualDisplayKeyboardCannotChangeTheMainKeyboard() = runTest(dispatcher) {
         val display = ShadowDisplayManager.addDisplay("w320dp-h480dp")
         try {
-            val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
-            withInput(session, display) { native ->
-                session.requestRecoveryIfIdle("previous/.Keyboard")
+            val dispatchers = mockDispatchers(dispatcher)
+            val gateway = AdbInputGateway(dispatchers)
+            withInput(gateway, display) { native ->
+                gateway.recoverKeyboard("previous/.Keyboard")
                 assertTrue(native.switched.isEmpty())
             }
         } finally { ShadowDisplayManager.removeDisplay(display) }
     }
 
-    private fun withInput(session: AdbInputSession, displayId: Int = 0, block: (NativeSwitch) -> Unit): NativeSwitch {
+    private suspend fun withInput(
+        gateway: AdbInputGateway,
+        displayId: Int = 0,
+        block: suspend (NativeSwitch) -> Unit,
+    ): NativeSwitch {
         val native = NativeSwitch()
-        val service = AdbInputMethod(session, AppDispatchers())
+        val service = AdbInputMethod(gateway)
         val controller = ServiceController.of(service, Intent()).create()
         try {
             val display = service.getSystemService(DisplayManager::class.java).getDisplay(displayId)

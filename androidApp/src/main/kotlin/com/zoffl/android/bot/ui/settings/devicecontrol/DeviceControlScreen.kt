@@ -90,7 +90,7 @@ private fun isVirtualScreenChecked(section: VirtualScreenSectionState): Boolean 
     section is VirtualScreenSectionState.Loaded && section.alwaysOn
 
 private fun isVirtualScreenEnabled(section: VirtualScreenSectionState, saving: Boolean): Boolean =
-    section is VirtualScreenSectionState.Loaded && !section.saving && !saving
+    section is VirtualScreenSectionState.Loaded && !saving
 
 @Composable
 private fun VirtualScreenCategory(

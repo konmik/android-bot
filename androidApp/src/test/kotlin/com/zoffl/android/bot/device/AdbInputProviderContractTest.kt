@@ -3,19 +3,22 @@ package com.zoffl.android.bot.device
 import android.app.Application
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
+import android.inputmethodservice.InputMethodService
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
+import com.zoffl.android.bot.AdbInputProvider
 import com.zoffl.android.bot.fixtures.mockAdbConnection
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.AdbInputGateway
 import com.zoffl.android.bot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.android.bot.gateway.device.InputRecoveryRecord
-import com.zoffl.android.bot.AdbInputProvider
 import com.zoffl.android.bot.stateful.device.AdbInputSession
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,12 +70,11 @@ class AdbInputProviderContractTest {
 
     @Test
     fun unexpectedFailureReturnsAnErrorInsteadOfThrowing() {
-        val dispatcher = Dispatchers.Unconfined
+        val dispatchers = mockDispatchers(Dispatchers.Unconfined)
         val session = mockk<AdbInputSession> {
             every { state } throws IllegalStateException("Input unavailable")
         }
-        val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), mockDispatchers(dispatcher))
-        val provider = AdbInputProvider(session, store, mockDispatchers(dispatcher))
+        val provider = AdbInputProvider(session, dispatchers)
         provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
         ShadowBinder.setCallingUid(2000)
         assertEquals("Input unavailable", provider.call("generation", null, null).getString("error"))
@@ -99,8 +101,11 @@ class AdbInputProviderContractTest {
 
     @Test
     fun recoverySkipsRequestWhenLeaseBecomesActiveDuringLookup() {
-        val dispatcher = Dispatchers.Unconfined
-        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
+        val dispatchers = mockDispatchers(Dispatchers.Unconfined)
+        val gateway = AdbInputGateway(dispatchers)
+        lateinit var session: AdbInputSession
+        val ime = mockk<InputMethodService>(relaxUnitFun = true)
+        gateway.onServiceCreated(ime)
         val store = mockk<AdbInputRecoveryStore> {
             every { expectedImeComponent() } returns "bot/.Keyboard"
             coEvery { currentDefaultIme() } coAnswers {
@@ -109,10 +114,15 @@ class AdbInputProviderContractTest {
             }
             coEvery { read() } returns Result.Success(InputRecoveryRecord("previous/.Keyboard", ""))
         }
-        val provider = AdbInputProvider(session, store, mockDispatchers(dispatcher))
+        session = AdbInputSession(mockAdbConnection(), gateway, store, dispatchers)
+        val provider = AdbInputProvider(session, dispatchers)
         ShadowBinder.setCallingUid(Process.myUid())
-        assertFalse(provider.call("recover", null, null).containsKey("error"))
-        assertNull(session.state.value.recovery)
+        try {
+            assertFalse(provider.call("recover", null, null).containsKey("error"))
+            verify(exactly = 0) { ime.switchInputMethod(any<String>()) }
+        } finally {
+            gateway.onServiceDestroyed(ime)
+        }
     }
 
     @Test
@@ -127,11 +137,12 @@ class AdbInputProviderContractTest {
     }
 
     private fun provider(): AdbInputProvider {
-        val dispatcher = Dispatchers.Unconfined
+        val dispatchers = mockDispatchers(Dispatchers.Unconfined)
         val app = RuntimeEnvironment.getApplication()
-        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
-        val store = AdbInputRecoveryStore(app, mockDispatchers(dispatcher))
-        return AdbInputProvider(session, store, mockDispatchers(dispatcher)).apply {
+        val gateway = AdbInputGateway(dispatchers)
+        val store = AdbInputRecoveryStore(app, dispatchers)
+        val session = AdbInputSession(mockAdbConnection(), gateway, store, dispatchers)
+        return AdbInputProvider(session, dispatchers).apply {
             attachInfo(app, ProviderInfo().apply { authority = "test.adb-input" })
         }
     }

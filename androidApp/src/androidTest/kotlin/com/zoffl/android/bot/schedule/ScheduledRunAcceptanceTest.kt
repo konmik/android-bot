@@ -7,7 +7,7 @@ import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.TaskSchedule
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
@@ -84,7 +84,7 @@ class ScheduledRunAcceptanceTest {
             val runner = ScheduleService(
                 schedules,
                 mockk<AndroidAdbSetup> { coEvery { start() } returns false },
-                mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Unit },
+                mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Result.Success(Unit) },
                 mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) },
                 projects,
                 mockk(),

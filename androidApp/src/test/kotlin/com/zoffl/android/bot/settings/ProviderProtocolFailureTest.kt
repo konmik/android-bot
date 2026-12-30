@@ -8,6 +8,7 @@ import com.zoffl.android.bot.gateway.runtime.HostSessionKey
 import com.zoffl.android.bot.gateway.runtime.hostEventEnvelope
 import com.zoffl.android.bot.gateway.runtime.toJsonObject
 import com.zoffl.android.bot.gateway.settings.AvailableModel
+import com.zoffl.android.bot.gateway.settings.ModelRef
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.ProviderContext
 import com.zoffl.android.bot.gateway.settings.ProviderHostGateway
@@ -27,11 +28,11 @@ import com.zoffl.android.bot.util.appJson
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import java.io.Closeable
 import java.io.IOException
 import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -57,10 +58,19 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderProtocolFailureTest {
+    private suspend fun withTransport(dispatcher: CoroutineDispatcher, block: suspend (Transport) -> Unit) {
+        val transport = Transport(dispatcher)
+        try {
+            block(transport)
+        } finally {
+            transport.close()
+        }
+    }
+
     @Test
     fun endOfInputAndReaderFailuresReleaseThePendingRequestAndItsDeviceOwner() = runTest {
         for (failure in listOf(null, IOException(), IOException("Pipe was lost"))) {
-            Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            withTransport(StandardTestDispatcher(testScheduler)) { transport ->
                 val loading = async { transport.execute() }
                 transport.commands.receive()
                 transport.readerFailure = failure
@@ -76,7 +86,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun malformedCatalogEventsStopRefreshingWithoutDiscardingTheLastCatalog() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             val previous = ProviderCatalog(models = listOf(AvailableModel("test", "model", "Model")), refreshing = true)
             val initial = async { transport.execute() }
             transport.reply(transport.commands.receive(), success = true, data = previous.toWireJson())
@@ -97,7 +107,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun malformedSuccessfulRepliesFailTheOperationAndAllowTheSameConnectionToRetry() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             val loading = async { transport.execute() }
             val command = transport.commands.receive()
             transport.reply(command, success = true, data = JsonPrimitive("not a catalog"))
@@ -114,7 +124,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun repliesWithoutASuccessFlagOrErrorStillProvideAnActionableFailure() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             for (success in listOf<Boolean?>(null, false)) {
                 val loading = async { transport.execute() }
                 transport.reply(transport.commands.receive(), success)
@@ -127,7 +137,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun fatalEventsWithoutAnErrorFailTheRequestAndCloseItsConnection() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             val loading = async { transport.execute() }
             transport.commands.receive()
             transport.events.send("""{"type":"fatal"}""")
@@ -140,7 +150,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun aContextFailureDoesNotOpenATransportAndClosingRejectsFurtherResolution() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             var resolutions = 0
             coEvery { transport.sessions.providerContext() } coAnswers {
                 resolutions++
@@ -158,7 +168,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun closingWhileResolvingContextPreventsTheLateContextFromOpeningATransport() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             val context = CompletableDeferred<ProviderContext>()
             val first = async { transport.execute() }
             transport.reply(transport.commands.receive(), success = true)
@@ -169,8 +179,10 @@ class ProviderProtocolFailureTest {
             val loading = async { transport.execute() }
             runCurrent()
             assertTrue(transport.working())
-            transport.client.close()
+            val closing = async { transport.client.close() }
+            runCurrent()
             context.complete(ProviderContext())
+            closing.await()
             assertEquals("Provider settings are closed.", loading.await().assertFailure())
             assertEquals(0, transport.connections)
             runCurrent()
@@ -181,7 +193,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun unsolicitedAuthenticationAndUnknownEventsCannotCompleteAnotherRequest() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             val loading = async { transport.execute() }
             val command = transport.commands.receive()
             for (event in listOf("{}", """{"type":"future_event"}""",
@@ -198,7 +210,7 @@ class ProviderProtocolFailureTest {
 
     @Test
     fun aWriteFailureWithoutAMessageDoesNotLeaveARequestActive() = runTest {
-        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+        withTransport(StandardTestDispatcher(testScheduler)) { transport ->
             transport.writeFailure = IOException()
             assertEquals("Provider settings stopped.", transport.execute().assertFailure())
             runCurrent()
@@ -211,7 +223,7 @@ class ProviderProtocolFailureTest {
         }
     }
 
-    private class Transport(dispatcher: CoroutineDispatcher) : Closeable {
+    private class Transport(dispatcher: CoroutineDispatcher) {
         val deviceControl = testDeviceControl(dispatcher)
         val events = Channel<String>(Channel.UNLIMITED)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
@@ -249,15 +261,19 @@ class ProviderProtocolFailureTest {
                 Result.Success(worker)
             }
         }
+        private val providerHost = ProviderHostGateway(agentHost, mockDispatchers(dispatcher))
         val coordinator = ProviderSessionCoordinator(
             deviceControl,
             mockDispatchers(dispatcher),
-            ProviderHostGateway(agentHost, mockDispatchers(dispatcher)),
+            providerHost,
             sessions,
             ProjectLock(mockDispatchers()),
             AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator)
+        val client = ProviderModelsClient(
+            coordinator,
+            mockDispatchers(io = dispatcher, main = Dispatchers.Unconfined, mainImmediate = Dispatchers.Unconfined),
+        )
 
         fun working(): Boolean = when (val current = client.state.value) {
             is Readiness.Ready -> current.state.working
@@ -265,7 +281,7 @@ class ProviderProtocolFailureTest {
             Readiness.Loading, Readiness.NotSetUp -> false
         }
 
-        suspend fun execute() = coordinator.getCatalog()
+        suspend fun execute() = coordinator.setDefault(ModelRef("test", "model"))
 
         suspend fun reply(command: JsonObject, success: Boolean?, data: JsonElement = ProviderCatalog().toWireJson()) {
             events.send(buildJsonObject {
@@ -276,7 +292,7 @@ class ProviderProtocolFailureTest {
             }.toString())
         }
 
-        override fun close() {
+        suspend fun close() {
             client.close()
             events.close()
             commands.close()

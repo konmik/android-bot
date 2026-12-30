@@ -1,121 +1,135 @@
 package com.zoffl.android.bot.stateful.settings
 
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
-import com.zoffl.android.bot.gateway.settings.ProviderContext
-import com.zoffl.android.bot.gateway.settings.ProviderQuery
-import com.zoffl.android.bot.stateful.AppVisibilityState
+import com.zoffl.android.bot.gateway.settings.ProviderRequestFailure
 
-data class CachedProviderQuery(val context: ProviderContext, val query: ProviderQuery, val catalog: ProviderCatalog)
-
-data class CoordinatorInternals(
-    val available: Boolean = true,
-    val activeOwner: String? = null,
-    val inFlightRequests: Set<String> = emptySet(),
-    val inFlightRefreshes: Map<String, Long> = emptyMap(),
-    val content: ProviderCoordinatorCatalog = ProviderCoordinatorCatalog.Unloaded(),
-    val catalogVersion: Long = 0L,
-    val queries: List<CachedProviderQuery> = emptyList(),
-    val connectionEpoch: Long = 0L,
-    val activityRevision: Long = 0L,
-)
-
-data class IdleDisconnectKey(val epoch: Long, val activityRevision: Long, val visibilityRevision: Long)
-
-private fun hasActiveRefreshForVersion(internals: CoordinatorInternals): Boolean =
-    internals.inFlightRefreshes.values.any { it == internals.catalogVersion }
-
-private fun projectedContent(internals: CoordinatorInternals): ProviderCoordinatorCatalog {
-    val content = internals.content
-    if (content !is ProviderCoordinatorCatalog.Loaded || !hasActiveRefreshForVersion(internals)) return content
-    return if (content.catalog.refreshing) content
-    else ProviderCoordinatorCatalog.Loaded(content.catalog.copy(refreshing = true))
+private fun isCatalogRefreshing(content: ProviderCoordinatorCatalog): Boolean {
+    val catalog = content.catalogOrNull() ?: return false
+    return catalog.refreshing
 }
 
-fun toPublicState(internals: CoordinatorInternals): ProviderCoordinatorState =
-    if (!internals.available) ProviderCoordinatorState.Closed
-    else ProviderCoordinatorState.Active(internals.activeOwner != null, internals.inFlightRequests.isNotEmpty(), projectedContent(internals))
-
-fun computeIdleDisconnectKey(internals: CoordinatorInternals, visibility: AppVisibilityState): IdleDisconnectKey? =
-    if (isIdleDisconnectEligible(internals, visibility)) {
-        IdleDisconnectKey(internals.connectionEpoch, internals.activityRevision, visibility.revision)
-    } else null
-
-private fun isIdleDisconnectEligible(internals: CoordinatorInternals, visibility: AppVisibilityState): Boolean =
-    internals.available && internals.activeOwner != null && !visibility.visible && isCatalogWorkIdle(internals)
-
-private fun isCatalogWorkIdle(internals: CoordinatorInternals): Boolean =
-    internals.inFlightRequests.isEmpty() && internals.inFlightRefreshes.isEmpty() && internals.content.catalogOrNull()?.refreshing != true
-
-fun catalogContentChanged(previous: ProviderCatalog?, next: ProviderCatalog?): Boolean =
-    previous?.copy(refreshing = false, refreshError = null) != next?.copy(refreshing = false, refreshError = null)
-
-fun applyCatalogUpdate(current: CoordinatorInternals, fetched: ProviderCatalog, incrementVersion: Boolean): CoordinatorInternals {
-    val previousCatalog = current.content.catalogOrNull()
-    val nextRev = if (previousCatalog?.refreshing == true || fetched.refreshing) current.activityRevision + 1 else current.activityRevision
-    val clearedQueries = if (catalogContentChanged(previousCatalog, fetched)) emptyList() else current.queries
-    val nextVersion = if (incrementVersion) current.catalogVersion + 1 else current.catalogVersion
-    return current.copy(content = ProviderCoordinatorCatalog.Loaded(fetched), catalogVersion = nextVersion, queries = clearedQueries, activityRevision = nextRev)
+private fun nextCatalogRevision(active: ProviderCoordinatorState.Active, fetched: ProviderCatalog): Long {
+    val bump = isCatalogRefreshing(active.content) or fetched.refreshing
+    return if (bump) active.activityRevision + 1L else active.activityRevision
 }
 
-fun clearLoadedRefreshError(current: CoordinatorInternals): CoordinatorInternals {
-    if (!current.available) return current
-    val catalog = current.content.catalogOrNull() ?: return current
-    return if (catalog.refreshError == null) current
-    else current.copy(content = ProviderCoordinatorCatalog.Loaded(catalog.copy(refreshError = null)))
-}
-
-fun applyRefreshFailure(current: CoordinatorInternals, error: String): CoordinatorInternals = when (val c = current.content) {
-    is ProviderCoordinatorCatalog.Loaded -> current.copy(
-        content = ProviderCoordinatorCatalog.Loaded(c.catalog.copy(refreshing = false, refreshError = error.takeIf(String::isNotBlank))),
+fun applyActiveCatalog(
+    current: ProviderCoordinatorState,
+    fetched: ProviderCatalog,
+): ProviderCoordinatorState {
+    if (current !is ProviderCoordinatorState.Active) return current
+    return current.copy(
+        content = ProviderCoordinatorCatalog.Loaded(fetched),
+        activityRevision = nextCatalogRevision(current, fetched),
     )
-    is ProviderCoordinatorCatalog.Unloaded -> current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = error))
 }
 
-fun isConnectionActive(snapshot: CoordinatorInternals, epoch: Long): Boolean =
-    snapshot.available && snapshot.activeOwner != null && snapshot.connectionEpoch == epoch
+fun applyCatalogIfConnected(
+    current: ProviderCoordinatorState,
+    fetched: ProviderCatalog,
+): ProviderCoordinatorState {
+    val active = current as? ProviderCoordinatorState.Active ?: return current
+    if (!active.connected) return current
+    return applyActiveCatalog(active, fetched)
+}
 
-fun isActivatedOwner(snapshot: CoordinatorInternals, owner: String): Boolean =
-    snapshot.available && snapshot.activeOwner == owner
+fun clearActiveRefreshError(current: ProviderCoordinatorState): ProviderCoordinatorState {
+    val active = current as? ProviderCoordinatorState.Active ?: return current
+    val catalog = active.content.catalogOrNull() ?: return active
+    if (catalog.refreshError == null) return active
+    return active.copy(content = ProviderCoordinatorCatalog.Loaded(catalog.copy(refreshError = null)))
+}
 
-fun withLiveRefreshFlags(snapshot: CoordinatorInternals, catalog: ProviderCatalog): ProviderCatalog {
-    val live = snapshot.content.catalogOrNull() ?: return catalog
+private fun failedLoadedCatalog(catalog: ProviderCatalog, error: String): ProviderCoordinatorCatalog.Loaded =
+    ProviderCoordinatorCatalog.Loaded(
+        catalog.copy(refreshing = false, refreshError = error.takeIf(String::isNotBlank)),
+    )
+
+fun applyActiveRefreshFailure(
+    current: ProviderCoordinatorState,
+    error: String,
+): ProviderCoordinatorState {
+    if (current !is ProviderCoordinatorState.Active) return current
+    val content = current.content
+    val nextContent = if (content is ProviderCoordinatorCatalog.Loaded) {
+        failedLoadedCatalog(content.catalog, error)
+    } else {
+        ProviderCoordinatorCatalog.Unloaded(error = error)
+    }
+    return current.copy(content = nextContent)
+}
+
+fun applyInitialLoadFailure(
+    current: ProviderCoordinatorState,
+    error: String,
+): ProviderCoordinatorState {
+    val active = current as? ProviderCoordinatorState.Active ?: return current
+    if (active.content is ProviderCoordinatorCatalog.Loaded) return active
+    return active.copy(content = ProviderCoordinatorCatalog.Unloaded(error = error))
+}
+
+fun detachActiveCoordinator(
+    current: ProviderCoordinatorState,
+    message: String,
+): ProviderCoordinatorState {
+    val active = current as? ProviderCoordinatorState.Active ?: return current
+    val catalog = active.content.catalogOrNull()
+    val nextContent = if (catalog == null) {
+        active.content
+    } else {
+        ProviderCoordinatorCatalog.Loaded(
+            catalog.copy(
+                refreshing = false,
+                refreshError = if (catalog.refreshing) message else catalog.refreshError,
+                connectedDraftId = null,
+            ),
+        )
+    }
+    return active.copy(connected = false, content = nextContent)
+}
+
+fun withLiveRefreshFlags(
+    snapshot: ProviderCoordinatorState,
+    catalog: ProviderCatalog,
+): ProviderCatalog {
+    val active = snapshot as? ProviderCoordinatorState.Active ?: return catalog
+    val live = active.content.catalogOrNull() ?: return catalog
     return catalog.copy(refreshing = live.refreshing, refreshError = live.refreshError)
 }
 
-fun findCachedQuery(
-    snapshot: CoordinatorInternals,
-    context: ProviderContext,
-    query: ProviderQuery,
-): CachedProviderQuery? = snapshot.queries.firstOrNull { it.context == context && it.query == query }
+private fun isActiveBusy(active: ProviderCoordinatorState.Active): Boolean =
+    active.working or isCatalogRefreshing(active.content)
 
-fun promoteCachedQuery(
-    current: CoordinatorInternals,
-    context: ProviderContext,
-    query: ProviderQuery,
-): CoordinatorInternals {
-    if (!current.available) return current
-    val cached = findCachedQuery(current, context, query) ?: return current
-    return current.copy(queries = current.queries.filterNot { it == cached } + cached)
+private fun isActiveIdle(active: ProviderCoordinatorState.Active): Boolean =
+    (!isActiveBusy(active)) and active.connected
+
+private fun isIdleActiveAtRevision(active: ProviderCoordinatorState.Active, expectedRevision: Long): Boolean =
+    (active.activityRevision == expectedRevision) and isActiveIdle(active)
+
+fun isIdleAtRevision(state: ProviderCoordinatorState, expectedRevision: Long): Boolean =
+    state is ProviderCoordinatorState.Active && isIdleActiveAtRevision(state, expectedRevision)
+
+private fun hasNoRefreshError(loaded: ProviderCoordinatorCatalog.Loaded): Boolean =
+    loaded.catalog.refreshError == null
+
+private fun canApplyDisconnectedRefreshFailure(
+    active: ProviderCoordinatorState.Active,
+    loaded: ProviderCoordinatorCatalog.Loaded,
+): Boolean = (!active.connected) and hasNoRefreshError(loaded)
+
+fun shouldApplyConnectRefreshFailure(current: ProviderCoordinatorState): Boolean {
+    val active = current as? ProviderCoordinatorState.Active ?: return false
+    return when (val content = active.content) {
+        is ProviderCoordinatorCatalog.Loaded -> canApplyDisconnectedRefreshFailure(active, content)
+        is ProviderCoordinatorCatalog.Unloaded -> true
+    }
 }
 
-fun isMatchingActiveCatalog(current: CoordinatorInternals, epoch: Long, startVersion: Long): Boolean =
-    isConnectionActive(current, epoch) && current.catalogVersion == startVersion
-
-fun isMatchingCatalogVersion(current: CoordinatorInternals, version: Long): Boolean =
-    current.available && current.catalogVersion == version
-
-fun shouldApplyConnectRefreshFailure(current: CoordinatorInternals, version: Long): Boolean =
-    isMatchingCatalogVersion(current, version) && hasDisconnectedCleanCatalog(current)
-
-private fun hasDisconnectedCleanCatalog(current: CoordinatorInternals): Boolean =
-    current.activeOwner == null && current.content.catalogOrNull()?.refreshError == null
-
 fun shouldApplyFetchRefreshFailure(
-    current: CoordinatorInternals,
-    startVersion: Long,
-    epoch: Long,
-    connected: Boolean,
-): Boolean = isMatchingCatalogVersion(current, startVersion) && canRecordFetchRefreshFailure(current, epoch, connected)
-
-private fun canRecordFetchRefreshFailure(current: CoordinatorInternals, epoch: Long, connected: Boolean): Boolean =
-    (connected && isConnectionActive(current, epoch)) || current.content is ProviderCoordinatorCatalog.Unloaded
+    current: ProviderCoordinatorState,
+    failure: ProviderRequestFailure,
+): Boolean {
+    val active = current as? ProviderCoordinatorState.Active ?: return false
+    return active.content is ProviderCoordinatorCatalog.Unloaded ||
+        (failure is ProviderRequestFailure.Failed && active.connected)
+}

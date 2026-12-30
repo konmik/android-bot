@@ -22,7 +22,7 @@ import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.schedule.TaskReference
 import com.zoffl.android.bot.util.Result

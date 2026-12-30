@@ -17,10 +17,11 @@ import com.zoffl.android.bot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
+import com.zoffl.android.bot.stateful.device.AdbSetupState
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.projects.ProjectChats
@@ -35,6 +36,7 @@ import com.zoffl.android.bot.util.map
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.mockk.spyk
 import java.io.File
 import java.time.Instant
@@ -162,10 +164,11 @@ class ScheduleTestFixture(
 suspend fun TestScope.withScheduleService(
     root: File,
     setup: AndroidAdbSetup = mockk {
+        every { state } returns MutableStateFlow(AdbSetupState(enabled = true, started = true))
         coEvery { start() } returns false
         coEvery { awaitConnection() } returns Result.Success(Unit)
     },
-    virtualScreenSettings: VirtualScreenSettings = mockk { coEvery { ensureLoaded() } returns Unit },
+    virtualScreenSettings: VirtualScreenSettings = mockk { coEvery { ensureLoaded() } returns Result.Success(Unit) },
     socketServer: DeviceSocketServer = mockk { coEvery { start() } returns Result.Success(Unit) },
     action: suspend (ScheduleTestFixture, ScheduleTasks, ScheduleService) -> Unit,
 ) {

@@ -211,7 +211,6 @@ class HiddenServerProtocolTest {
     fun previewRpcEmitsInactiveWhenNoVirtualDisplayIsActive(): Unit = runBlocking {
         val transport = testAdbTransport()
         val previewSurface = testPreviewSurface()
-        val generation = testAdbConnection().state.value.generation
         val surfaceTexture = SurfaceTexture(0)
         val surface = Surface(surfaceTexture)
         val nextEvent = async(start = CoroutineStart.UNDISPATCHED) {
@@ -220,7 +219,7 @@ class HiddenServerProtocolTest {
         try {
             previewSurface.attach(surface)
             transport.setPreviewEnabled(true).assertSuccess()
-            assertEquals(AdbPreviewEvent.Inactive(generation), nextEvent.await())
+            assertEquals(AdbPreviewEvent.Inactive, nextEvent.await())
         } finally {
             nextEvent.cancel()
             transport.setPreviewEnabled(false).assertSuccess()
@@ -234,7 +233,6 @@ class HiddenServerProtocolTest {
     fun previewRpcStreamsHardwareFramesOntoAttachedSurfaceForActiveVirtualDisplay(): Unit = runBlocking {
         val transport = testAdbTransport()
         val previewSurface = testPreviewSurface()
-        val generation = testAdbConnection().state.value.generation
         val owner = bind(DisplayPolicy.VirtualOnly)
         val launch = transport.launchHidden(
             owner,
@@ -254,7 +252,6 @@ class HiddenServerProtocolTest {
             previewSurface.attach(surface)
             transport.setPreviewEnabled(true).assertSuccess()
             val active = nextActive.await()
-            assertEquals(generation, active.connectionGeneration)
             assertEquals(launch.geometry.screenWidth, active.width)
             assertEquals(launch.geometry.screenHeight, active.height)
             withTimeout(10_000L) { frameArrived.await() }
@@ -288,7 +285,7 @@ class HiddenServerProtocolTest {
         }
         val surface = Surface(surfaceTexture)
         try {
-            assertTrue(transport.disconnect(expectedGeneration = generationBefore))
+            transport.disconnect(shutdownHelper = false).assertSuccess()
             val reconnected = withTimeout(10_000L) {
                 connection.state.first { it is AdbConnectionState.Connected && it.generation > generationBefore }
             }
@@ -302,7 +299,6 @@ class HiddenServerProtocolTest {
                 previewSurface.attach(surface)
                 transport.setPreviewEnabled(true).assertSuccess()
                 val active = nextActive.await()
-                assertEquals(generationAfter, active.connectionGeneration)
                 assertEquals(launch.geometry.screenWidth, active.width)
                 assertEquals(launch.geometry.screenHeight, active.height)
                 withTimeout(10_000L) { frameArrived.await() }

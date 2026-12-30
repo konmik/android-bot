@@ -1,4 +1,4 @@
-package com.zoffl.android.bot.service.device
+package com.zoffl.android.bot.stateful.device
 
 import android.net.LocalServerSocket
 import android.net.LocalSocket
@@ -29,7 +29,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,7 +41,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class DeviceSocketServerState(
     val status: Result<Unit, String> = Result.Failure("Device control has not started."),
@@ -83,7 +82,7 @@ class DeviceSocketServer(
         listener = null
         scope.cancel()
         scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-        closeServerIfOpen(server)
+        server?.let(::closeServerSocket)
         removeSocketFile()
         stateful.update { copy(status = Result.Failure("Device control stopped.")) }
     }
@@ -91,10 +90,6 @@ class DeviceSocketServer(
     private fun removeSocketFile() {
         val path = storage.deviceControlSocketFile()
         if (path.exists() && !path.isDirectory) path.delete()
-    }
-
-    private fun closeServerIfOpen(server: LocalServerSocket?) {
-        if (server != null) closeServerSocket(server)
     }
 
     private fun bindLocked(): Result<Unit, String> {
@@ -132,7 +127,11 @@ class DeviceSocketServer(
             listener = server
             bound = true
             val activeServer = server
-            scope.launch { accept(activeServer) }
+            scope.launch {
+                captureResult("Device socket accept loop failed.") {
+                    acceptLoop(activeServer)
+                }.handleFailure { log { it } }
+            }
             return Result.Success(Unit)
         } finally {
             if (!bound) cleanupUnboundSockets(server, duplicated)
@@ -162,19 +161,11 @@ class DeviceSocketServer(
         captureResult("Could not close server socket.") { server.close() }.handleFailure { log { it } }
     }
 
-    private suspend fun accept(server: LocalServerSocket) {
-        while (acceptOnce(server)) {
-            continue
+    private suspend fun acceptLoop(server: LocalServerSocket) {
+        while (currentCoroutineContext().isActive) {
+            val socket = acceptNextSocket(server) ?: return
+            dispatchAcceptedClient(socket)
         }
-    }
-
-    private suspend fun acceptOnce(server: LocalServerSocket): Boolean =
-        currentCoroutineContext().isActive && acceptActiveClient(server)
-
-    private fun acceptActiveClient(server: LocalServerSocket): Boolean {
-        val socket = acceptNextSocket(server) ?: return false
-        dispatchAcceptedClient(socket)
-        return true
     }
 
     private fun acceptNextSocket(server: LocalServerSocket): LocalSocket? = try {
@@ -202,21 +193,17 @@ class DeviceSocketServer(
             closeSocket(socket)
             return
         }
-        launchClientSession(clientId, socket)
+        scope.launch {
+            captureResult("Device socket client session failed.") {
+                runClientSession(clientId, socket)
+            }.handleFailure { log { it } }
+        }
     }
 
     private fun tryAdmitClient(): String? {
         val clientId = UUID.randomUUID().toString()
-        stateful.update { admitClientState(this, clientId) }
-        return if (clientId in state.value.activeClients) clientId else null
-    }
-
-    private fun admitClientState(current: DeviceSocketServerState, clientId: String): DeviceSocketServerState =
-        if (current.activeClients.size >= 32) current
-        else current.copy(activeClients = current.activeClients + clientId)
-
-    private fun launchClientSession(clientId: String, socket: LocalSocket) {
-        scope.launch { runClientSession(clientId, socket) }
+        stateful.update { if (activeClients.size >= 32) this else copy(activeClients = activeClients + clientId) }
+        return clientId.takeIf { it in state.value.activeClients }
     }
 
     private suspend fun runClientSession(clientId: String, socket: LocalSocket) {
@@ -238,7 +225,7 @@ class DeviceSocketServer(
         try {
             val request = readAndDecodeRequest(socket) ?: return
             id = request.id
-            executeAuthorizedRequest(socket, request)
+            executeClientRequest(socket, request)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -266,7 +253,7 @@ class DeviceSocketServer(
         }
     }
 
-    private suspend fun executeAuthorizedRequest(socket: LocalSocket, request: IncomingDeviceRequest) = coroutineScope {
+    private suspend fun executeClientRequest(socket: LocalSocket, request: IncomingDeviceRequest) = coroutineScope {
         socket.soTimeout = 0
         var peerDisconnected = false
         var outcome: Result<DeviceResult, DeviceError> = Result.Failure(DeviceError("cancelled", "Device control was stopped."))
@@ -291,15 +278,19 @@ class DeviceSocketServer(
         request: IncomingDeviceRequest,
         isPeerDisconnected: () -> Boolean,
     ): Result<DeviceResult, DeviceError> = try {
-        withTimeout(request.timeoutMs.milliseconds) { router.execute(request) }
-    } catch (_: TimeoutCancellationException) {
-        currentCoroutineContext().ensureActive()
-        Result.Failure(DeviceError("timeout", "The device command timed out."))
+        executeBoundedDeviceCommand(request)
     } catch (cancelled: CancellationException) {
         if (!isPeerDisconnected()) throw cancelled
         Result.Failure(DeviceError("cancelled", "Device control was stopped."))
     } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
         Result.Failure(DeviceError("failed", commandFailureMessage(error)))
+    }
+
+    private suspend fun executeBoundedDeviceCommand(request: IncomingDeviceRequest): Result<DeviceResult, DeviceError> {
+        val result = withTimeoutOrNull(request.timeoutMs.milliseconds) { router.execute(request) }
+        currentCoroutineContext().ensureActive()
+        return result ?: Result.Failure(DeviceError("timeout", "The device command timed out."))
     }
 
     private fun commandFailureMessage(error: Exception): String =

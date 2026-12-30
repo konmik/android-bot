@@ -210,7 +210,6 @@ fun ProviderEditorScreen(
     }
 }
 
-@Composable
 private fun activeOrPreparedPromptOf(keyPrompt: ProviderKeyPrompt): AuthPrompt? = when (keyPrompt) {
     is ProviderKeyPrompt.Prepared -> keyPrompt.prompt
     is ProviderKeyPrompt.Active -> keyPrompt.prompt
@@ -224,13 +223,13 @@ private fun isPromptConnectable(prompt: AuthPrompt?, keyAnswer: String): Boolean
 }
 
 private fun canConnectReady(ready: ProviderEditorUiState.Ready, prompt: AuthPrompt?, keyAnswer: String): Boolean =
-    isConnectAvailable(ready) && !isPromptBusy(ready.keyPrompt) && isPromptConnectable(prompt, keyAnswer)
+    isConnectAvailable(ready) && !isPromptWaiting(ready.keyPrompt) && isPromptConnectable(prompt, keyAnswer)
 
 private fun isConnectAvailable(ready: ProviderEditorUiState.Ready): Boolean =
     ready.activity == ProviderEditorActivity.Idle && ready.selectedMethod.interactive && !ready.draftConnected
 
-private fun isPromptBusy(keyPrompt: ProviderKeyPrompt): Boolean =
-    keyPrompt == ProviderKeyPrompt.Waiting || (keyPrompt as? ProviderKeyPrompt.Active)?.submitting == true
+private fun isPromptWaiting(keyPrompt: ProviderKeyPrompt): Boolean =
+    keyPrompt == ProviderKeyPrompt.Waiting
 
 private fun isMethodSelectorEnabled(ready: ProviderEditorUiState.Ready): Boolean =
     ready.activity == ProviderEditorActivity.Idle && !ready.draftConnected && !isKeyPromptConnecting(ready.keyPrompt)
@@ -341,14 +340,14 @@ private fun ProviderConnectionSection(
             return@Column
         }
         val prompt = activeOrPreparedPromptOf(ready.keyPrompt)
-        val promptBusy = isPromptBusy(ready.keyPrompt)
-        ProviderConnectionPrompt(prompt, keyAnswer, !busy && !promptBusy, onEditKeyAnswer, onSubmitApiKey, onChooseKeyOption)
+        val promptWaiting = isPromptWaiting(ready.keyPrompt)
+        ProviderConnectionPrompt(prompt, keyAnswer, !busy && !promptWaiting, onEditKeyAnswer, onSubmitApiKey, onChooseKeyOption)
         if (prompt !is AuthPrompt.Select) {
             ProviderConnectButton(
                 ready = ready,
                 prompt = prompt,
                 keyAnswer = keyAnswer,
-                loading = promptBusy,
+                loading = promptWaiting,
                 onSubmitApiKey = onSubmitApiKey,
                 onStartInteractiveAuth = onStartInteractiveAuth,
             )

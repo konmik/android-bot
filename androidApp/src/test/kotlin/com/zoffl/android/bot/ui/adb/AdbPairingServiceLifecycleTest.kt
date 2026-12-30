@@ -4,11 +4,14 @@ import com.zoffl.android.bot.R
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.AdbPairingService
-import com.zoffl.android.bot.fixtures.mockAdbAuthorizationTimeout
-
+import com.zoffl.android.bot.stateful.device.AdbAuthorizationTimeout
+import com.zoffl.android.bot.stateful.device.AdbAuthorizationTimeoutState
 import com.zoffl.android.bot.stateful.device.AdbPairing
 import com.zoffl.android.bot.stateful.device.PairingStatus
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
+import com.zoffl.android.bot.util.Result
+import io.mockk.just
+import io.mockk.runs
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -124,7 +127,14 @@ class AdbPairingServiceLifecycleTest {
             coEvery { start() } returns true
         }
         val connection = mockk<AdbConnection> { every { state } returns connectionState }
-        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), mockDispatchers(dispatcher))
+        val pairing = AdbPairing(
+            connection,
+            setup,
+            mockTimeout(),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockDispatchers(dispatcher),
+        )
         val controller = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockk(relaxed = true)), Intent())
         try {
             controller.create()
@@ -337,14 +347,25 @@ class AdbPairingServiceLifecycleTest {
             }
         }
 
+    private fun mockTimeout(): AdbAuthorizationTimeout {
+        val state = MutableStateFlow(AdbAuthorizationTimeoutState(disabled = true))
+        return mockk {
+            every { this@mockk.state } returns state
+            every { startObserving() } just runs
+            coEvery { refresh() } answers { Result.Success(state.value.disabled) }
+        }
+    }
+
     private suspend fun <T> TestScope.withPairing(action: suspend (AdbPairing, AndroidAdbSetup) -> T): T {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
         val identity = AdbIdentityStore(app, mockDispatchers(dispatcher))
         val connection = AdbConnection(AdbTransport(app, identity, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(app, mockDispatchers(dispatcher)), AdbPairingClient(identity, mockDispatchers(dispatcher)), AdbDiscovery(app, mockDispatchers(dispatcher, Dispatchers.Main.immediate)), mockDispatchers(dispatcher))
-        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), mockDispatchers(dispatcher))
+        val discovery = AdbDiscovery(app, mockDispatchers(dispatcher, Dispatchers.Main.immediate))
+        val pairingClient = AdbPairingClient(identity, mockDispatchers(dispatcher))
+        val setup = AndroidAdbSetup(AdbSettingsStore(app, mockDispatchers(dispatcher)), connection, discovery, mockDispatchers(dispatcher))
+        val pairing = AdbPairing(connection, setup, mockTimeout(), discovery, pairingClient, mockDispatchers(dispatcher))
         return try {
             action(pairing, setup)
         } finally {

@@ -21,8 +21,8 @@ import com.zoffl.android.bot.result.assertSuccess
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import com.zoffl.android.bot.gateway.device.DeviceResult
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
@@ -96,7 +96,7 @@ class ScheduledSessionTest {
         fun schedules() = ScheduleTasks(store, AndroidScheduleAlarms(app, mockDispatchers(Dispatchers.IO)), mockDispatchers())
 
         private fun defaultSetup() = mockk<AndroidAdbSetup> { coEvery { start() } returns false }
-        private fun defaultVirtualScreen() = mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Unit }
+        private fun defaultVirtualScreen() = mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Result.Success(Unit) }
         private fun defaultSocketServer() = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
 
         fun service(

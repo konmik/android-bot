@@ -9,6 +9,7 @@ import android.os.Bundle
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.android.bot.PreviewFrameProvider
+import com.zoffl.android.bot.util.Result
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,7 @@ class PreviewFrameProviderTest {
         val buffer = mockk<HardwareBuffer> {
             every { close() } answers { closed = true }
         }
-        every { gateway.renderHardwareBuffer(buffer) } returns true
+        every { gateway.renderHardwareBuffer(buffer) } returns Result.Success(Unit)
         val extras = Bundle().apply { putParcelable("buffer", buffer) }
         assertTrue(provider.call("preview-frame", null, extras).getBoolean("rendered"))
         assertTrue(closed)

@@ -4,6 +4,8 @@ import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
 import com.zoffl.android.bot.gateway.settings.ProviderAuthLinkMode
 import com.zoffl.android.bot.gateway.settings.ProviderAuthUpdate
+import com.zoffl.android.bot.gateway.settings.ProviderHostEvent
+import com.zoffl.android.bot.gateway.settings.ProviderHostGateway
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
@@ -12,38 +14,35 @@ import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.map
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class PreparedAuthAnswer(val prompt: AuthPrompt, val answer: String)
 
 data class ActiveAuthPrompt(
     val id: String,
     val prompt: AuthPrompt,
-    val submitting: Boolean = false,
     val error: String? = null,
 )
 
@@ -60,204 +59,195 @@ sealed interface ProviderAuthState {
     data object Closed : ProviderAuthState
 }
 
-private data class AuthPromptInternals(
-    val id: String,
-    val prompt: AuthPrompt,
-    val submitting: Boolean = false,
-    val error: String? = null,
-    val submitToken: String? = null,
-    val submitProgressRevision: Long = 0L,
+private data class SubmissionTarget(
+    val sessionToken: String,
+    val promptId: String,
+    val previousMessage: UiText?,
 )
 
-private sealed interface AuthInternals {
-    data object Idle : AuthInternals
-    data class Previewing(
-        val sessionToken: String,
-        val prompt: AuthPrompt? = null,
-    ) : AuthInternals
-    data class Active(
-        val sessionToken: String,
-        val activePrompt: AuthPromptInternals? = null,
-        val message: UiText? = null,
-        val url: String? = null,
-        val linkMode: ProviderAuthLinkMode? = null,
-        val userCode: String? = null,
-        val preparedAnswer: PreparedAuthAnswer? = null,
-        val progressRevision: Long = 0L,
-    ) : AuthInternals
-}
-
-private fun projectAuthPrompt(prompt: AuthPromptInternals): ActiveAuthPrompt = ActiveAuthPrompt(
-    id = prompt.id,
-    prompt = prompt.prompt,
-    submitting = prompt.submitting,
-    error = prompt.error,
-)
-
-private fun projectAuthState(coord: ProviderCoordinatorState, current: AuthInternals): ProviderAuthState = when (coord) {
+private fun reconcileAuthWithCoordinator(
+    current: ProviderAuthState,
+    coord: ProviderCoordinatorState,
+): ProviderAuthState = when (coord) {
     ProviderCoordinatorState.Closed -> ProviderAuthState.Closed
-    is ProviderCoordinatorState.Active -> projectActiveCoordinatorAuth(coord.connected, current)
+    is ProviderCoordinatorState.Active ->
+        if (!coord.connected && current is ProviderAuthState.Active) current.copy(activePrompt = null) else current
 }
 
-private fun projectActiveCoordinatorAuth(connected: Boolean, current: AuthInternals): ProviderAuthState = when (current) {
-    AuthInternals.Idle, is AuthInternals.Previewing -> ProviderAuthState.Idle
-    is AuthInternals.Active -> ProviderAuthState.Active(
-        sessionToken = current.sessionToken,
-        activePrompt = if (connected) current.activePrompt?.let(::projectAuthPrompt) else null,
-        message = current.message,
-        url = current.url,
-        linkMode = current.linkMode,
-        userCode = current.userCode,
+private fun applyAuthUpdate(
+    current: ProviderAuthState,
+    event: ProviderHostEvent.Auth,
+): ProviderAuthState {
+    val active = current as? ProviderAuthState.Active ?: return current
+    if (active.sessionToken != event.requestId) return current
+    return when (val update = event.update) {
+        is ProviderAuthUpdate.Prompt -> active.copy(activePrompt = ActiveAuthPrompt(update.promptId, update.value))
+        is ProviderAuthUpdate.PromptClosed -> closeMatchingPrompt(active, update.promptId)
+        is ProviderAuthUpdate.Progress -> applyProgressToActive(active, update)
+    }
+}
+
+private fun closeMatchingPrompt(active: ProviderAuthState.Active, promptId: String): ProviderAuthState.Active =
+    if (active.activePrompt?.id == promptId) active.copy(activePrompt = null) else active
+
+private fun applyProgressToActive(
+    active: ProviderAuthState.Active,
+    update: ProviderAuthUpdate.Progress,
+): ProviderAuthState.Active = active.copy(
+    message = update.message?.let(UiText::Literal),
+    url = update.url ?: active.url,
+    linkMode = update.linkMode ?: active.linkMode,
+    userCode = update.userCode ?: active.userCode,
+)
+
+private fun validateActiveSubmission(
+    active: ProviderAuthState.Active,
+    answer: String,
+    select: Boolean,
+): Result<SubmissionTarget, String> {
+    val activePrompt = active.activePrompt ?: return Result.Failure("No active authentication prompt.")
+    if (!matchesSubmissionPrompt(activePrompt.prompt, answer, select)) {
+        return Result.Failure("Invalid authentication response.")
+    }
+    return Result.Success(SubmissionTarget(active.sessionToken, activePrompt.id, active.message))
+}
+
+private fun matchesSessionToken(active: ProviderAuthState.Active, sessionToken: String?): Boolean =
+    sessionToken == null || active.sessionToken == sessionToken
+
+private fun validateSubmission(
+    current: ProviderAuthState,
+    sessionToken: String?,
+    answer: String,
+    select: Boolean,
+): Result<SubmissionTarget, String> {
+    if (current !is ProviderAuthState.Active) return Result.Failure("No active authentication session.")
+    if (!matchesSessionToken(current, sessionToken)) {
+        return Result.Failure("Authentication session does not match.")
+    }
+    return validateActiveSubmission(current, answer, select)
+}
+
+private fun matchesSubmissionPrompt(prompt: AuthPrompt, answer: String, select: Boolean): Boolean =
+    if (select) prompt is AuthPrompt.Select && prompt.options.any { it.id == answer }
+    else prompt is AuthPrompt.Input
+
+private fun matchingActiveAuth(
+    current: ProviderAuthState,
+    sessionToken: String,
+): ProviderAuthState.Active? {
+    if (current !is ProviderAuthState.Active) return null
+    return if (current.sessionToken == sessionToken) current else null
+}
+
+private fun matchingActivePrompt(
+    active: ProviderAuthState.Active,
+    promptId: String,
+): ActiveAuthPrompt? = active.activePrompt?.takeIf { it.id == promptId }
+
+private fun clearErrorOnPrompt(
+    active: ProviderAuthState.Active,
+    prompt: ActiveAuthPrompt,
+): ProviderAuthState.Active =
+    if (prompt.error == null) active else active.copy(activePrompt = prompt.copy(error = null))
+
+private fun clearPromptError(
+    current: ProviderAuthState,
+    target: SubmissionTarget,
+): ProviderAuthState {
+    val active = matchingActiveAuth(current, target.sessionToken) ?: return current
+    val prompt = matchingActivePrompt(active, target.promptId) ?: return current
+    return clearErrorOnPrompt(active, prompt)
+}
+
+private fun applyDeliveryOutcome(
+    current: ProviderAuthState,
+    target: SubmissionTarget,
+    sent: Result<Unit, String>,
+): ProviderAuthState {
+    val active = matchingActiveAuth(current, target.sessionToken) ?: return current
+    val prompt = matchingActivePrompt(active, target.promptId) ?: return current
+    return updateDeliveredPrompt(active, prompt, target.previousMessage, sent)
+}
+
+private fun clearMatchingAuthSession(
+    current: ProviderAuthState,
+    sessionToken: String,
+): ProviderAuthState = if (matchingActiveAuth(current, sessionToken) != null) ProviderAuthState.Idle else current
+
+private fun updateDeliveredPrompt(
+    active: ProviderAuthState.Active,
+    prompt: ActiveAuthPrompt,
+    previousMessage: UiText?,
+    sent: Result<Unit, String>,
+): ProviderAuthState.Active = when (sent) {
+    is Result.Success -> active.copy(
+        activePrompt = null,
+        message = if (active.message == previousMessage) {
+            UiText.Resource(R.string.provider_auth_submitting_response)
+        } else {
+            active.message
+        },
+    )
+    is Result.Failure -> active.copy(
+        activePrompt = prompt.copy(error = sent.error),
     )
 }
 
-class ProviderAuthentication(
-    private val coordinator: ProviderSessionCoordinator,
-    dispatchers: AppDispatchers,
-) {
-    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-    private inner class DerivedProviderAuthStateFlow : StateFlow<ProviderAuthState> {
-        override val value: ProviderAuthState
-            get() = projectAuthState(coordinator.state.value, internals.value)
+private fun previewPromptFromUpdate(update: ProviderAuthUpdate): Result<AuthPrompt?, UiText>? {
+    if (update !is ProviderAuthUpdate.Prompt) return null
+    return Result.Success(update.value)
+}
 
-        override val replayCache: List<ProviderAuthState>
-            get() = listOf(value)
+private fun previewPromptFromEvent(
+    event: ProviderHostEvent,
+    previewToken: String,
+): Result<AuthPrompt?, UiText>? {
+    if (event !is ProviderHostEvent.Auth) return null
+    if (event.requestId != previewToken) return null
+    return previewPromptFromUpdate(event.update)
+}
 
-        override suspend fun collect(collector: FlowCollector<ProviderAuthState>): Nothing {
-            combine(coordinator.state, internals, ::projectAuthState)
-                .distinctUntilChanged()
-                .collect(collector)
-            awaitCancellation()
-        }
+private fun previewClosedFromCoordinator(coord: ProviderCoordinatorState): Result<AuthPrompt?, UiText>? =
+    if (coord is ProviderCoordinatorState.Closed) {
+        Result.Failure(UiText.Literal("Provider settings are closed."))
+    } else {
+        null
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-    private val internals = MutableStateFlow<AuthInternals>(AuthInternals.Idle)
-    val state: StateFlow<ProviderAuthState> = DerivedProviderAuthStateFlow()
+class ProviderAuthentication(
+    private val coordinator: ProviderSessionCoordinator,
+    private val host: ProviderHostGateway,
+    dispatchers: AppDispatchers,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
+    private val slotLock = Any()
+    private var previewing = false
+    private var submittingPrompt: Pair<String, String>? = null
+    private val mutableState = MutableStateFlow(
+        reconcileAuthWithCoordinator(ProviderAuthState.Idle, coordinator.state.value),
+    )
+    val state: StateFlow<ProviderAuthState> = mutableState.asStateFlow()
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            coordinator.state.first { it is ProviderCoordinatorState.Closed }
-            internals.update { AuthInternals.Idle }
-            scope.cancel()
+            coordinator.state.collect(::handleCoordinatorState)
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            coordinator.authEvents.collect { event -> handleAuthEvent(event) }
-        }
-    }
-
-    private fun handleAuthEvent(event: ProviderAuthEvent) {
-        when (val update = event.update) {
-            is ProviderAuthUpdate.Prompt -> handlePromptEvent(event.sessionToken, update)
-            is ProviderAuthUpdate.PromptClosed -> handlePromptClosed(event.sessionToken, update.promptId)
-            is ProviderAuthUpdate.Progress -> handleProgressEvent(event.sessionToken, update)
-        }
-    }
-
-    private fun handlePromptEvent(sessionToken: String, event: ProviderAuthUpdate.Prompt) {
-        val submitToken = Uuid.random().toString()
-        val previous = internals.getAndUpdate { current ->
-            applyPromptToInternals(current, sessionToken, event, submitToken)
-        }
-        deliverPreparedAnswerIfMatched(previous, sessionToken, event, submitToken)
-    }
-
-    private fun applyPromptToInternals(
-        current: AuthInternals,
-        sessionToken: String,
-        event: ProviderAuthUpdate.Prompt,
-        submitToken: String,
-    ): AuthInternals = when (current) {
-        is AuthInternals.Previewing -> applyPromptToPreviewing(current, sessionToken, event)
-        is AuthInternals.Active -> applyPromptToActiveIfMatching(current, sessionToken, event, submitToken)
-        AuthInternals.Idle -> current
-    }
-
-    private fun applyPromptToPreviewing(
-        current: AuthInternals.Previewing,
-        sessionToken: String,
-        event: ProviderAuthUpdate.Prompt,
-    ): AuthInternals.Previewing = if (current.sessionToken == sessionToken) current.copy(prompt = event.value) else current
-
-    private fun applyPromptToActiveIfMatching(
-        current: AuthInternals.Active,
-        sessionToken: String,
-        event: ProviderAuthUpdate.Prompt,
-        submitToken: String,
-    ): AuthInternals.Active = if (current.sessionToken == sessionToken) applyPromptToActive(current, event, submitToken) else current
-
-    private fun applyPromptToActive(
-        current: AuthInternals.Active,
-        event: ProviderAuthUpdate.Prompt,
-        submitToken: String,
-    ): AuthInternals.Active {
-        val matched = current.preparedAnswer?.prompt == event.value
-        return current.copy(
-            activePrompt = AuthPromptInternals(
-                id = event.promptId,
-                prompt = event.value,
-                submitting = matched,
-                submitToken = submitToken.takeIf { matched },
-                submitProgressRevision = current.progressRevision,
-            ),
-            preparedAnswer = null,
-        )
-    }
-
-    private fun deliverPreparedAnswerIfMatched(
-        previous: AuthInternals,
-        sessionToken: String,
-        event: ProviderAuthUpdate.Prompt,
-        submitToken: String,
-    ) {
-        val prepared = matchingPreparedAnswer(previous, sessionToken, event.value) ?: return
-        deliverAnswer(prepared.answer, sessionToken, event.promptId, submitToken)
-    }
-
-    private fun matchingPreparedAnswer(
-        previous: AuthInternals,
-        sessionToken: String,
-        prompt: AuthPrompt,
-    ): PreparedAuthAnswer? {
-        val active = previous as? AuthInternals.Active ?: return null
-        if (active.sessionToken != sessionToken) return null
-        return active.preparedAnswer?.takeIf { it.prompt == prompt }
-    }
-
-    private fun handlePromptClosed(sessionToken: String, promptId: String) {
-        internals.update { current ->
-            if (current is AuthInternals.Active && matchesActivePrompt(current, sessionToken, promptId)) {
-                current.copy(activePrompt = null)
-            } else {
-                current
+            host.events.collect { event ->
+                if (event is ProviderHostEvent.Auth) {
+                    mutableState.update { current -> applyAuthUpdate(current, event) }
+                }
             }
         }
     }
 
-    private fun matchesActivePrompt(current: AuthInternals.Active, sessionToken: String, promptId: String): Boolean =
-        current.sessionToken == sessionToken && current.activePrompt?.id == promptId
-
-    private fun handleProgressEvent(sessionToken: String, event: ProviderAuthUpdate.Progress) {
-        internals.update { current -> applyProgressUpdate(current, sessionToken, event) }
+    private fun handleCoordinatorState(coord: ProviderCoordinatorState) {
+        val next = synchronized(slotLock) {
+            mutableState.updateAndGet { current -> reconcileAuthWithCoordinator(current, coord) }
+        }
+        if (next is ProviderAuthState.Closed) scope.cancel()
     }
-
-    private fun applyProgressUpdate(
-        current: AuthInternals,
-        sessionToken: String,
-        event: ProviderAuthUpdate.Progress,
-    ): AuthInternals {
-        if (current !is AuthInternals.Active || current.sessionToken != sessionToken) return current
-        return mergeProgressUpdate(current, event)
-    }
-
-    private fun mergeProgressUpdate(current: AuthInternals.Active, event: ProviderAuthUpdate.Progress): AuthInternals.Active =
-        current.copy(
-            message = event.message?.let(UiText::Literal),
-            url = event.url ?: current.url,
-            linkMode = event.linkMode ?: current.linkMode,
-            userCode = event.userCode ?: current.userCode,
-            progressRevision = current.progressRevision + 1L,
-        )
 
     suspend fun signIn(
         provider: String,
@@ -266,100 +256,140 @@ class ProviderAuthentication(
         prepared: PreparedAuthAnswer? = null,
         sessionToken: String = Uuid.random().toString(),
     ): Result<Unit, String> {
-        acquireSlot(AuthInternals.Active(sessionToken = sessionToken, preparedAnswer = prepared)).handleFailure {
-            return Result.Failure(it)
-        }
+        currentCoroutineContext().ensureActive()
+        claimAuthSlot(sessionToken).handleFailure { return Result.Failure(it) }
         return try {
+            if (prepared == null) {
+                coordinator.login(provider, method, draftId, sessionToken).map { }
+            } else {
+                signInWithPreparedAnswer(provider, method, draftId, prepared, sessionToken)
+            }
+        } finally {
+            releaseActiveSlot(sessionToken)
+        }
+    }
+
+    private suspend fun signInWithPreparedAnswer(
+        provider: String,
+        method: String,
+        draftId: String?,
+        prepared: PreparedAuthAnswer,
+        sessionToken: String,
+    ): Result<Unit, String> = coroutineScope {
+        val preparedJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            autoSubmitPreparedPrompt(sessionToken, prepared)
+        }
+        try {
             coordinator.login(provider, method, draftId, sessionToken).map { }
         } finally {
-            releaseSlot(sessionToken)
+            preparedJob.cancel()
         }
     }
 
-    private suspend fun acquireSlot(next: AuthInternals): Result<Unit, String> {
-        currentCoroutineContext().ensureActive()
-        if (isCoordinatorClosed()) return Result.Failure("Provider settings are closed.")
-        val after = internals.updateAndGet { current -> if (current is AuthInternals.Idle) next else current }
-        return resolveSlotOutcome(after, next)
-    }
-
-    private fun isCoordinatorClosed(): Boolean = coordinator.state.value is ProviderCoordinatorState.Closed
-
-    private fun resolveSlotOutcome(after: AuthInternals, next: AuthInternals): Result<Unit, String> {
-        val closed = isCoordinatorClosed()
-        if (after === next) return resolveClaimedSlot(next, closed)
-        return Result.Failure(if (closed) "Provider settings are closed." else "Authentication is already running.")
-    }
-
-    private fun resolveClaimedSlot(next: AuthInternals, closed: Boolean): Result<Unit, String> {
-        if (!closed) return Result.Success(Unit)
-        clearClaimedSlot(next)
-        return Result.Failure("Provider settings are closed.")
-    }
-
-    private fun clearClaimedSlot(next: AuthInternals) {
-        internals.update { if (it === next) AuthInternals.Idle else it }
-    }
-
-    private fun releaseSlot(token: String) {
-        internals.update { current ->
-            if (sessionTokenOf(current) == token) AuthInternals.Idle else current
+    private suspend fun autoSubmitPreparedPrompt(sessionToken: String, prepared: PreparedAuthAnswer) {
+        val firstPrompt = state.mapNotNull { current ->
+            val active = current as? ProviderAuthState.Active ?: return@mapNotNull null
+            if (active.sessionToken == sessionToken) active.activePrompt else null
+        }.first()
+        if (firstPrompt.prompt == prepared.prompt) {
+            submitAnswer(prepared.answer, sessionToken, firstPrompt.prompt is AuthPrompt.Select).handleFailure { }
         }
     }
 
-    private fun sessionTokenOf(current: AuthInternals): String? = when (current) {
-        is AuthInternals.Active -> current.sessionToken
-        is AuthInternals.Previewing -> current.sessionToken
-        AuthInternals.Idle -> null
+    private fun claimAuthSlot(sessionToken: String?): Result<Unit, String> = synchronized(slotLock) {
+        val current = reconcileAuthWithCoordinator(mutableState.value, coordinator.state.value)
+        mutableState.value = current
+        when {
+            current is ProviderAuthState.Closed -> Result.Failure("Provider settings are closed.")
+            previewing || current is ProviderAuthState.Active -> Result.Failure("Authentication is already running.")
+            else -> {
+                if (sessionToken != null) mutableState.value = ProviderAuthState.Active(sessionToken = sessionToken)
+                else previewing = true
+                Result.Success(Unit)
+            }
+        }
+    }
+
+    private fun clearSubmittingPrompt(sessionToken: String) {
+        val current = submittingPrompt ?: return
+        clearSubmittingPromptIfMatches(current, sessionToken)
+    }
+
+    private fun clearSubmittingPromptIfMatches(current: Pair<String, String>, sessionToken: String) {
+        if (current.first == sessionToken) submittingPrompt = null
+    }
+
+    private fun releaseActiveSlot(sessionToken: String) {
+        synchronized(slotLock) {
+            clearSubmittingPrompt(sessionToken)
+            mutableState.update { current -> clearMatchingAuthSession(current, sessionToken) }
+        }
     }
 
     suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, UiText> {
-        val previewId = Uuid.random().toString()
-        val previewToken = Uuid.random().toString()
-        acquireSlot(AuthInternals.Previewing(sessionToken = previewToken)).handleFailure { error ->
-            return Result.Failure(UiText.Literal(error))
-        }
-        var cleanup: Result<Unit, UiText> = Result.Success(Unit)
+        currentCoroutineContext().ensureActive()
+        claimAuthSlot(sessionToken = null).handleFailure { return Result.Failure(UiText.Literal(it)) }
         return try {
-            val prepared: Result<AuthPrompt?, UiText> = coroutineScope {
-                val outcomes = Channel<Result<AuthPrompt?, UiText>>(2)
-                var loginStarted = false
-                val prompt = launch(start = CoroutineStart.UNDISPATCHED) {
-                    val next = internals.mapNotNull { current ->
-                        (current as? AuthInternals.Previewing)?.takeIf { it.sessionToken == previewToken }?.prompt
-                    }.first()
-                    outcomes.trySend(Result.Success(next))
-                }
-                val attempt = launch {
-                    loginStarted = true
-                    val result = captureResult({ it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_editor_error_load_key_setup) }) {
-                        coordinator.login(provider, method, previewId, previewToken).fold(
-                            onSuccess = { Result.Success(Unit) },
-                            onFailure = { Result.Failure(UiText.Literal(it)) },
-                        )
-                    }.flatMap { it }
-                    outcomes.trySend(result.map { null })
-                }
-                try {
-                    outcomes.receive()
-                } finally {
-                    prompt.cancel()
-                    outcomes.close()
-                    withContext(NonCancellable) {
-                        attempt.cancelAndJoin()
-                        val coord = coordinator.state.value
-                        if (loginStarted && coord is ProviderCoordinatorState.Active && coord.connected) {
-                            cleanup = coordinator.discardProvider(previewId).fold(
-                                onSuccess = { Result.Success(Unit) },
-                                onFailure = { Result.Failure(UiText.Literal(it)) },
-                            )
-                        }
-                    }
-                }
-            }
-            prepared.flatMap { value -> cleanup.map { value } }
+            runPreviewPrompt(provider, method, Uuid.random().toString(), Uuid.random().toString())
         } finally {
-            releaseSlot(previewToken)
+            synchronized(slotLock) { previewing = false }
+        }
+    }
+
+    private suspend fun runPreviewPrompt(
+        provider: String,
+        method: String,
+        previewId: String,
+        previewToken: String,
+    ): Result<AuthPrompt?, UiText> = coroutineScope {
+        val outcomes = Channel<Result<AuthPrompt?, UiText>>(capacity = 4)
+        val eventCollector = launch(start = CoroutineStart.UNDISPATCHED) {
+            host.events.collect { event ->
+                previewPromptFromEvent(event, previewToken)?.let { outcomes.trySend(it).let { } }
+            }
+        }
+        val closeCollector = launch(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.state.collect { coord ->
+                previewClosedFromCoordinator(coord)?.let { outcomes.trySend(it).let { } }
+            }
+        }
+        val loginJob = launch(start = CoroutineStart.LAZY) {
+            outcomes.trySend(executePreviewLogin(provider, method, previewId, previewToken)).let { }
+        }
+        loginJob.start()
+        try {
+            outcomes.receive()
+        } finally {
+            eventCollector.cancel()
+            closeCollector.cancel()
+            outcomes.close()
+            cleanupPreviewLogin(loginJob, previewId)
+        }
+    }
+
+    private suspend fun executePreviewLogin(
+        provider: String,
+        method: String,
+        previewId: String,
+        previewToken: String,
+    ): Result<AuthPrompt?, UiText> = captureResult({ previewErrorText(it) }) {
+        coordinator.login(provider, method, previewId, previewToken).fold(
+            onSuccess = { Result.Success(null) },
+            onFailure = { Result.Failure(UiText.Literal(it)) },
+        )
+    }.flatMap { it }
+
+    private fun previewErrorText(error: Exception): UiText =
+        error.message?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_editor_error_load_key_setup)
+
+    private suspend fun cleanupPreviewLogin(loginJob: Job, previewId: String) {
+        withContext(NonCancellable) {
+            withTimeoutOrNull(3.seconds) { loginJob.cancelAndJoin() }
+            withTimeoutOrNull(5.seconds) {
+                captureResult("Discard preview provider.") {
+                    coordinator.discardProviderIfConnected(previewId)
+                }.flatMap { it }.handleFailure { }
+            }
         }
     }
 
@@ -370,111 +400,49 @@ class ProviderAuthentication(
         submitAnswer(optionId, sessionToken, select = true)
 
     private fun submitAnswer(answer: String, sessionToken: String?, select: Boolean): Result<Unit, String> {
-        if (!isCoordinatorConnected()) return Result.Success(Unit)
-        val submitToken = Uuid.random().toString()
-        val after = internals.updateAndGet { current ->
-            beginSubmission(current, answer, sessionToken, submitToken, select)
-        }
-        val target = activeSubmissionTarget(after, submitToken) ?: return Result.Success(Unit)
-        return deliverAnswer(answer, target.first, target.second, submitToken)
+        val coord = coordinator.state.value
+        if (coord !is ProviderCoordinatorState.Active || !coord.connected) return Result.Failure("Provider settings stopped.")
+        val target = claimSubmissionTarget(sessionToken, answer, select)
+            .fold(onSuccess = { it }, onFailure = { return Result.Failure(it) })
+        return deliverAndFinishSubmission(answer, target)
     }
 
-    private fun isCoordinatorConnected(): Boolean =
-        (coordinator.state.value as? ProviderCoordinatorState.Active)?.connected == true
-
-    private fun activeSubmissionTarget(after: AuthInternals, submitToken: String): Pair<String, String>? {
-        val active = after as? AuthInternals.Active ?: return null
-        val promptId = matchingPendingPromptId(active.activePrompt, submitToken) ?: return null
-        return active.sessionToken to promptId
-    }
-
-    private fun matchingPendingPromptId(prompt: AuthPromptInternals?, submitToken: String): String? =
-        prompt?.takeIf { isPendingSubmitToken(it, submitToken) }?.id
-
-    private fun isPendingSubmitToken(prompt: AuthPromptInternals, submitToken: String): Boolean =
-        prompt.submitting && prompt.submitToken == submitToken
-
-    private fun beginSubmission(
-        current: AuthInternals,
-        answer: String,
+    private fun claimSubmissionTarget(
         sessionToken: String?,
-        submitToken: String,
+        answer: String,
         select: Boolean,
-    ): AuthInternals {
-        val active = activeSessionMatching(current, sessionToken) ?: return current
-        val activePrompt = active.activePrompt ?: return current
-        if (!canSubmitPrompt(activePrompt, answer, select)) return current
-        return active.copy(
-            activePrompt = activePrompt.copy(
-                submitting = true,
-                submitToken = submitToken,
-                submitProgressRevision = active.progressRevision,
-                error = null,
-            ),
-        )
+    ): Result<SubmissionTarget, String> = synchronized(slotLock) {
+        val target = validateSubmission(mutableState.value, sessionToken, answer, select)
+            .fold(onSuccess = { it }, onFailure = { return@synchronized Result.Failure(it) })
+        val key = target.sessionToken to target.promptId
+        if (submittingPrompt == key) {
+            return@synchronized Result.Failure("Authentication response is already being submitted.")
+        }
+        submittingPrompt = key
+        mutableState.update { clearPromptError(it, target) }
+        Result.Success(target)
     }
 
-    private fun activeSessionMatching(current: AuthInternals, sessionToken: String?): AuthInternals.Active? {
-        val active = current as? AuthInternals.Active ?: return null
-        return active.takeIf { matchesOptionalSession(it, sessionToken) }
+    private fun deliverAndFinishSubmission(answer: String, target: SubmissionTarget): Result<Unit, String> {
+        var outcome: Result<Unit, String>? = null
+        return try {
+            val sent = captureResult({ it.message ?: "Provider settings stopped." }) {
+                host.answerAuthentication(answer, target.sessionToken, target.promptId)
+            }.flatMap { it }
+            outcome = sent
+            sent
+        } finally {
+            val finalResult = outcome ?: Result.Failure("Provider settings stopped.")
+            finishSubmission(target, finalResult)
+        }
     }
 
-    private fun matchesOptionalSession(active: AuthInternals.Active, sessionToken: String?): Boolean =
-        sessionToken == null || active.sessionToken == sessionToken
-
-    private fun canSubmitPrompt(activePrompt: AuthPromptInternals, answer: String, select: Boolean): Boolean =
-        !activePrompt.submitting && matchesSubmissionPrompt(activePrompt.prompt, answer, select)
-
-    private fun matchesSubmissionPrompt(prompt: AuthPrompt, answer: String, select: Boolean): Boolean =
-        if (select) prompt is AuthPrompt.Select && prompt.options.any { it.id == answer }
-        else prompt is AuthPrompt.Input
-
-    private fun deliverAnswer(answer: String, sessionToken: String, promptId: String, submitToken: String): Result<Unit, String> {
-        val sent = coordinator.answerAuthentication(answer, sessionToken, promptId)
-        internals.update { current -> applyAnswerDelivery(current, sessionToken, promptId, submitToken, sent) }
-        return sent
-    }
-
-    private fun applyAnswerDelivery(
-        current: AuthInternals,
-        sessionToken: String,
-        promptId: String,
-        submitToken: String,
-        sent: Result<Unit, String>,
-    ): AuthInternals {
-        val active = current as? AuthInternals.Active ?: return current
-        val activePrompt = matchingDeliveringPrompt(active, sessionToken, promptId, submitToken) ?: return current
-        return applyDeliveryOutcome(active, activePrompt, sent)
-    }
-
-    private fun matchingDeliveringPrompt(
-        active: AuthInternals.Active,
-        sessionToken: String,
-        promptId: String,
-        submitToken: String,
-    ): AuthPromptInternals? {
-        if (active.sessionToken != sessionToken) return null
-        return active.activePrompt?.takeIf { isExpectedDeliveringPrompt(it, promptId, submitToken) }
-    }
-
-    private fun isExpectedDeliveringPrompt(prompt: AuthPromptInternals, promptId: String, submitToken: String): Boolean =
-        prompt.submitting && prompt.id == promptId && prompt.submitToken == submitToken
-
-    private fun applyDeliveryOutcome(
-        active: AuthInternals.Active,
-        activePrompt: AuthPromptInternals,
-        sent: Result<Unit, String>,
-    ): AuthInternals.Active = when (sent) {
-        is Result.Success -> active.copy(
-            activePrompt = null,
-            message = if (active.progressRevision == activePrompt.submitProgressRevision) {
-                UiText.Resource(R.string.provider_auth_submitting_response)
-            } else {
-                active.message
-            },
-        )
-        is Result.Failure -> active.copy(
-            activePrompt = activePrompt.copy(submitting = false, submitToken = null, error = sent.error),
-        )
+    private fun finishSubmission(target: SubmissionTarget, finalResult: Result<Unit, String>) {
+        synchronized(slotLock) {
+            if (submittingPrompt == (target.sessionToken to target.promptId)) {
+                submittingPrompt = null
+            }
+            mutableState.update { current -> applyDeliveryOutcome(current, target, finalResult) }
+        }
     }
 }

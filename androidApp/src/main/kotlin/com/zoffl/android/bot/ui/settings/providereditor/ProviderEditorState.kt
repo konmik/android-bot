@@ -29,7 +29,7 @@ sealed interface ProviderKeyPrompt {
     data object Idle : ProviderKeyPrompt
     data object Waiting : ProviderKeyPrompt
     data class Prepared(val prompt: AuthPrompt) : ProviderKeyPrompt
-    data class Active(val id: String, val prompt: AuthPrompt, val submitting: Boolean = false) : ProviderKeyPrompt
+    data class Active(val id: String, val prompt: AuthPrompt) : ProviderKeyPrompt
     data class PreviewFailed(val error: UiText) : ProviderKeyPrompt
 }
 
@@ -123,7 +123,7 @@ fun resolveProviderKeyPrompt(
 
 private fun resolveConnectingKeyPrompt(activeAuth: ProviderAuthState.Active?): ProviderKeyPrompt {
     val activePrompt = activeAuth?.activePrompt ?: return ProviderKeyPrompt.Waiting
-    return ProviderKeyPrompt.Active(activePrompt.id, activePrompt.prompt, activePrompt.submitting)
+    return ProviderKeyPrompt.Active(activePrompt.id, activePrompt.prompt)
 }
 
 private fun resolvePreparedKeyPrompt(preparedKeyPrompt: AuthPrompt?, keyPreviewError: UiText?): ProviderKeyPrompt = when {
@@ -289,10 +289,7 @@ fun hasInteractiveApiKeyMethod(provider: ModelProvider?): Boolean =
     provider != null && provider.methods.any { it.id == "api_key" && it.interactive }
 
 fun idleUnconnectedPhase(phase: EditorPhase): EditorPhase.Loaded? =
-    (phase as? EditorPhase.Loaded)?.takeIf(::isIdleUnconnected)
-
-private fun isIdleUnconnected(phase: EditorPhase.Loaded): Boolean =
-    phase.activity == ProviderEditorActivity.Idle && phase.connectingToken == null
+    (phase as? EditorPhase.Loaded)?.takeIf { it.activity == ProviderEditorActivity.Idle && it.connectingToken == null }
 
 fun idleLoadedPhase(phase: EditorPhase): EditorPhase.Loaded? =
     (phase as? EditorPhase.Loaded)?.takeIf { it.activity == ProviderEditorActivity.Idle }
@@ -308,12 +305,12 @@ private fun isInteractiveApiKeyMethod(method: ProviderMethodOption): Boolean =
 
 fun canSubmitActiveInput(prompt: ProviderKeyPrompt.Active, answer: String): Boolean {
     val input = prompt.prompt as? AuthPrompt.Input ?: return false
-    return !prompt.submitting && !isBlankSecretAnswer(input, answer)
+    return !isBlankSecretAnswer(input, answer)
 }
 
 fun canChooseActiveOption(prompt: ProviderKeyPrompt.Active, optionId: String): Boolean {
     val select = prompt.prompt as? AuthPrompt.Select ?: return false
-    return !prompt.submitting && containsSelectOption(select, optionId)
+    return containsSelectOption(select, optionId)
 }
 
 fun connectingTokenOf(phase: EditorPhase): String? =

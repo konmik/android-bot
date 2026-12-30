@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.settings
 
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.ModelProvider
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
@@ -20,6 +21,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -54,7 +56,7 @@ class ProviderDefaultModelTest {
                 Result.Success(updated)
             }
         }
-        val client = ProviderModelsClient(mockCoordinator)
+        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
         runCurrent()
         val selection = async { client.selectProviderDefault("added") }
         runCurrent()
@@ -74,7 +76,7 @@ class ProviderDefaultModelTest {
             ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(catalog.copy(defaultModel = modelRefOf(other)))),
         )
         val mockCoordinator = coordinator(coordState)
-        val client = ProviderModelsClient(mockCoordinator)
+        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
         runCurrent()
         assertEquals(Result.Success(Unit), client.selectProviderDefault("added"))
         coVerify(exactly = 0) { mockCoordinator.query(any()) }
@@ -91,7 +93,7 @@ class ProviderDefaultModelTest {
         val mockCoordinator = coordinator(coordState).apply {
             coEvery { query(any()) } returns Result.Success(initial)
         }
-        val client = ProviderModelsClient(mockCoordinator)
+        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
         runCurrent()
         assertEquals(Result.Failure(UiText.Resource(R.string.provider_editor_error_no_image_models)), client.selectProviderDefault("added"))
         coVerify(exactly = 0) { mockCoordinator.setDefault(any()) }
@@ -110,7 +112,7 @@ class ProviderDefaultModelTest {
             ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(catalog.copy(refreshing = true))),
         )
         val mockCoordinator = coordinator(coordState)
-        val client = ProviderModelsClient(mockCoordinator)
+        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
         runCurrent()
         val selection = async { client.selectProviderDefault("added") }
         runCurrent()

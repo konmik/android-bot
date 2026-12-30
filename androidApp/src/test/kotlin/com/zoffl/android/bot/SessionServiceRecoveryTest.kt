@@ -11,7 +11,7 @@ import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.AgentInstaller
 import com.zoffl.android.bot.gateway.runtime.HostRetentionId
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.chat.ChatState
 import com.zoffl.android.bot.stateful.device.AdbSetupState
@@ -76,11 +76,14 @@ suspend fun TestScope.withTestSessionService(
     val deviceState = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
     val setup = mockk<AndroidAdbSetup> {
         every { state } returns setupState
-        coEvery { start() } answers { setupState.value.enabled }
+        coEvery { start() } answers {
+            setupState.value = setupState.value.copy(started = true)
+            setupState.value.enabled
+        }
     }
     val device = mockk<AndroidDeviceControl> {
         every { state } returns deviceState
-        every { stop() } returns Unit
+        coEvery { stop() } returns Unit
     }
     val providers = mockk<ProviderModelsClient> {
         every { state } returns providerState
@@ -99,7 +102,7 @@ suspend fun TestScope.withTestSessionService(
     val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
     val virtualScreenSettings = mockk<VirtualScreenSettings> {
         every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
-        coEvery { ensureLoaded() } returns Unit
+        coEvery { ensureLoaded() } returns Result.Success(Unit)
     }
     val controller = ServiceController.of(
         SessionService(projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), visibility, mockCrashReporter()),
@@ -248,7 +251,8 @@ class SessionServiceRecoveryTest {
             device.value = Readiness.Ready(DeviceControlState(active = true))
             runCurrent()
             assertEquals(Service.START_STICKY, service.onStartCommand(Intent("com.zoffl.android.bot.STOP_DEVICE_CONTROL"), 0, 1))
-            verify(exactly = 1) { control.stop() }
+            runCurrent()
+            coVerify(exactly = 1) { control.stop() }
             coVerify(exactly = 0) { adb.disconnect().let { } }
             assertTrue(setup.value.enabled)
             device.value = Readiness.Ready(DeviceControlState())
@@ -299,7 +303,7 @@ class SessionServiceRecoveryTest {
             }
             val device = mockk<AndroidDeviceControl> {
                 every { state } returns MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
-                every { stop() } returns Unit
+                coEvery { stop() } returns Unit
             }
             val providers = mockk<ProviderModelsClient> {
                 every { state } returns MutableStateFlow<ProviderState>(Readiness.NotSetUp)
@@ -318,7 +322,7 @@ class SessionServiceRecoveryTest {
             val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
             val virtualScreenSettings = mockk<VirtualScreenSettings> {
                 every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
-                coEvery { ensureLoaded() } returns Unit
+                coEvery { ensureLoaded() } returns Result.Success(Unit)
             }
             val controller = ServiceController.of(
                 SessionService(

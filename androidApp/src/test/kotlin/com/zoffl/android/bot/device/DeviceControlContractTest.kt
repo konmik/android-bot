@@ -14,7 +14,7 @@ import com.zoffl.android.bot.gateway.device.ScreenshotResult
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
 import com.zoffl.android.bot.gateway.settings.ScreenStatus
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.device.AdbConnection
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.stateful.device.AdbInputLease
@@ -176,6 +176,7 @@ class DeviceControlContractTest {
         coEvery { fixture.hiddenApps.release(any()) } coAnswers {
             releaseEntered.complete(Unit)
             hiddenCleanup.await()
+            Result.Success(Unit)
         }
         val first = fixture.control.register(DisplayPolicy.PhysicalAllowed)
         val second = fixture.control.register(DisplayPolicy.PhysicalAllowed)
@@ -410,7 +411,7 @@ class DeviceControlContractTest {
             awaitCancellation()
         }
         val scheduled = async {
-            fixture.control.scheduledIntent(IntentLaunchSpec(packageName = "example.app"))
+            fixture.control.launchScheduledIntent(IntentLaunchSpec(packageName = "example.app"))
         }
         val (scheduledOwner, scheduledPolicy) = entered.await()
         assertEquals(DisplayPolicy.VirtualOnly, scheduledPolicy)
@@ -432,7 +433,7 @@ class DeviceControlContractTest {
         val effects = mutableListOf<String>()
         val hiddenApps = mockk<HiddenApps>(relaxUnitFun = true) {
             every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Physical)
-            coEvery { release(any()) } returns Unit
+            coEvery { release(any()) } returns Result.Success(Unit)
         }
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any()) } returns Unit
@@ -470,7 +471,17 @@ class DeviceControlContractTest {
         private val inputSession = mockk<AdbInputSession>(relaxUnitFun = true) {
             every { beginLease(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
         }
-        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputSession, credentials, DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        private val dispatchers = mockDispatchers(dispatcher)
+        val control = AndroidDeviceControl(
+            connection,
+            setup,
+            hiddenApps,
+            backend,
+            inputSession,
+            credentials,
+            DeviceControlLeases(),
+            dispatchers,
+        )
         private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockk(relaxed = true))
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =

@@ -312,12 +312,12 @@ class ProviderModelsClientTest {
             val fresh = ProviderCatalog(defaultModel = ModelRef("native", "fresh"))
             val projected = ProviderCatalog(models = listOf(AvailableModel("native", "matching", "Matching")), scope = "matching")
             try {
-                val request = async(Dispatchers.IO) { client.query(query).assertSuccess() }
+                val request = async(Dispatchers.IO) { client.query(query).assertFailure() }
                 val command = transport.command()
                 transport.event(buildJsonObject { put("type", "catalog"); put("data", catalogJson(fresh)) })
                 withTimeout(5_000) { client.state.first { hasCatalog(it, fresh) } }
                 transport.respond(command, projected)
-                assertEquals(projected, withTimeout(5_000) { request.await() })
+                assertEquals("Provider catalog changed.", withTimeout(5_000) { request.await() })
                 assertEquals(fresh, assertPartialCatalog(client))
                 val repeat = async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 transport.respond(transport.command(), projected)

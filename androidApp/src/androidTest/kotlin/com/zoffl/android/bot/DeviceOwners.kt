@@ -3,7 +3,7 @@ package com.zoffl.android.bot
 import com.zoffl.android.bot.stateful.device.AdbAuthorizationTimeout
 
 import com.zoffl.android.bot.stateful.device.AdbConnection
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.gateway.device.AdbTransport

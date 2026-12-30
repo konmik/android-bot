@@ -73,10 +73,11 @@ class ProviderModelsClientConcurrencyTest {
                 assertEquals(Readiness.Loading, client.state.value)
                 queued.cancelAndJoin()
                 assertEquals(Readiness.Loading, client.state.value)
-                client.close()
+                val closing = async(Dispatchers.IO) { client.close() }
                 withTimeout(5_000) { client.state.first { it == Readiness.NotSetUp } }
                 assertEquals(Readiness.NotSetUp, client.state.value)
                 release.complete(Unit)
+                withTimeout(5_000) { closing.await() }
                 withTimeout(5_000) { first.await() }.assertFailure()
                 withTimeout(5_000) { transport.closed.await() }
                 assertTrue(transport.commands.isEmpty())
@@ -172,11 +173,12 @@ class ProviderModelsClientConcurrencyTest {
             try {
                 val result = async(Dispatchers.IO) { client.load() }
                 withTimeout(5_000) { entered.await() }
-                client.close()
+                val closing = async(Dispatchers.IO) { client.close() }
+                withTimeout(5_000) { client.state.first { it == Readiness.NotSetUp } }
                 release.complete(Unit)
+                withTimeout(5_000) { closing.await() }
                 withTimeout(5_000) { result.await() }.assertFailure()
                 withTimeout(5_000) { transport.closed.await() }
-                withTimeout(5_000) { client.state.first { it == Readiness.NotSetUp } }
                 assertEquals(Readiness.NotSetUp, client.state.value)
                 assertTrue(transport.commands.isEmpty())
             } finally { client.close() }
@@ -305,7 +307,7 @@ class ProviderModelsClientConcurrencyTest {
                 })
                 withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == UiText.Literal("Native callback completed") } }
                 assertNull((client.authentication.state.value as ProviderAuthState.Active).activePrompt)
-                client.respond("late-callback").assertSuccess()
+                client.respond("late-callback").assertFailure()
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { login.await() }

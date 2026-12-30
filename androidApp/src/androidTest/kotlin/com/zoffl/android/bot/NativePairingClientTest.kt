@@ -84,8 +84,10 @@ class NativePairingClientTest {
         val identityStore = AdbIdentityStore(isolated, mockDispatchers(Dispatchers.IO))
         val transport = AdbTransport(isolated, identityStore, mockDispatchers(Dispatchers.IO))
         val connection = AdbConnection(transport, mockDispatchers(Dispatchers.IO))
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(isolated, mockDispatchers(Dispatchers.IO)), AdbPairingClient(identityStore, mockDispatchers(Dispatchers.IO)), AdbDiscovery(isolated, mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate)), mockDispatchers(Dispatchers.IO))
-        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
+        val pairingClient = AdbPairingClient(identityStore, mockDispatchers(Dispatchers.IO))
+        val discovery = AdbDiscovery(isolated, mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
+        val setup = AndroidAdbSetup(AdbSettingsStore(isolated, mockDispatchers(Dispatchers.IO)), connection, discovery, mockDispatchers(Dispatchers.IO))
+        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)), discovery, pairingClient, mockDispatchers(Dispatchers.IO))
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()
         val originalSetup = container.get<AndroidAdbSetup>()
@@ -118,7 +120,7 @@ class NativePairingClientTest {
                 container.declare(setup, allowOverride = true)
                 container.declare(pairing, allowOverride = true)
                 setup.start()
-                cancelStalledPairing(setup, connection)
+                cancelStalledPairing(setup, pairingClient, connection)
                 withNativePairingServer(app, automation, classpath, requirePairingSuccess = true, bodyTimeout = 90.seconds) { endpoint ->
                     try {
                         HiddenServerCoverage.create(isolated).use { coverage ->
@@ -201,16 +203,21 @@ class NativePairingClientTest {
     }
 }
 
-private suspend fun cancelStalledPairing(setup: AndroidAdbSetup, connection: AdbConnection): Unit = coroutineScope {
+private suspend fun cancelStalledPairing(
+    setup: AndroidAdbSetup,
+    pairingClient: AdbPairingClient,
+    connection: AdbConnection,
+): Unit = coroutineScope {
     ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
         server.soTimeout = 10_000
-        val attempt = async(Dispatchers.IO) { setup.pair(server.localPort, "123456") }
+        val attempt = async(Dispatchers.IO) { pairingClient.pair(server.localPort, "123456") }
         try {
             withContext(Dispatchers.IO) { server.accept() }.use { peer ->
                 peer.soTimeout = 5_000
                 val input = peer.getInputStream()
                 assertEquals("The peer must receive a TLS handshake record", 0x16,
                     withContext(Dispatchers.IO) { input.read() })
+                attempt.cancel()
                 withContext(Dispatchers.Main) {
                     withTimeout(3_000) { setup.disconnect().assertSuccess() }
                 }

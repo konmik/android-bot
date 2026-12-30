@@ -146,21 +146,17 @@ class ProviderAuthInteractionTest {
         model.choose("option")
         val prompt = AuthPrompt.Select("Choose a method", options = listOf(AuthOption("first", "First"), AuthOption("second", "Second")))
         session.auth.value = ProviderAuthState.Active(
-            activePrompt = ActiveAuthPrompt("p2", prompt, submitting = true),
-            sessionToken = session.activeSessionToken!!,
-        )
-        runCurrent()
-        model.respond("second")
-        model.choose("second")
-        session.auth.value = ProviderAuthState.Active(
             activePrompt = ActiveAuthPrompt("p2", prompt),
             sessionToken = session.activeSessionToken!!,
         )
         runCurrent()
+        model.respond("second")
         model.choose("missing")
         runCurrent()
         assertTrue(session.responses.isEmpty())
         model.choose("second")
+        runCurrent()
+        model.choose("first")
         runCurrent()
         assertEquals(listOf("second"), session.responses)
     }

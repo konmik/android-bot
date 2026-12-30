@@ -22,7 +22,7 @@ import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats

@@ -32,7 +32,7 @@ import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
 import com.zoffl.android.bot.gateway.device.IncomingDeviceRequest
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.notifications.UserNotifications
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry

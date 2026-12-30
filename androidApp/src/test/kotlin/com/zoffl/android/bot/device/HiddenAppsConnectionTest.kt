@@ -1,8 +1,8 @@
 package com.zoffl.android.bot.device
 
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.AdbTakeoverEvent
 import com.zoffl.android.bot.gateway.device.AdbTransport
-import com.zoffl.android.bot.gateway.device.AdbTransportEvent
 import com.zoffl.android.bot.gateway.device.AdbTransportStatus
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
@@ -16,8 +16,6 @@ import com.zoffl.android.bot.gateway.device.validateScreenUnlockEnvelope
 import com.zoffl.android.bot.gateway.settings.CredentialKind
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.AdbConnection
-import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.map
@@ -33,18 +31,15 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import com.zoffl.android.bot.gateway.device.generation
-import com.zoffl.android.bot.stateful.device.generation
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HiddenAppsConnectionTest {
@@ -54,7 +49,7 @@ class HiddenAppsConnectionTest {
             """{"displayId":{},"taskId":2,"generation":1}""", """{"displayId":1,"taskId":[]}""")) {
             val owner = "owner"
             val policy = DisplayPolicy.VirtualOnly
-            val connection = Connection(listOf(success("{}"), success(source), success("""{"displayId":1,"taskId":2,"generation":1}""")))
+            val connection = Connection(listOf(success("{}"), success(source), success("{}"), success("""{"displayId":1,"taskId":2,"generation":1}""")))
             val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
             val failure = apps.launch(owner, policy, IntentLaunchSpec()).assertFailure()
             assertEquals("hidden_launch_failed", failure.code)
@@ -62,7 +57,7 @@ class HiddenAppsConnectionTest {
             assertEquals(failure, apps.capture(owner, policy).assertFailure())
             apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
             apps.checkAvailable(owner, policy).assertSuccess()
-            assertEquals(listOf("bind-owner", "launch", "launch"), connection.operations)
+            assertEquals(listOf("bind-owner", "launch", "clear", "launch"), connection.operations)
         }
     }
 
@@ -75,7 +70,7 @@ class HiddenAppsConnectionTest {
         val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         val launch = async { apps.launch(owner, policy, IntentLaunchSpec()) }
         connection.bindEntered.await()
-        connection.mock.disconnect()
+        connection.mock.disconnect().assertSuccess()
         binding.complete(Unit)
         assertEquals("adb_disconnected", launch.await().assertFailure().code)
         assertEquals(listOf("bind-owner"), connection.operations)
@@ -83,7 +78,7 @@ class HiddenAppsConnectionTest {
     }
 
     @Test
-    fun failedReleaseKeepsTheTransportAndRetriesCleanupBeforeRelaunch() = runTest {
+    fun failedReleaseReturnsFailureAndRetriesCleanupBeforeRelaunch() = runTest {
         val owner = "owner"
         val policy = DisplayPolicy.VirtualOnly
         val error = DeviceError("adb_failed", "The hidden helper rejected cleanup.")
@@ -91,7 +86,7 @@ class HiddenAppsConnectionTest {
             Result.Failure(error), success("{}"), success("{}"), success("""{"displayId":1,"taskId":3,"generation":2}""")))
         val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
-        apps.release(owner)
+        assertEquals(error.message, apps.release(owner).assertFailure())
         assertEquals(AdbTransportStatus.Connected(), connection.state.value)
         assertEquals("hidden_target_required", apps.checkAvailable(owner, policy).assertFailure().code)
         apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
@@ -143,7 +138,7 @@ class HiddenAppsConnectionTest {
     }
 
     @Test
-    fun aCompletedLaunchReplyCannotReviveATargetAfterDisconnectAndReconnect() = runTest {
+    fun aCompletedLaunchReplyCannotReviveATargetWhileDisconnected() = runTest {
         val owner = "owner"
         val policy = DisplayPolicy.VirtualOnly
         val reply = CompletableDeferred<Result<JsonObject, DeviceError>>()
@@ -151,9 +146,8 @@ class HiddenAppsConnectionTest {
         val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         val launch = async { apps.launch(owner, policy, IntentLaunchSpec()) }
         connection.launchEntered.await()
+        connection.mock.disconnect().assertSuccess()
         reply.complete(success("""{"displayId":1,"taskId":2,"generation":1}"""))
-        connection.mock.disconnect()
-        connection.reconnect()
         launch.join()
         assertEquals("adb_disconnected", apps.checkAvailable(owner, policy).assertFailure().code)
     }
@@ -191,21 +185,6 @@ class HiddenAppsConnectionTest {
     }
 
     @Test
-    fun aRetiredConnectionsTakeoverCannotStopTheReconnectedTarget() = runTest {
-        val owner = "owner"
-        val policy = DisplayPolicy.VirtualOnly
-        val connection = Connection(listOf(success("{}"), success("""{"displayId":1,"taskId":2,"generation":1}"""),
-            success("{}"), success("""{"displayId":2,"taskId":3,"generation":1}""")))
-        val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
-        apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
-        connection.mock.disconnect()
-        connection.reconnect()
-        apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
-        connection.takeOver(owner, generation = 1, connectionGeneration = 0)
-        apps.checkAvailable(owner, policy).assertSuccess()
-    }
-
-    @Test
     fun currentTakeoverStateRejectsControlBeforeAnyCollectorRuns() = runTest {
         val owner = "owner"
         val policy = DisplayPolicy.VirtualOnly
@@ -229,7 +208,7 @@ class HiddenAppsConnectionTest {
         apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
 
         connection.takeOver(owner)
-        connection.mock.disconnect()
+        connection.mock.disconnect().assertSuccess()
         connection.reconnect()
 
         assertEquals("user_takeover", apps.checkAvailable(owner, policy).assertFailure().code)
@@ -245,9 +224,9 @@ class HiddenAppsConnectionTest {
         val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
         connection.takeOver(owner)
-        connection.mock.disconnect()
+        connection.mock.disconnect().assertSuccess()
 
-        apps.release(owner)
+        apps.release(owner).assertSuccess()
 
         assertEquals("hidden_target_required", apps.checkAvailable(owner, policy).assertFailure().code)
         assertEquals(listOf("bind-owner", "launch"), connection.operations)
@@ -264,10 +243,10 @@ class HiddenAppsConnectionTest {
         val release = async { apps.release(owner) }
         connection.clearEntered.await()
         reply.complete(Result.Failure(DeviceError("adb_disconnected", "The old connection closed.")))
-        connection.mock.disconnect()
+        connection.mock.disconnect().assertSuccess()
         connection.reconnect()
         val replacement = connection.state.value
-        release.await()
+        release.await().assertFailure()
         assertEquals(replacement, connection.state.value)
     }
 
@@ -310,7 +289,7 @@ class HiddenAppsConnectionTest {
             success("{}"), success("{}"), success("""{"displayId":1,"taskId":3,"generation":2}""")))
         val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
-        apps.release(owner)
+        apps.release(owner).assertSuccess()
         assertEquals(AdbTransportStatus.Connected(), connection.state.value)
         assertEquals("hidden_target_required", apps.checkAvailable(owner, policy).assertFailure().code)
         apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
@@ -318,15 +297,88 @@ class HiddenAppsConnectionTest {
     }
 
     @Test
-    fun disconnectOnlyRetiresTheGenerationThatRequestedCleanup() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val connection = AdbConnection(AdbTransport(mockk(), mockk(), mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
-        val initial = connection.state.value
-        connection.disconnectTransport(expectedGeneration = initial.generation)
-        val retired = connection.state.value
-        assertEquals(AdbConnectionState.Disconnected(generation = initial.generation + 1), retired)
-        connection.disconnectTransport(expectedGeneration = initial.generation)
-        assertEquals(retired, connection.state.value)
+    fun clearDuringHiddenLaunchDoesNotResurrectTarget() = runTest {
+        val owner = "owner"
+        val policy = DisplayPolicy.VirtualOnly
+        val reply = CompletableDeferred<Result<JsonObject, DeviceError>>()
+        val connection = Connection(listOf(success("{}")), launchReply = reply)
+        val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val launch = async { apps.launch(owner, policy, IntentLaunchSpec()) }
+        connection.launchEntered.await()
+        apps.clear(owner)
+        connection.enqueue(success("{}"), success("""{"displayId":1,"taskId":3,"generation":2}"""))
+        reply.complete(success("""{"displayId":1,"taskId":2,"generation":1}"""))
+        assertEquals("cancelled", launch.await().assertFailure().code)
+        assertEquals("hidden_target_required", apps.checkAvailable(owner, policy).assertFailure().code)
+        apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
+        assertEquals(listOf("bind-owner", "launch", "clear", "launch"), connection.operations)
+    }
+
+    @Test
+    fun clearDuringVisibleLaunchPreservesNewerPendingClear() = runTest {
+        val owner = "owner"
+        val policy = DisplayPolicy.PhysicalAllowed
+        val visibleReply = CompletableDeferred<Result<JsonObject, DeviceError>>()
+        val connection = Connection(
+            listOf(success("{}"), success("""{"displayId":1,"taskId":2,"generation":1}"""), success("{}"), success("{}")),
+            visibleReply = visibleReply,
+        )
+        val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess()
+        val visible = async { apps.launchVisible(owner, policy, IntentLaunchSpec()) }
+        connection.visibleEntered.await()
+        apps.clear(owner)
+        visibleReply.complete(success("{}"))
+        visible.await().assertSuccess()
+        apps.displayGeometry(owner, policy).assertSuccess()
+        assertEquals(listOf("bind-owner", "launch", "visible-launch", "clear", "display"), connection.operations)
+    }
+
+    @Test
+    fun displayPolicyChangeRebindsOwnerAndReleaseDuringBindDoesNotCacheBinding() = runTest {
+        val owner = "owner"
+        val binding = CompletableDeferred<Unit>()
+        val connection = Connection(
+            listOf(success("{}"), success("""{"unlocked":true}"""), success("{}"), success("{}"), success("{}"), success("{}")),
+            binding = binding,
+        )
+        val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val unlock = async { apps.unlockScreen(owner, DisplayPolicy.PhysicalAllowed, CredentialKind.None, "") }
+        connection.bindEntered.await()
+        apps.clear(owner)
+        binding.complete(Unit)
+        unlock.await().assertSuccess()
+        apps.lookup(owner, DisplayPolicy.PhysicalAllowed, "q").assertSuccess()
+        apps.lookup(owner, DisplayPolicy.VirtualOnly, "q").assertSuccess()
+        assertEquals(listOf("bind-owner", "unlock-screen", "bind-owner", "apps", "bind-owner", "apps"), connection.operations)
+    }
+
+    @Test
+    fun cancellingLaunchDuringLaunchHiddenQueuesClearBeforeNextLaunch() = runTest {
+        val reply = CompletableDeferred<Result<JsonObject, DeviceError>>()
+        val connection = Connection(listOf(success("{}")), launchReply = reply)
+        val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val launch = async { apps.launch("owner", DisplayPolicy.VirtualOnly, IntentLaunchSpec()) }
+        connection.launchEntered.await()
+        launch.cancelAndJoin()
+        connection.enqueue(success("{}"), success("""{"displayId":1,"taskId":3,"generation":2}"""))
+        apps.launch("owner", DisplayPolicy.VirtualOnly, IntentLaunchSpec()).assertSuccess()
+        assertEquals(listOf("bind-owner", "launch", "clear", "launch"), connection.operations)
+    }
+
+    @Test
+    fun sameOwnerOperationsSerializeWithoutInterleaving() = runTest {
+        val binding = CompletableDeferred<Unit>()
+        val connection = Connection(listOf(success("{}"), success("""{"unlocked":true}"""), success("{}")), binding = binding)
+        val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val first = async { apps.unlockScreen("owner", DisplayPolicy.PhysicalAllowed, CredentialKind.None, "") }
+        connection.bindEntered.await()
+        val second = async { apps.lookup("owner", DisplayPolicy.PhysicalAllowed, "q") }
+        assertEquals(listOf("bind-owner"), connection.operations)
+        binding.complete(Unit)
+        first.await().assertSuccess()
+        second.await().assertSuccess()
+        assertEquals(listOf("bind-owner", "unlock-screen", "apps"), connection.operations)
     }
 
     private fun success(source: String): Result<JsonObject, DeviceError> = Result.Success(Json.parseToJsonElement(source).jsonObject)
@@ -336,15 +388,19 @@ class HiddenAppsConnectionTest {
         private val binding: CompletableDeferred<Unit>? = null,
         private val launchReply: CompletableDeferred<Result<JsonObject, DeviceError>>? = null,
         private val clearReply: CompletableDeferred<Result<JsonObject, DeviceError>>? = null,
+        private val visibleReply: CompletableDeferred<Result<JsonObject, DeviceError>>? = null,
     ) {
         private val mutableState = MutableStateFlow<AdbTransportStatus>(AdbTransportStatus.Connected())
         val state = mutableState.asStateFlow()
-        private val mutableEvents = MutableSharedFlow<AdbTransportEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        private val mutableTakeoverEvents = MutableSharedFlow<AdbTakeoverEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.SUSPEND)
         private val replies = ArrayDeque(initialReplies)
         val operations = mutableListOf<String>()
         val bindEntered = CompletableDeferred<Unit>()
         val launchEntered = CompletableDeferred<Unit>()
         val clearEntered = CompletableDeferred<Unit>()
+        val visibleEntered = CompletableDeferred<Unit>()
+
+        fun enqueue(vararg more: Result<JsonObject, DeviceError>) { replies.addAll(more) }
 
         private suspend fun nextReply(operation: String): Result<JsonObject, DeviceError> {
             operations.add(operation)
@@ -352,13 +408,14 @@ class HiddenAppsConnectionTest {
             return when {
                 operation == "launch" && launchReply != null && replies.isEmpty() -> { launchEntered.complete(Unit); launchReply.await() }
                 operation == "clear" && clearReply != null -> { clearEntered.complete(Unit); clearReply.await() }
+                operation == "visible-launch" && visibleReply != null -> { visibleEntered.complete(Unit); visibleReply.await() }
                 else -> replies.removeFirst()
             }
         }
 
         val mock = mockk<AdbTransport> {
-            every { events } returns mutableEvents.asSharedFlow()
-            every { status() } answers { this@Connection.state.value }
+            every { statusEvents } returns state
+            every { takeoverEvents } returns mutableTakeoverEvents.asSharedFlow()
             every { requireConnected() } answers {
                 if (this@Connection.state.value is AdbTransportStatus.Connected) Result.Success(Unit)
                 else Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
@@ -367,8 +424,8 @@ class HiddenAppsConnectionTest {
             coEvery { launchHidden(any(), any()) } coAnswers {
                 nextReply("launch").flatMap { obj ->
                     validateHiddenLaunchEnvelope("""{"result":$obj}""").map { gen ->
-                        val displayId = (obj["displayId"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: 1
-                        val taskId = (obj["taskId"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: -1
+                        val displayId = (obj["displayId"] as? JsonPrimitive)?.intOrNull ?: 1
+                        val taskId = (obj["taskId"] as? JsonPrimitive)?.intOrNull ?: -1
                         HiddenDisplayLaunch(HiddenDisplayGeometry(displayId, 0, 100, 200), taskId, true, gen)
                     }
                 }
@@ -376,34 +433,26 @@ class HiddenAppsConnectionTest {
             coEvery { launchVisible(any(), any()) } coAnswers { nextReply("visible-launch").map {} }
             coEvery { clearTarget(any()) } coAnswers { nextReply("clear").map {} }
             coEvery { capture(any(), any()) } coAnswers {
-                val owner = firstArg<String>()
                 val targetGen = secondArg<Long?>()
-                val connGen = this@Connection.state.value.generation
                 val res = nextReply("capture")
                 if (res is Result.Failure && res.error.code == "user_takeover" && targetGen != null) {
-                    takeOver(owner, targetGen, connGen)
+                    takeOver(firstArg(), targetGen)
                 }
                 res.map { HiddenCaptureResult(HiddenDisplayGeometry(1, 0, 100, 200), 100, 200, "") }
             }
-            coEvery { displayGeometry(any(), any()) } coAnswers {
-                nextReply("display").map { HiddenDisplayGeometry(0, 0, 100, 200) }
-            }
-            coEvery { unlockScreen(any(), any(), any()) } coAnswers {
-                nextReply("unlock-screen").flatMap { validateScreenUnlockEnvelope("""{"result":$it}""") }
-            }
+            coEvery { displayGeometry(any(), any()) } coAnswers { nextReply("display").map { HiddenDisplayGeometry(0, 0, 100, 200) } }
+            coEvery { apps(any(), any()) } coAnswers { nextReply("apps").map { emptyList() } }
+            coEvery { unlockScreen(any(), any(), any()) } coAnswers { nextReply("unlock-screen").flatMap { validateScreenUnlockEnvelope("""{"result":$it}""") } }
             coEvery { disconnect(any()) } answers {
-                val expectedGeneration = firstArg<Long?>()
-                if (expectedGeneration != null && expectedGeneration != this@Connection.state.value.generation) return@answers false
-                val generation = this@Connection.state.value.generation
-                mutableState.value = AdbTransportStatus.Disconnected(generation = generation + 1)
-                true
+                mutableState.value = AdbTransportStatus.Disconnected()
+                Result.Success(Unit)
             }
         }
 
-        fun reconnect() { mutableState.value = AdbTransportStatus.Connected(generation = state.value.generation + 1) }
+        fun reconnect() { mutableState.value = AdbTransportStatus.Connected() }
 
-        fun takeOver(owner: String, generation: Long = 1, connectionGeneration: Long = state.value.generation) {
-            mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(owner, connectionGeneration, generation))
+        fun takeOver(owner: String, generation: Long = 1) {
+            mutableTakeoverEvents.tryEmit(AdbTakeoverEvent(owner, generation))
         }
     }
 }

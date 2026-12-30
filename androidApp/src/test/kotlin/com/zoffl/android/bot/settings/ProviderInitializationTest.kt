@@ -56,15 +56,16 @@ class ProviderInitializationTest {
                 Result.Failure("Gateway unavailable")
             }
         }
+        val providerHost = ProviderHostGateway(agentHost, mockDispatchers(dispatcher))
         val coordinator = ProviderSessionCoordinator(
             testDeviceControl(dispatcher),
             mockDispatchers(dispatcher),
-            ProviderHostGateway(agentHost, mockDispatchers(dispatcher)),
+            providerHost,
             mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(ProviderContext()) },
             ProjectLock(mockDispatchers()),
             AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator)
+        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
         try {
             assertEquals(Readiness.Loading, client.state.value)
             assertEquals(0, connections)
@@ -223,7 +224,7 @@ class ProviderInitializationTest {
         ProviderInitializationTransport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val pending = backgroundScope.async { client.load().assertSuccess() }
+                val pending = backgroundScope.async { client.load().assertFailure() }
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = modelRefOf(second))
                 transport.catalog(latest)
@@ -235,7 +236,7 @@ class ProviderInitializationTest {
                     }
                 }
                 transport.respond(command, configured)
-                assertEquals(Unit, pending.await())
+                assertEquals("Provider catalog changed.", pending.await())
                 runCurrent()
                 assertEquals(latest, assertProviderPartialCatalog(client))
                 assertEquals(Unit, client.load().assertSuccess())
@@ -251,7 +252,7 @@ class ProviderInitializationTest {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 initial.await()
-                val saving = backgroundScope.async { client.setDefault(modelRefOf(first)).assertSuccess() }
+                val saving = backgroundScope.async { client.setDefault(modelRefOf(first)).assertFailure() }
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = modelRefOf(second))
                 transport.catalog(latest)
@@ -263,7 +264,7 @@ class ProviderInitializationTest {
                     }
                 }
                 transport.respond(command, configured)
-                assertEquals(Unit, saving.await())
+                assertEquals("Provider catalog changed.", saving.await())
                 assertEquals(latest, assertProviderPartialCatalog(client))
             } finally { client.close() }
         }

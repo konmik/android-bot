@@ -1,10 +1,15 @@
 package com.zoffl.android.bot
 
 import android.app.Application
+import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import com.zoffl.android.bot.fixtures.mockAdbConnection
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.AdbInputGateway
+import com.zoffl.android.bot.gateway.device.AdbInputRecoveryStore
+import com.zoffl.android.bot.gateway.device.AdbInputReply
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
+import com.zoffl.android.bot.gateway.device.generation
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.chat.ConversationDeviceLease
@@ -13,18 +18,15 @@ import com.zoffl.android.bot.stateful.chat.ConversationLeasePhase
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.chat.displayPolicy
 import com.zoffl.android.bot.stateful.chat.leaseRequiresAccess
-import com.zoffl.android.bot.stateful.device.ActiveInputOperation
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.stateful.device.AdbInputMethodState
-import com.zoffl.android.bot.stateful.device.AdbInputReply
 import com.zoffl.android.bot.stateful.device.AdbInputSession
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.device.DeviceControlSetupState
 import com.zoffl.android.bot.stateful.device.DeviceControlState
 import com.zoffl.android.bot.stateful.device.DeviceState
-import com.zoffl.android.bot.stateful.device.activeOperationId
-import com.zoffl.android.bot.stateful.device.generation
 import com.zoffl.android.bot.stateful.device.isInputLeaseValid
+import com.zoffl.android.bot.stateful.device.isInputLeasesIdle
 import com.zoffl.android.bot.stateful.projects.SessionLocation
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.util.Result
@@ -246,14 +248,17 @@ class StatefulLeaseAndInputCoverageTest {
     }
 
     @Test
-    fun adbInputSessionRevokeMismatchRecoveryAndReplyProperties() = runTest {
+    fun adbInputSessionRevokeMismatchAtomicStartAndReplyProperties() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val gateway = AdbInputGateway(mockDispatchers(dispatcher))
         val input = AdbInputSession(
             mockAdbConnection(MutableStateFlow(AdbConnectionState.Connected())),
+            gateway,
+            mockk<AdbInputRecoveryStore>(),
             mockDispatchers(dispatcher),
         )
 
-        assertFalse(AdbInputMethodState().leases.connected)
+        assertNull(AdbInputMethodState().leases.connectedGeneration)
         assertEquals(1L, AdbInputReply.Session(10L, 1L).generation)
         assertEquals(2L, AdbInputReply.Performed(2L).generation)
         assertEquals(3L, AdbInputReply.Failed("err", 3L).generation)
@@ -265,101 +270,61 @@ class StatefulLeaseAndInputCoverageTest {
         input.revokeLease("owner-a")
         assertFalse(isInputLeaseValid(input.state.value.leases, "owner-a", lease.token))
 
-        input.clearRecovery(99L)
-        assertNull(input.state.value.recovery)
         val live = input.beginLease("live")
-        input.requestRecoveryIfIdle("prev/.Ime")
-        assertNull(input.state.value.recovery)
+        assertFalse(isInputLeasesIdle(input.state.value.leases))
         ShadowSystemClock.advanceBy(Duration.ofMillis(live.expiresAt - SystemClock.uptimeMillis() + 1L))
-        input.requestRecoveryIfIdle("prev/.Ime")
-        val recovery = input.state.value.recovery
-        assertNotNull(recovery)
-        assertEquals("prev/.Ime", recovery!!.previous)
-        input.clearRecovery(recovery.id + 1L)
-        assertNotNull(input.state.value.recovery)
-        input.clearRecovery(recovery.id)
-        assertNull(input.state.value.recovery)
+        assertTrue(isInputLeasesIdle(input.state.value.leases))
 
-        input.completeOperation(1L, AdbInputReply.Performed(0L))
-        assertNull(input.state.value.activeOperation)
+        gateway.onInputStarted()
+        assertEquals(1L, input.state.value.generation)
+        assertTrue(input.state.value.imeAttached)
+        gateway.onInputFinished()
+        assertEquals(2L, input.state.value.generation)
     }
 
     @Test
-    fun adbInputSessionCancelsInFlightOperationsAcrossAllOperationTypes() = runTest {
+    fun adbInputSessionClearsLeasesOnDisconnectAndGenerationChange() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val transport = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected())
-        val input = AdbInputSession(mockAdbConnection(transport), mockDispatchers(dispatcher))
-        input.setAttached(true)
+        val transport = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 1))
+        val gateway = AdbInputGateway(mockDispatchers(dispatcher))
+        val input = AdbInputSession(mockAdbConnection(transport), gateway, mockk<AdbInputRecoveryStore>(), mockDispatchers(dispatcher))
 
         val lease1 = input.beginLease("owner-1")
-        val lookup = async(start = CoroutineStart.UNDISPATCHED) {
-            input.acquireSession("owner-1", lease1.token, "pkg.app", 0, -1L)
-        }
-        assertTrue(input.state.value.activeOperation is ActiveInputOperation.SessionLookup)
-        input.beginLease("other-owner")
-        assertFalse(lookup.isCompleted)
-        val lookupId = activeOperationId(input.state.value.activeOperation!!)
-        input.completeOperation(lookupId + 99L, AdbInputReply.Session(9L, 0L))
-        assertFalse(lookup.isCompleted)
-        input.revokeLease("owner-1", lease1.token)
-        assertEquals("cancelled", (lookup.await() as AdbInputReply.Failed).error)
+        assertTrue(isInputLeaseValid(input.state.value.leases, "owner-1", lease1.token))
+        transport.value = AdbConnectionState.Connected(generation = 2)
+        assertTrue(input.state.value.leases.leases.isEmpty())
+        assertEquals(2L, input.state.value.leases.connectedGeneration)
 
         val lease2 = input.beginLease("owner-2")
-        val typing = async(start = CoroutineStart.UNDISPATCHED) {
-            input.typeText("owner-2", lease2.token, "pkg.app", 0, 1L, "hello")
-        }
-        assertTrue(input.state.value.activeOperation is ActiveInputOperation.TextEntry)
-        input.beginLease("owner-2")
-        assertEquals("cancelled", (typing.await() as AdbInputReply.Failed).error)
-
-        val lease3 = input.beginLease("owner-3")
-        val editorAction = async(start = CoroutineStart.UNDISPATCHED) {
-            input.performEditorAction("owner-3", lease3.token, "pkg.app", 0, 1L)
-        }
-        assertTrue(input.state.value.activeOperation is ActiveInputOperation.EditorAction)
+        assertTrue(isInputLeaseValid(input.state.value.leases, "owner-2", lease2.token))
         transport.value = AdbConnectionState.Disconnected()
-        assertEquals("cancelled", (editorAction.await() as AdbInputReply.Failed).error)
         assertTrue(input.state.value.leases.leases.isEmpty())
-        assertFalse(input.state.value.leases.connected)
+        assertNull(input.state.value.leases.connectedGeneration)
     }
 
     @Test
-    fun adbInputSessionDetachInFlightAndImmediateValidationFailure() = runTest {
+    fun adbInputGatewayDispatchesAttachedImeAndHandlesDetachAndErrors() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val input = AdbInputSession(
-            mockAdbConnection(MutableStateFlow(AdbConnectionState.Connected())),
-            mockDispatchers(dispatcher),
-        )
-        input.setAttached(true)
-        val generation = input.advanceGeneration()
-        val lease = input.beginLease("owner")
-
-        val pendingAction = async(start = CoroutineStart.UNDISPATCHED) {
-            input.performEditorAction("owner", lease.token, "pkg.app", 0, 5L)
+        val gateway = AdbInputGateway(mockDispatchers(dispatcher))
+        val ime = mockk<InputMethodService>(relaxed = true) {
+            every { currentInputEditorInfo } returns null
+            every { currentInputConnection } returns null
         }
-        assertFalse(pendingAction.isCompleted)
-        input.setAttached(false)
-        assertEquals(AdbInputReply.Failed("stale_input", generation), pendingAction.await())
-        assertEquals(
-            "stale_input",
-            (input.performEditorAction("owner", lease.token, "pkg.app", 0, 5L) as AdbInputReply.Failed).error,
-        )
+        val other = mockk<InputMethodService>(relaxUnitFun = true)
 
-        input.setAttached(true)
-        val completingAction = async(start = CoroutineStart.UNDISPATCHED) {
-            input.performEditorAction("owner", lease.token, "pkg.app", 0, 5L)
-        }
-        val activeId = activeOperationId(input.state.value.activeOperation!!)
-        input.completeOperation(activeId, AdbInputReply.Performed(generation))
-        assertEquals(AdbInputReply.Performed(generation), completingAction.await())
+        assertEquals(AdbInputReply.Failed("input_pending", 1L), gateway.acquireSession(1L, "pkg.app", 0, -1L))
+        assertEquals(AdbInputReply.Failed("stale_input", 1L), gateway.typeText(1L, "pkg.app", 0, 1L, "hello"))
+        assertEquals(AdbInputReply.Failed("stale_input", 1L), gateway.performEditorAction(1L, "pkg.app", 0, 1L))
+        gateway.recoverKeyboard("prev/.Ime").assertSuccess()
 
-        val watcher = backgroundScope.launch(dispatcher) {
-            input.state.collect { current ->
-                if (current.activeOperation != null && current.editorAttached) input.setAttached(false)
-            }
-        }
-        val immediate = input.typeText("owner", lease.token, "pkg.app", 0, 5L, "text")
-        watcher.cancel()
-        assertEquals(AdbInputReply.Failed("stale_input", generation), immediate)
+        gateway.onServiceCreated(ime)
+        gateway.onServiceDestroyed(other)
+        assertEquals("input_pending", (gateway.acquireSession(1L, "pkg.app", 0, -1L) as AdbInputReply.Failed).error)
+
+        every { ime.switchInputMethod(any()) } throws IllegalStateException("recover boom")
+        gateway.recoverKeyboard("prev/.Ime")
+
+        gateway.onServiceDestroyed(ime)
+        assertEquals(AdbInputReply.Failed("stale_input", 1L), gateway.performEditorAction(1L, "pkg.app", 0, 1L))
     }
 }

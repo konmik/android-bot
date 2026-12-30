@@ -19,24 +19,18 @@ import com.zoffl.android.bot.gateway.settings.AuthOption
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
 import com.zoffl.android.bot.gateway.settings.ModelProvider
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
-import com.zoffl.android.bot.gateway.settings.ProviderContext
+import com.zoffl.android.bot.gateway.settings.ProviderRequestFailure
 import com.zoffl.android.bot.gateway.settings.ProviderMethod
-import com.zoffl.android.bot.gateway.settings.ProviderQuery
 import com.zoffl.android.bot.gateway.speech.SpeechEvent
 import com.zoffl.android.bot.gateway.speech.SpeechGateway
 import com.zoffl.android.bot.stateful.permissions.PermissionLaunchDecision
 import com.zoffl.android.bot.stateful.readiness.Readiness
-import com.zoffl.android.bot.stateful.settings.CachedProviderQuery
-import com.zoffl.android.bot.stateful.settings.CoordinatorInternals
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
 import com.zoffl.android.bot.stateful.settings.ProviderCoordinatorCatalog
+import com.zoffl.android.bot.stateful.settings.ProviderCoordinatorState
 import com.zoffl.android.bot.stateful.settings.ProviderSetupState
-import com.zoffl.android.bot.stateful.settings.clearLoadedRefreshError
-import com.zoffl.android.bot.stateful.settings.isActivatedOwner
-import com.zoffl.android.bot.stateful.settings.isConnectionActive
-import com.zoffl.android.bot.stateful.settings.isMatchingActiveCatalog
-import com.zoffl.android.bot.stateful.settings.isMatchingCatalogVersion
-import com.zoffl.android.bot.stateful.settings.promoteCachedQuery
+import com.zoffl.android.bot.stateful.settings.clearActiveRefreshError
+import com.zoffl.android.bot.stateful.settings.isIdleAtRevision
 import com.zoffl.android.bot.stateful.settings.shouldApplyConnectRefreshFailure
 import com.zoffl.android.bot.stateful.settings.shouldApplyFetchRefreshFailure
 import com.zoffl.android.bot.stateful.speech.Dictation
@@ -389,12 +383,10 @@ class UiAndBranchCoverageTest {
         assertTrue(isBlankSecretAnswer(secretPrompt, " "))
         assertFalse(isBlankSecretAnswer(secretPrompt, "x"))
         assertFalse(canSubmitActiveInput(ProviderKeyPrompt.Active("1", selectPrompt), "x"))
-        assertFalse(canSubmitActiveInput(ProviderKeyPrompt.Active("1", textPrompt, submitting = true), "x"))
-        assertTrue(canSubmitActiveInput(ProviderKeyPrompt.Active("1", textPrompt, submitting = false), ""))
+        assertTrue(canSubmitActiveInput(ProviderKeyPrompt.Active("1", textPrompt), ""))
         assertFalse(canChooseActiveOption(ProviderKeyPrompt.Active("1", textPrompt), "a"))
-        assertFalse(canChooseActiveOption(ProviderKeyPrompt.Active("1", selectPrompt, submitting = true), "a"))
-        assertFalse(canChooseActiveOption(ProviderKeyPrompt.Active("1", selectPrompt, submitting = false), "b"))
-        assertTrue(canChooseActiveOption(ProviderKeyPrompt.Active("1", selectPrompt, submitting = false), "a"))
+        assertFalse(canChooseActiveOption(ProviderKeyPrompt.Active("1", selectPrompt), "b"))
+        assertTrue(canChooseActiveOption(ProviderKeyPrompt.Active("1", selectPrompt), "a"))
         assertNull(connectingTokenOf(EditorPhase.Saved))
         assertEquals("t", connectingTokenOf(EditorPhase.Loaded(connectingToken = "t")))
         assertFalse(isSavableLoadedPhase(ready, EditorPhase.Saved))
@@ -409,33 +401,28 @@ class UiAndBranchCoverageTest {
         assertEquals(UiText.Resource(R.string.provider_auth_failed), authErrorText(null))
         assertEquals(UiText.Literal("e"), authErrorText("e"))
 
-        val closed = CoordinatorInternals(available = false)
-        val active = CoordinatorInternals(available = true, activeOwner = "o1", connectionEpoch = 2L, catalogVersion = 3L)
-        val loadedErr = active.copy(activeOwner = null, content = ProviderCoordinatorCatalog.Loaded(ProviderCatalog(refreshError = "err")))
-        val loadedClean = active.copy(activeOwner = null, content = ProviderCoordinatorCatalog.Loaded(ProviderCatalog()))
-        assertEquals(closed, clearLoadedRefreshError(closed))
-        assertFalse(isConnectionActive(closed, 2L))
-        assertFalse(isConnectionActive(active.copy(activeOwner = null), 2L))
-        assertFalse(isConnectionActive(active, 1L))
-        assertTrue(isConnectionActive(active, 2L))
-        assertFalse(isActivatedOwner(closed, "o1"))
-        assertFalse(isActivatedOwner(active, "o2"))
-        assertTrue(isActivatedOwner(active, "o1"))
-        val ctx = ProviderContext()
-        val q = ProviderQuery("a")
-        val cached = CachedProviderQuery(ctx, q, ProviderCatalog())
-        assertEquals(closed, promoteCachedQuery(closed, ctx, q))
-        assertEquals(active, promoteCachedQuery(active, ctx, q))
-        assertEquals(listOf(cached), promoteCachedQuery(active.copy(queries = listOf(cached)), ctx, q).queries)
-        assertFalse(isMatchingActiveCatalog(active, 2L, 9L))
-        assertTrue(isMatchingActiveCatalog(active, 2L, 3L))
-        assertFalse(isMatchingCatalogVersion(closed, 3L))
-        assertFalse(shouldApplyConnectRefreshFailure(active, 3L))
-        assertFalse(shouldApplyConnectRefreshFailure(loadedErr, 3L))
-        assertTrue(shouldApplyConnectRefreshFailure(loadedClean, 3L))
-        assertFalse(shouldApplyFetchRefreshFailure(closed, 3L, 2L, true))
-        assertTrue(shouldApplyFetchRefreshFailure(active, 3L, 2L, true))
-        assertFalse(shouldApplyFetchRefreshFailure(loadedClean, 3L, 2L, false))
-        assertTrue(shouldApplyFetchRefreshFailure(active.copy(activeOwner = null), 3L, 2L, false))
+        val closed: ProviderCoordinatorState = ProviderCoordinatorState.Closed
+        val active = ProviderCoordinatorState.Active(connected = true, activityRevision = 2L)
+        val loadedErr = active.copy(connected = false, content = ProviderCoordinatorCatalog.Loaded(ProviderCatalog(refreshError = "err")))
+        val loadedClean = active.copy(connected = false, content = ProviderCoordinatorCatalog.Loaded(ProviderCatalog()))
+        assertEquals(closed, clearActiveRefreshError(closed))
+        assertEquals(loadedClean, clearActiveRefreshError(loadedClean))
+        assertFalse(isIdleAtRevision(closed, 2L))
+        assertFalse(isIdleAtRevision(active.copy(connected = false), 2L))
+        assertFalse(isIdleAtRevision(active.copy(working = true), 2L))
+        assertFalse(isIdleAtRevision(active, 9L))
+        assertTrue(isIdleAtRevision(active, 2L))
+        assertFalse(shouldApplyConnectRefreshFailure(closed))
+        assertTrue(shouldApplyConnectRefreshFailure(active))
+        assertFalse(shouldApplyConnectRefreshFailure(loadedErr))
+        assertTrue(shouldApplyConnectRefreshFailure(loadedClean))
+        val failed = ProviderRequestFailure.Failed("err")
+        val disconnected = ProviderRequestFailure.Disconnected("err")
+        assertFalse(shouldApplyFetchRefreshFailure(closed, failed))
+        assertTrue(shouldApplyFetchRefreshFailure(active, failed))
+        assertFalse(shouldApplyFetchRefreshFailure(loadedClean, failed))
+        assertTrue(shouldApplyFetchRefreshFailure(loadedClean.copy(connected = true), failed))
+        assertFalse(shouldApplyFetchRefreshFailure(loadedClean.copy(connected = true), disconnected))
+        assertTrue(shouldApplyFetchRefreshFailure(active.copy(connected = false), disconnected))
     }
 }

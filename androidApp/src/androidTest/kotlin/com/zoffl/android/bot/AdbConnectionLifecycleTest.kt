@@ -92,7 +92,7 @@ class AdbConnectionLifecycleTest {
             assertFalse(connection.state.value is AdbConnectionState.Connected)
             assertEquals("adb_disconnected", transport.clearTarget("owner").assertFailure().code)
 
-            connection.restartHelper().assertSuccess()
+            connection.reconnectHelper().assertSuccess()
             helperCoverage.attachAfterReconnect()
             val replacement = connection.state.value
             assertTrue(replacement is AdbConnectionState.Connected)

@@ -4,6 +4,8 @@ import android.content.Context
 import com.zoffl.android.bot.gateway.settings.CredentialKind
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
+import com.zoffl.android.bot.util.captureResult
+import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.map
 import io.github.muntashirakon.adb.AdbAuthenticationFailedException
@@ -16,10 +18,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,66 +29,80 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
+
+private data class DetachedSession(
+    val session: AdbSession?,
+    val attempt: AdbConnectionAttempt?,
+    val scope: CoroutineScope?,
+    val status: AdbTransportStatus,
+)
 
 class AdbTransport(
     context: Context,
     identityStore: AdbIdentityStore,
     private val dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val lifecycleLock = Mutex()
     private val lock = ReentrantLock()
-    private val adbPool = AdbClientPool(identityStore)
+    private val adbClient = AdbClientHolder(identityStore, dispatchers.io)
     private val endpointClient = AdbHelperEndpointClient(context, dispatchers.io)
-    private val mutableEvents = MutableSharedFlow<AdbTransportEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val events: Flow<AdbTransportEvent> = mutableEvents.asSharedFlow()
+    private val incomingDispatcher = AdbIncomingDispatcher()
+    private val mutableStatusEvents = MutableSharedFlow<AdbTransportStatus>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val statusEvents: Flow<AdbTransportStatus> = mutableStatusEvents.asSharedFlow()
+    private val mutableTakeoverEvents = MutableSharedFlow<AdbTakeoverEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.SUSPEND)
+    val takeoverEvents: Flow<AdbTakeoverEvent> = mutableTakeoverEvents.asSharedFlow()
     private val mutablePreviewEvents = MutableSharedFlow<AdbPreviewEvent>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val previewEvents: Flow<AdbPreviewEvent> = mutablePreviewEvents.asSharedFlow()
-    private val incomingDispatcher = AdbIncomingDispatcher(
-        emitTransportEvent = { mutableEvents.tryEmit(it) },
-        emitPreviewEvent = { mutablePreviewEvents.tryEmit(it) },
-    )
-    @Volatile private var current: AdbTransportStatus = AdbTransportStatus.Disconnected()
+    private var current: AdbTransportStatus = AdbTransportStatus.Disconnected()
+    private var sessionGeneration: Long = 0L
     private var attempt: AdbConnectionAttempt? = null
     private var session: AdbSession? = null
-
-    fun status(): AdbTransportStatus = current
+    private var sessionScope: CoroutineScope? = null
 
     fun requireConnected(): Result<Unit, DeviceError> = lock.withLock {
         if (session != null) Result.Success(Unit) else Result.Failure(adbDisconnectedError())
     }
 
     suspend fun connect(port: Int, allowAuthorizationPrompt: Boolean = false): Result<Unit, String> =
-        if (port in 1..65535) startHelper(port, allowAuthorizationPrompt)
-        else Result.Failure("Enter a valid connection port.")
+        if (port in 1..65535) withContext(dispatchers.io) {
+            lifecycleLock.withLock { connectHelperLocked(port, allowAuthorizationPrompt) }
+        } else {
+            Result.Failure("Enter a valid connection port.")
+        }
 
-    suspend fun restartHelper(): Result<Unit, String> =
-        if (current is AdbTransportStatus.Connected) Result.Success(Unit) else startHelper(null, false)
+    suspend fun reconnectHelper(): Result<Unit, String> = withContext(dispatchers.io) {
+        lifecycleLock.withLock {
+            if (lock.withLock { current is AdbTransportStatus.Connected }) Result.Success(Unit)
+            else connectHelperLocked(null, false)
+        }
+    }
 
-    suspend fun disconnect(expectedGeneration: Long? = null): Boolean = withContext(dispatchers.io) {
-        if (expectedGeneration != null) return@withContext closeSession(expectedGeneration, unsolicited = false)
-        var completed = false
+    suspend fun disconnect(shutdownHelper: Boolean = true): Result<Unit, String> = withContext(dispatchers.io) {
+        lifecycleLock.withLock {
+            if (shutdownHelper) disconnectActiveSession() else closeSession(null)
+            Result.Success(Unit)
+        }
+    }
+
+    private suspend fun disconnectActiveSession() {
         try {
             shutdownHelperBeforeDisconnect()
-            completed = true
-            closeSession(null, unsolicited = false)
         } finally {
-            if (!completed) closeSession(null, unsolicited = false)
+            closeSession(null)
         }
     }
 
     private suspend fun shutdownHelperBeforeDisconnect() {
         if (lock.withLock { session != null }) {
-            try {
+            captureResult({}) {
                 withTimeoutOrNull(1_500.milliseconds) {
                     rpc("", "shutdown", WireEmptyAdbArgs.serializer(), WireEmptyAdbArgs())
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
             }
         } else {
             endpointClient.readHelperEndpoint()?.let { endpointClient.shutdownSavedHelper(it) }
@@ -109,31 +123,16 @@ class AdbTransport(
         rpc("", "virtual-screen-policy", WireVirtualScreenPolicyArgs.serializer(), WireVirtualScreenPolicyArgs(enabled)).map {}
 
     suspend fun launchHidden(owner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> =
-        rpc(owner, "launch", WireIntentSpec.serializer(), toWireIntentSpec(spec)).let { result ->
-            when (result) {
-                is Result.Failure -> result
-                is Result.Success -> decodeAdbLaunchReply(result.value)
-            }
-        }
+        rpc(owner, "launch", WireIntentSpec.serializer(), toWireIntentSpec(spec)).flatMap(::decodeAdbLaunchReply)
 
     suspend fun launchVisible(owner: String, spec: IntentLaunchSpec): Result<Unit, DeviceError> =
         rpc(owner, "visible-launch", WireIntentSpec.serializer(), toWireIntentSpec(spec)).map {}
 
     suspend fun displayGeometry(owner: String, targetGeneration: Long? = null): Result<HiddenDisplayGeometry, DeviceError> =
-        rpc(owner, "display", WireTargetArgs.serializer(), WireTargetArgs(targetGeneration), targetGeneration).let { result ->
-            when (result) {
-                is Result.Failure -> result
-                is Result.Success -> decodeAdbGeometry(result.value)
-            }
-        }
+        rpc(owner, "display", WireTargetArgs.serializer(), WireTargetArgs(targetGeneration), targetGeneration).flatMap(::decodeAdbGeometry)
 
     suspend fun capture(owner: String, targetGeneration: Long? = null): Result<HiddenCaptureResult, DeviceError> =
-        rpc(owner, "capture", WireTargetArgs.serializer(), WireTargetArgs(targetGeneration), targetGeneration).let { result ->
-            when (result) {
-                is Result.Failure -> result
-                is Result.Success -> decodeAdbCaptureReply(result.value)
-            }
-        }
+        rpc(owner, "capture", WireTargetArgs.serializer(), WireTargetArgs(targetGeneration), targetGeneration).flatMap(::decodeAdbCaptureReply)
 
     suspend fun swipe(
         owner: String, operation: String, x: Float, y: Float, x2: Float, y2: Float, durationMs: Int,
@@ -156,33 +155,17 @@ class AdbTransport(
         rpc(owner, "editor-action", WireEditorActionArgs.serializer(), WireEditorActionArgs(owner, leaseToken, leaseDeadline, targetGeneration), targetGeneration).map {}
 
     suspend fun apps(owner: String, query: String): Result<List<InstalledApp>, DeviceError> =
-        decodeAppsRpcResult(rpc(owner, "apps", WireAppsArgs.serializer(), WireAppsArgs(nonEmptyAdbQuery(query))))
-
-    private fun decodeAppsRpcResult(result: Result<String, DeviceError>): Result<List<InstalledApp>, DeviceError> =
-        when (result) {
-            is Result.Failure -> result
-            is Result.Success -> decodeAdbAppsReply(result.value)
-        }
+        rpc(owner, "apps", WireAppsArgs.serializer(), WireAppsArgs(query.ifEmpty { null })).flatMap(::decodeAdbAppsReply)
 
     suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: String): Result<Unit, DeviceError> =
-        rpc(owner, "unlock-screen", WireUnlockScreenArgs.serializer(), WireUnlockScreenArgs(kind.name, secret)).let { result ->
-            when (result) {
-                is Result.Failure -> result
-                is Result.Success -> validateScreenUnlockEnvelope(result.value)
-            }
-        }
+        rpc(owner, "unlock-screen", WireUnlockScreenArgs.serializer(), WireUnlockScreenArgs(kind.name, secret)).flatMap(::validateScreenUnlockEnvelope)
 
     private sealed interface BeginConnectResult {
         data object AlreadyConnected : BeginConnectResult
-        data class Started(val retired: AdbConnectionAttempt?) : BeginConnectResult
+        data class Started(val retired: AdbConnectionAttempt?, val status: AdbTransportStatus) : BeginConnectResult
     }
 
-    private suspend fun startHelper(port: Int?, allowAuthorizationPrompt: Boolean): Result<Unit, String> =
-        withContext(dispatchers.io) {
-            startHelperOnIo(port, allowAuthorizationPrompt)
-        }
-
-    private suspend fun startHelperOnIo(port: Int?, allowAuthorizationPrompt: Boolean): Result<Unit, String> {
+    private suspend fun connectHelperLocked(port: Int?, allowAuthorizationPrompt: Boolean): Result<Unit, String> {
         val savedEndpoint = endpointClient.readHelperEndpoint()
         if (!canStartHelper(port, savedEndpoint)) {
             return Result.Failure("Android debugging disconnected.")
@@ -191,12 +174,13 @@ class AdbTransport(
         val connecting = AdbConnectionAttempt()
         val begun = beginConnecting(caller, connecting)
         if (begun !is BeginConnectResult.Started) return Result.Success(Unit)
+        mutableStatusEvents.tryEmit(begun.status)
         begun.retired?.close()
         return runConnectingAttempt(caller, connecting, savedEndpoint, port, allowAuthorizationPrompt)
     }
 
     private suspend fun canStartHelper(port: Int?, savedEndpoint: HelperReconnectEndpoint?): Boolean =
-        port != null || savedEndpoint != null || adbPool.isConnected()
+        port != null || savedEndpoint != null || adbClient.isConnected()
 
     private fun beginConnecting(caller: CoroutineContext, connecting: AdbConnectionAttempt): BeginConnectResult = lock.withLock {
         caller.ensureActive()
@@ -204,104 +188,88 @@ class AdbTransport(
         val previous = current
         val oldAttempt = attempt
         attempt = connecting
-        publish(AdbTransportStatus.Connecting(previous.generation + 1, previous.authorization))
-        BeginConnectResult.Started(oldAttempt)
+        sessionGeneration += 1L
+        val next = AdbTransportStatus.Connecting(previous.authorization)
+        current = next
+        BeginConnectResult.Started(oldAttempt, next)
     }
 
     private suspend fun runConnectingAttempt(
-        caller: CoroutineContext,
-        connecting: AdbConnectionAttempt,
-        savedEndpoint: HelperReconnectEndpoint?,
-        port: Int?,
-        allowAuthorizationPrompt: Boolean,
-    ): Result<Unit, String> {
-        val cancelHook = caller[Job]?.invokeOnCompletion { connecting.close() }
-        return try {
+        caller: CoroutineContext, connecting: AdbConnectionAttempt, savedEndpoint: HelperReconnectEndpoint?,
+        port: Int?, allowAuthorizationPrompt: Boolean,
+    ): Result<Unit, String> = try {
+        captureResult(::startHelperErrorMessage) {
             connectAndActivateHelper(caller, connecting, savedEndpoint, port, allowAuthorizationPrompt)
-        } catch (error: Exception) {
-            mapStartHelperFailure(error)
-        } finally {
-            finishConnectingAttempt(connecting, cancelHook)
-        }
+        }.flatMap { it }
+    } finally {
+        finishConnectingAttempt(connecting)
     }
 
     private suspend fun connectAndActivateHelper(
-        caller: CoroutineContext,
-        connecting: AdbConnectionAttempt,
-        savedEndpoint: HelperReconnectEndpoint?,
-        port: Int?,
-        allowAuthorizationPrompt: Boolean,
+        caller: CoroutineContext, connecting: AdbConnectionAttempt, savedEndpoint: HelperReconnectEndpoint?,
+        port: Int?, allowAuthorizationPrompt: Boolean,
     ): Result<Unit, String> {
-        val active = withTimeout(30.seconds) {
+        val established = withTimeoutOrNull(30.seconds) {
             establishHelperSession(connecting, savedEndpoint, port, allowAuthorizationPrompt)
-        }.getOrElse { return Result.Failure(it) }
-        return try {
-            activateHelperSession(caller, connecting, active)
-        } finally {
-            closeIfUnadopted(active)
         }
+        currentCoroutineContext().ensureActive()
+        val active = (established ?: return Result.Failure("Android debugging connection timed out."))
+            .getOrElse { return Result.Failure(it) }
+        return try { activateHelperSession(caller, connecting, active) } finally { closeIfUnadopted(active) }
     }
 
     private suspend fun establishHelperSession(
-        connecting: AdbConnectionAttempt,
-        savedEndpoint: HelperReconnectEndpoint?,
-        port: Int?,
-        allowAuthorizationPrompt: Boolean,
+        connecting: AdbConnectionAttempt, savedEndpoint: HelperReconnectEndpoint?,
+        port: Int?, allowAuthorizationPrompt: Boolean,
     ): Result<AdbSession, String> {
-        val reconnected = tryReconnectSavedHelper(connecting, savedEndpoint)
+        val reconnected = savedEndpoint?.let { endpointClient.reconnectSavedHelper(connecting, it) }
         if (reconnected != null) return Result.Success(reconnected)
         if (connecting.isClosed()) return Result.Failure("Android debugging setup was cancelled.")
         return bootstrapHelperIfAvailable(connecting, port, allowAuthorizationPrompt)
     }
 
-    private suspend fun tryReconnectSavedHelper(
-        connecting: AdbConnectionAttempt,
-        savedEndpoint: HelperReconnectEndpoint?,
-    ): AdbSession? = if (savedEndpoint != null) endpointClient.reconnectSavedHelper(connecting, savedEndpoint) else null
-
-    private suspend fun bootstrapHelperIfAvailable(
-        connecting: AdbConnectionAttempt,
-        port: Int?,
-        allowAuthorizationPrompt: Boolean,
-    ): Result<AdbSession, String> {
-        if (port == null && !adbPool.isConnected()) return Result.Failure("Android debugging disconnected.")
+    private suspend fun bootstrapHelperIfAvailable(connecting: AdbConnectionAttempt, port: Int?, allowAuthorizationPrompt: Boolean): Result<AdbSession, String> {
+        if (port == null && !adbClient.isConnected()) return Result.Failure("Android debugging disconnected.")
         return bootstrapHelper(connecting, port, allowAuthorizationPrompt)
     }
 
-    private suspend fun activateHelperSession(
-        caller: CoroutineContext,
-        connecting: AdbConnectionAttempt,
-        active: AdbSession,
-    ): Result<Unit, String> {
+    private suspend fun activateHelperSession(caller: CoroutineContext, connecting: AdbConnectionAttempt, active: AdbSession): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        if (!acceptConnectedSession(caller, connecting, active)) {
+        val activeScope = CoroutineScope(Job() + dispatchers.io)
+        val connected = acceptConnectedSession(caller, connecting, active, activeScope)
+        if (connected == null) {
+            activeScope.cancel()
             return Result.Failure("Android debugging setup was cancelled.")
         }
-        scope.launch { read(active) }
-        scope.launch { write(active) }
+        mutableStatusEvents.tryEmit(connected)
+        activeScope.launch { runReadLoop(active) }
+        activeScope.launch { runWriteLoop(active) }
         return Result.Success(Unit)
     }
 
-    private fun acceptConnectedSession(caller: CoroutineContext, connecting: AdbConnectionAttempt, active: AdbSession): Boolean =
-        lock.withLock {
-            caller.ensureActive()
-            if (attempt !== connecting) return false
-            connecting.release(active.socket())
-            attempt = null
-            session = active
-            active.setGeneration(current.generation + 1)
-            publish(AdbTransportStatus.Connected(active.generation(), AdbAuthorization.Accepted))
-            true
-        }
+    private fun acceptConnectedSession(
+        caller: CoroutineContext, connecting: AdbConnectionAttempt, active: AdbSession, activeScope: CoroutineScope,
+    ): AdbTransportStatus.Connected? = lock.withLock {
+        caller.ensureActive()
+        if (attempt !== connecting) return null
+        connecting.release(active.socket())
+        attempt = null
+        session = active
+        sessionScope = activeScope
+        sessionGeneration += 1L
+        active.setGeneration(sessionGeneration)
+        AdbTransportStatus.Connected(AdbAuthorization.Accepted).also { current = it }
+    }
 
-    private fun finishConnectingAttempt(connecting: AdbConnectionAttempt, cancelHook: DisposableHandle?) {
-        cancelHook?.dispose()
-        lock.withLock {
-            if (attempt === connecting) {
-                attempt = null
-                publish(AdbTransportStatus.Disconnected(current.generation, current.authorization))
-            }
+    private fun finishConnectingAttempt(connecting: AdbConnectionAttempt) {
+        val disconnected = lock.withLock {
+            if (attempt !== connecting) return@withLock null
+            attempt = null
+            val next = AdbTransportStatus.Disconnected(current.authorization)
+            current = next
+            next
         }
+        if (disconnected != null) mutableStatusEvents.tryEmit(disconnected)
         connecting.close()
     }
 
@@ -320,7 +288,7 @@ class AdbTransport(
         port: Int?,
         allowAuthorizationPrompt: Boolean,
     ): Result<AdbConnectionManager, String> = try {
-        adbPool.connect(port, allowAuthorizationPrompt)
+        adbClient.connect(port, allowAuthorizationPrompt)
     } catch (_: AdbAuthenticationFailedException) {
         pairingRequired(connecting)
     } catch (_: AdbPairingRequiredException) {
@@ -328,19 +296,33 @@ class AdbTransport(
     }
 
     private fun clearPairingRequiredIfNeeded(connecting: AdbConnectionAttempt) {
-        lock.withLock {
-            val previous = current
-            if (attempt === connecting && previous.authorization == AdbAuthorization.PairingRequired) {
-                publish(AdbTransportStatus.Connecting(previous.generation, AdbAuthorization.Unknown))
-            }
-        }
+        emitStatusIfPresent(lock.withLock { clearPairingRequiredLocked(connecting) })
     }
 
-    private fun pairingRequired(connecting: AdbConnectionAttempt): Result.Failure<String> {
-        lock.withLock {
-            if (attempt === connecting) publish(AdbTransportStatus.Connecting(current.generation, AdbAuthorization.PairingRequired))
+    private fun clearPairingRequiredLocked(connecting: AdbConnectionAttempt): AdbTransportStatus? =
+        if (current.authorization == AdbAuthorization.PairingRequired) {
+            updateConnectingAuthorizationLocked(connecting, AdbAuthorization.Unknown)
+        } else {
+            null
         }
+
+    private fun pairingRequired(connecting: AdbConnectionAttempt): Result.Failure<String> {
+        emitStatusIfPresent(lock.withLock { updateConnectingAuthorizationLocked(connecting, AdbAuthorization.PairingRequired) })
         return Result.Failure("Pair with Android debugging in Settings to use device control.")
+    }
+
+    private fun updateConnectingAuthorizationLocked(
+        connecting: AdbConnectionAttempt,
+        authorization: AdbAuthorization,
+    ): AdbTransportStatus? =
+        if (attempt === connecting) {
+            AdbTransportStatus.Connecting(authorization).also { current = it }
+        } else {
+            null
+        }
+
+    private fun emitStatusIfPresent(status: AdbTransportStatus?) {
+        if (status != null) mutableStatusEvents.tryEmit(status)
     }
 
     private suspend fun <T> rpc(
@@ -379,10 +361,11 @@ class AdbTransport(
         id: String,
         replies: Channel<Result<String, DeviceError>>,
     ): Result<String, DeviceError> = try {
-        withTimeout(30.seconds) { replies.receive() }
-    } catch (_: TimeoutCancellationException) {
+        val reply = withTimeoutOrNull(30.seconds) {
+            replies.receiveCatching().getOrNull() ?: Result.Failure(adbDisconnectedError())
+        }
         currentCoroutineContext().ensureActive()
-        Result.Failure(DeviceError("adb_timeout", "Android debugging command timed out."))
+        reply ?: Result.Failure(DeviceError("adb_timeout", "Android debugging command timed out."))
     } finally {
         finishPendingRequest(active, id, replies)
     }
@@ -400,53 +383,61 @@ class AdbTransport(
     }
 
     private fun cancelDispatchedRequestLocked(active: AdbSession, id: String, pending: AdbPendingRequest) {
-        if (!pending.hasUnsentFrame()) enqueueCancellationIfActiveLocked(active, id)
+        if (!pending.hasUnsentFrame() && session === active) active.enqueueCancel(id)
     }
 
-    private fun enqueueCancellationIfActiveLocked(active: AdbSession, id: String) {
-        if (session === active) {
-            active.enqueueCancel(id)
+    private suspend fun runWriteLoop(active: AdbSession) {
+        try {
+            active.forEachOutgoingSignal { drainOutgoingFrames(active) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        } finally {
+            retire(active)
         }
     }
 
-    private suspend fun write(active: AdbSession) {
-        runAdbSessionWriteLoop(
-            active = active,
-            nextFrame = { lock.withLock { if (session === active) active.nextFrame() else null } },
-            onRetire = ::retire,
-        )
-    }
-
-    private fun closeSession(expectedGeneration: Long?, unsolicited: Boolean): Boolean {
-        val retired = detachActiveSession(expectedGeneration, unsolicited) ?: return false
-        retired.first?.close()
-        retired.second?.close()
-        return true
-    }
-
-    private fun detachActiveSession(expectedGeneration: Long?, unsolicited: Boolean): Pair<AdbSession?, AdbConnectionAttempt?>? =
-        lock.withLock {
-            val previous = current
-            if (isAdbGenerationMismatch(expectedGeneration, previous.generation)) return null
-            val oldSession = session
-            val oldAttempt = attempt
-            session = null
-            attempt = null
-            val auth = if (expectedGeneration == null) AdbAuthorization.Unknown else previous.authorization
-            publish(AdbTransportStatus.Disconnected(previous.generation + 1, auth), disconnected = unsolicited)
-            oldSession?.failAllPending(Result.Failure(adbDisconnectedError()))
-            oldSession to oldAttempt
+    private fun drainOutgoingFrames(active: AdbSession) {
+        while (true) {
+            val frame = lock.withLock { if (session === active) active.takeNextFrame() else null } ?: break
+            active.write(frame)
         }
+    }
+
+    private fun closeSession(expectedGeneration: Long?) {
+        val detached = detachActiveSession(expectedGeneration) ?: return
+        mutableStatusEvents.tryEmit(detached.status)
+        detached.scope?.cancel()
+        detached.session?.close()
+        detached.attempt?.close()
+    }
+
+    private fun detachActiveSession(expectedGeneration: Long?): DetachedSession? = lock.withLock {
+        val previous = current
+        if (expectedGeneration != null && expectedGeneration != sessionGeneration) return null
+        val oldSession = session
+        val oldAttempt = attempt
+        val oldScope = sessionScope
+        session = null
+        attempt = null
+        sessionScope = null
+        sessionGeneration += 1L
+        val auth = if (expectedGeneration == null) AdbAuthorization.Unknown else previous.authorization
+        val next = AdbTransportStatus.Disconnected(auth)
+        current = next
+        oldSession?.failAllPending(Result.Failure(adbDisconnectedError()))
+        DetachedSession(oldSession, oldAttempt, oldScope, next)
+    }
 
     private fun retire(active: AdbSession) {
         if (lock.withLock { session !== active }) return
-        closeSession(expectedGeneration = active.generation(), unsolicited = true)
+        closeSession(expectedGeneration = active.generation())
     }
 
-    private suspend fun read(active: AdbSession) {
+    private suspend fun runReadLoop(active: AdbSession) {
         try {
             adbSessionLines(active, dispatchers.io)
-                .takeWhile { line -> handleIncomingLine(active, line) }
+                .takeWhile { lineResult -> handleIncomingLineResult(active, lineResult) }
                 .collect { }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -456,17 +447,27 @@ class AdbTransport(
         }
     }
 
-    private fun handleIncomingLine(active: AdbSession, line: String): Boolean {
+    private suspend fun handleIncomingLineResult(active: AdbSession, lineResult: Result<String, DeviceError>): Boolean =
+        when (lineResult) {
+            is Result.Failure -> false
+            is Result.Success -> handleIncomingLine(active, lineResult.value)
+        }
+
+    private suspend fun handleIncomingLine(active: AdbSession, line: String): Boolean {
         val value = decodeIncomingAdbEvent(line) ?: return true
-        return lock.withLock {
+        val event = lock.withLock {
             if (session !== active) return false
             incomingDispatcher.dispatch(active, value, line)
-            true
         }
+        emitIncomingEvent(event)
+        return true
     }
 
-    private fun publish(next: AdbTransportStatus, disconnected: Boolean = false) {
-        current = next
-        mutableEvents.tryEmit(AdbTransportEvent.StatusChanged(next, disconnected))
+    private suspend fun emitIncomingEvent(event: AdbIncomingEvent?) {
+        when (event) {
+            is AdbIncomingEvent.TargetTakenOver -> mutableTakeoverEvents.emit(event.event)
+            is AdbIncomingEvent.Preview -> mutablePreviewEvents.tryEmit(event.event)
+            null -> Unit
+        }
     }
 }

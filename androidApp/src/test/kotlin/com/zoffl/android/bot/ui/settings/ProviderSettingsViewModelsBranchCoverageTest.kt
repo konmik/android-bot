@@ -3,9 +3,9 @@ package com.zoffl.android.bot.ui.settings
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.fixtures.mockAdbConnection
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.AdbSettingsStore
-import com.zoffl.android.bot.gateway.device.AdbTransport
 import com.zoffl.android.bot.gateway.search.SearchEngine
 import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
@@ -16,8 +16,6 @@ import com.zoffl.android.bot.gateway.settings.ProviderAuthLinkMode
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.ProviderMethod
 import com.zoffl.android.bot.gateway.settings.modelRefOf
-import com.zoffl.android.bot.stateful.device.AdbConnection
-import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.search.LoadedSearchEngine
@@ -26,11 +24,11 @@ import com.zoffl.android.bot.stateful.search.SearchSettings
 import com.zoffl.android.bot.stateful.search.SearchSetupState
 import com.zoffl.android.bot.stateful.search.SearchState
 import com.zoffl.android.bot.stateful.search.StoredWebSearch
-import com.zoffl.android.bot.stateful.settings.CoordinatorInternals
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
 import com.zoffl.android.bot.stateful.settings.ProviderCoordinatorCatalog
+import com.zoffl.android.bot.stateful.settings.ProviderCoordinatorState
 import com.zoffl.android.bot.stateful.settings.ProviderSetupState
-import com.zoffl.android.bot.stateful.settings.applyRefreshFailure
+import com.zoffl.android.bot.stateful.settings.applyActiveRefreshFailure
 import com.zoffl.android.bot.ui.settings.defaultmodel.DefaultModelScope
 import com.zoffl.android.bot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.android.bot.ui.settings.defaultmodel.DefaultModelViewModel
@@ -333,12 +331,12 @@ class ProviderSettingsViewModelsBranchCoverageTest {
 
     @Test
     fun coordinatorRefreshFailureVirtualScreenAndSearchEngineBranches() = test { store ->
-        val loaded = CoordinatorInternals(content = ProviderCoordinatorCatalog.Loaded(ProviderCatalog(refreshing = true)))
-        val loadedBlank = applyRefreshFailure(loaded, "   ")
+        val loaded = ProviderCoordinatorState.Active(content = ProviderCoordinatorCatalog.Loaded(ProviderCatalog(refreshing = true)))
+        val loadedBlank = applyActiveRefreshFailure(loaded, "   ") as ProviderCoordinatorState.Active
         assertNull((loadedBlank.content as ProviderCoordinatorCatalog.Loaded).catalog.refreshError)
-        val loadedMsg = applyRefreshFailure(loaded, "Failed")
+        val loadedMsg = applyActiveRefreshFailure(loaded, "Failed") as ProviderCoordinatorState.Active
         assertEquals("Failed", (loadedMsg.content as ProviderCoordinatorCatalog.Loaded).catalog.refreshError)
-        val unloadedMsg = applyRefreshFailure(CoordinatorInternals(), "Offline")
+        val unloadedMsg = applyActiveRefreshFailure(ProviderCoordinatorState.Active(), "Offline") as ProviderCoordinatorState.Active
         assertEquals("Offline", (unloadedMsg.content as ProviderCoordinatorCatalog.Unloaded).error)
 
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -347,13 +345,7 @@ class ProviderSettingsViewModelsBranchCoverageTest {
             coEvery { isVirtualScreenAlwaysOn() } returns Result.Success(false)
             coEvery { setVirtualScreenAlwaysOn(true) } coAnswers { writeGate.await() }
         }
-        val transport = mockk<AdbTransport> {
-            coEvery { setVirtualScreenAlwaysOn(any()) } returns Result.Success(Unit)
-        }
-        val connection = mockk<AdbConnection> {
-            every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected(0L))
-        }
-        val vss = VirtualScreenSettings(storeMock, transport, connection, mockDispatchers(dispatcher))
+        val vss = VirtualScreenSettings(storeMock, mockAdbConnection(), mockk(), mockDispatchers(dispatcher))
         assertIs<Result.Failure<String>>(vss.setAlwaysOn(true))
         vss.ensureLoaded()
         val pendingSave = launch { vss.setAlwaysOn(true) }

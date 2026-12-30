@@ -131,7 +131,7 @@ class ProviderAuthenticationPromptTest {
                 val nextPrompt = AuthPrompt.Input(AuthInputKind.Secret, "Next")
                 transport.onAuthResponse = {
                     transport.onAuthResponse = null
-                    client.respond("duplicate").assertSuccess()
+                    client.respond("duplicate").assertFailure()
                     transport.prompt("next", nextPrompt)
                     runCurrent()
                     Result.Failure("another failure")
@@ -142,7 +142,6 @@ class ProviderAuthenticationPromptTest {
                 val active = client.authentication.state.value as ProviderAuthState.Active
                 assertEquals(nextPrompt, active.activePrompt?.prompt)
                 assertNull(active.activePrompt?.error)
-                assertFalse(active.activePrompt?.submitting == true)
                 assertEquals("first", transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 client.respond("answer").assertSuccess()
@@ -220,7 +219,6 @@ class ProviderAuthenticationPromptTest {
                 runCurrent()
                 val active = client.authentication.state.value as ProviderAuthState.Active
                 assertEquals(nextPrompt, active.activePrompt?.prompt)
-                assertFalse(active.activePrompt?.submitting == true)
                 assertEquals("first", transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 client.respond("next answer").assertSuccess()
                 assertEquals("next", transport.command("auth_response").getValue("promptId").jsonPrimitive.content)

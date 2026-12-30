@@ -7,12 +7,12 @@ import android.view.Display
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.InputConnection
+import com.zoffl.android.bot.AdbInputMethod
 import com.zoffl.android.bot.fixtures.mockAdbConnection
 import com.zoffl.android.bot.fixtures.mockDispatchers
-import com.zoffl.android.bot.AdbInputMethod
-import com.zoffl.android.bot.stateful.device.AdbInputReply
+import com.zoffl.android.bot.gateway.device.AdbInputGateway
+import com.zoffl.android.bot.gateway.device.AdbInputReply
 import com.zoffl.android.bot.stateful.device.AdbInputSession
-import com.zoffl.android.bot.util.AppDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -206,16 +206,17 @@ class InputEditorBoundaryTest {
     private fun withEditor(block: EditorBoundaryCase) = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
+        val dispatchers = mockDispatchers(dispatcher)
         val editor = NativeEditor()
-        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
-        val lease = session.beginLease("owner")
-        val service = AdbInputMethod(session, AppDispatchers())
+        val gateway = AdbInputGateway(dispatchers)
+        val session = AdbInputSession(mockAdbConnection(), gateway, mockk(), dispatchers)
+        val service = AdbInputMethod(gateway)
         val controller = ServiceController.of(service, Intent()).create()
         try {
             val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
             ReflectionHelpers.setField(service, "mBase", service.baseContext.createDisplayContext(display))
             service.onStartInput(editor.info, false)
-            with(block) { run(EditorRunner(service, editor, session, lease.token), service, editor) }
+            with(block) { run(EditorRunner(service, editor, session, gateway), service, editor) }
         } finally {
             controller.destroy()
             Dispatchers.resetMain()
@@ -226,7 +227,7 @@ class InputEditorBoundaryTest {
         private val service: AdbInputMethod,
         private val editor: NativeEditor,
         private val session: AdbInputSession,
-        private val token: String,
+        private val gateway: AdbInputGateway,
     ) {
         private fun syncEditor() {
             ReflectionHelpers.setField(service, "mInputStarted", editor.started)
@@ -240,7 +241,7 @@ class InputEditorBoundaryTest {
             afterSession: Long = -1L,
         ): AdbInputReply {
             syncEditor()
-            return session.acquireSession("owner", token, pkg, displayId, afterSession)
+            return gateway.acquireSession(session.state.value.generation, pkg, displayId, afterSession)
         }
 
         suspend fun typeText(
@@ -250,7 +251,7 @@ class InputEditorBoundaryTest {
             value: String = "message",
         ): AdbInputReply {
             syncEditor()
-            return session.typeText("owner", token, pkg, displayId, expectedSession, value)
+            return gateway.typeText(session.state.value.generation, pkg, displayId, expectedSession, value)
         }
 
         suspend fun performEditorAction(
@@ -259,7 +260,7 @@ class InputEditorBoundaryTest {
             expectedSession: Long = 1L,
         ): AdbInputReply {
             syncEditor()
-            return session.performEditorAction("owner", token, pkg, displayId, expectedSession)
+            return gateway.performEditorAction(session.state.value.generation, pkg, displayId, expectedSession)
         }
     }
 

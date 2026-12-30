@@ -13,8 +13,8 @@ import com.zoffl.android.bot.gateway.search.SearchEngineCatalogue
 import com.zoffl.android.bot.gateway.search.SearchSettingsStore
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.runtime.runGuestCommand
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.search.StoredWebSearch
 import com.zoffl.android.bot.testDeviceControl
 import com.zoffl.android.bot.util.appJson

@@ -9,8 +9,9 @@ import com.zoffl.android.bot.gateway.runtime.CommandOutput
 import com.zoffl.android.bot.gateway.schedule.TaskRun
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.ScheduleService
+import com.zoffl.android.bot.stateful.device.AdbSetupState
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
@@ -18,6 +19,7 @@ import com.zoffl.android.bot.stateful.schedule.TaskReference
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import java.io.File
 import java.time.Instant
@@ -25,6 +27,7 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -67,10 +70,11 @@ class ScheduleFailureBoundaryTest {
 
     private suspend fun TestScope.withService(
         setup: AndroidAdbSetup = mockk {
+            every { state } returns MutableStateFlow(AdbSetupState(enabled = true, started = true))
             coEvery { start() } returns false
             coEvery { awaitConnection() } returns Result.Success(Unit)
         },
-        virtualScreenSettings: VirtualScreenSettings = mockk { coEvery { ensureLoaded() } returns Unit },
+        virtualScreenSettings: VirtualScreenSettings = mockk { coEvery { ensureLoaded() } returns Result.Success(Unit) },
         socketServer: DeviceSocketServer = mockk { coEvery { start() } returns Result.Success(Unit) },
         action: suspend (ScheduleTestFixture, ScheduleTasks, ScheduleService) -> Unit,
     ) = withScheduleService(temporary.newFolder(), setup, virtualScreenSettings, socketServer, action)
@@ -233,6 +237,7 @@ class ScheduleFailureBoundaryTest {
     @Test
     fun scheduledIntentConnectionWaitUsesTheTaskDeadline() = runTest {
         val setup = mockk<AndroidAdbSetup> {
+            every { state } returns MutableStateFlow(AdbSetupState(enabled = true, started = true))
             coEvery { start() } returns true
             coEvery { awaitConnection() } coAnswers { awaitCancellation() }
         }
@@ -247,7 +252,6 @@ class ScheduleFailureBoundaryTest {
             runCurrent()
             assertEquals("failed", fixture.task(schedules).lastRun?.status)
             assertEquals("The task exceeded its 1 second timeout.", fixture.task(schedules).lastRun?.error)
-            coVerify(exactly = 1) { setup.awaitConnection() }
             assertTrue(shadowOf(service).isStoppedBySelf)
         }
     }
@@ -256,6 +260,7 @@ class ScheduleFailureBoundaryTest {
     fun disabledDebuggingFailsScheduledIntentWithoutWaitingForTimeout() = runTest {
         val message = "Connect Android debugging in Settings to use device control."
         val setup = mockk<AndroidAdbSetup> {
+            every { state } returns MutableStateFlow(AdbSetupState(enabled = false, started = true))
             coEvery { start() } returns false
             coEvery { awaitConnection() } returns Result.Failure(message)
         }
@@ -273,20 +278,21 @@ class ScheduleFailureBoundaryTest {
 
     @Test
     fun coldStartScheduledIntentStartsAdbSetupBeforeWaitingForConnection() = runTest {
-        var started = false
+        val setupState = MutableStateFlow(AdbSetupState(enabled = false, started = false))
         var loaded = false
         val setup = mockk<AndroidAdbSetup> {
+            every { state } returns setupState
             coEvery { start() } answers {
-                started = true
+                setupState.value = AdbSetupState(enabled = false, started = true)
                 false
             }
             coEvery { awaitConnection() } answers {
-                if (!started) Result.Failure("Device control has not started.")
+                if (!setupState.value.started) Result.Failure("Device control has not started.")
                 else Result.Failure("Connect Android debugging in Settings to use device control.")
             }
         }
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
-            coEvery { ensureLoaded() } answers { loaded = true }
+            coEvery { ensureLoaded() } answers { loaded = true; Result.Success(Unit) }
         }
         withService(setup, virtualScreenSettings) { fixture, schedules, service ->
             fixture.addIntent(schedules).assertSuccess()
@@ -294,7 +300,7 @@ class ScheduleFailureBoundaryTest {
             fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
             service.onStartCommand(dueScheduleIntent(task), 0, 1)
             runCurrent()
-            assertTrue(started)
+            assertTrue(setupState.value.started)
             assertTrue(loaded)
             assertEquals("Connect Android debugging in Settings to use device control.", fixture.task(schedules).lastRun?.error)
         }
@@ -310,7 +316,7 @@ class ScheduleFailureBoundaryTest {
             }
         }
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
-            coEvery { ensureLoaded() } answers { events.add("virtual-screen") }
+            coEvery { ensureLoaded() } answers { events.add("virtual-screen"); Result.Success(Unit) }
         }
         val socketServer = mockk<DeviceSocketServer> {
             coEvery { start() } answers {
@@ -318,7 +324,7 @@ class ScheduleFailureBoundaryTest {
                 Result.Success(Unit)
             }
         }
-        withService(setup, virtualScreenSettings, socketServer) { fixture, schedules, service ->
+        withService(setup = setup, virtualScreenSettings = virtualScreenSettings, socketServer = socketServer) { fixture, schedules, service ->
             fixture.runPrompt = {
                 events.add("pi")
                 Result.Success("Alarms updated")
@@ -371,7 +377,7 @@ class ScheduleFailureBoundaryTest {
             }
         }
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
-            coEvery { ensureLoaded() } answers { events.add("virtual-screen") }
+            coEvery { ensureLoaded() } answers { events.add("virtual-screen"); Result.Success(Unit) }
         }
         val socketServer = mockk<DeviceSocketServer> {
             coEvery { start() } answers {
@@ -379,7 +385,7 @@ class ScheduleFailureBoundaryTest {
                 Result.Success(Unit)
             }
         }
-        withService(setup, virtualScreenSettings, socketServer) { fixture, schedules, service ->
+        withService(setup = setup, virtualScreenSettings = virtualScreenSettings, socketServer = socketServer) { fixture, schedules, service ->
             coEvery { fixture.launcher.runShell(any(), any(), any(), any(), any()) } coAnswers {
                 events.add("shell")
                 Result.Success(CommandOutput(0, "ok", ""))

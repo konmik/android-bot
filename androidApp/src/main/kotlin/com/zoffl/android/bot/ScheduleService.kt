@@ -19,7 +19,7 @@ import com.zoffl.android.bot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.WakeLockTicket
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
@@ -77,11 +77,17 @@ class ScheduleService(
             NotificationChannel("schedule", getString(R.string.schedule_channel_name), NotificationManager.IMPORTANCE_LOW)
         )
         scope.launch {
-            schedules.state.collect { state ->
-                val activeKeys = activeRunKeys(state)
-                running.entries.toList().forEach { [job, key] ->
-                    if (key != null && key !in activeKeys) job.cancel()
-                }
+            captureResult("Could not observe scheduled tasks.") {
+                observeCancelledRuns()
+            }.handleFailure { log { it } }
+        }
+    }
+
+    private suspend fun observeCancelledRuns() {
+        schedules.state.collect { state ->
+            val activeKeys = activeRunKeys(state)
+            running.entries.toList().forEach { [job, key] ->
+                if (key != null && key !in activeKeys) job.cancel()
             }
         }
     }
@@ -111,11 +117,8 @@ class ScheduleService(
         return START_NOT_STICKY
     }
 
-    private fun parseScheduleTrigger(intent: Intent?): ScheduleTrigger? =
-        if (intent == null) null else extractScheduleTrigger(intent)
-
-    private fun extractScheduleTrigger(intent: Intent): ScheduleTrigger? {
-        val id = intent.getStringExtra("id") ?: return null
+    private fun parseScheduleTrigger(intent: Intent?): ScheduleTrigger? {
+        val id = intent?.getStringExtra("id") ?: return null
         val generation = intent.getStringExtra("generation") ?: return null
         val due = intent.getStringExtra("due") ?: return null
         return ScheduleTrigger(id, generation, due)
@@ -124,20 +127,16 @@ class ScheduleService(
     private fun launchScheduledWork(trigger: ScheduleTrigger) {
         lateinit var work: Job
         work = scope.launch(dispatchers.io, start = CoroutineStart.LAZY) {
-            runScheduledWork(work, trigger)
+            try {
+                captureResult("Scheduled task failed.") {
+                    executeTriggeredTask(work, trigger)
+                }.handleFailure { log { it } }
+            } finally {
+                finishWorkTracking(work)
+            }
         }
         running[work] = null
         work.start()
-    }
-
-    private suspend fun runScheduledWork(work: Job, trigger: ScheduleTrigger) {
-        try {
-            captureResult("Scheduled task failed.") {
-                executeTriggeredTask(work, trigger)
-            }.handleFailure { log { it } }
-        } finally {
-            finishWorkTracking(work)
-        }
     }
 
     private suspend fun finishWorkTracking(work: Job) {
@@ -148,18 +147,15 @@ class ScheduleService(
     }
 
     private suspend fun executeTriggeredTask(work: Job, trigger: ScheduleTrigger) {
-        val task = claimTask(trigger) ?: return
-        if (!registerRunningTask(work, task)) return
+        val task = schedules.claim(trigger.id, trigger.generation, trigger.due).getOrElse {
+            log { it }
+            return
+        } ?: return
+        if (!trackClaimedRunIfActive(work, task)) return
         runClaimedTask(task)
     }
 
-    private suspend fun claimTask(trigger: ScheduleTrigger): ScheduledTask? =
-        schedules.claim(trigger.id, trigger.generation, trigger.due).getOrElse {
-            log { it }
-            null
-        }
-
-    private suspend fun registerRunningTask(work: Job, task: ScheduledTask): Boolean {
+    private suspend fun trackClaimedRunIfActive(work: Job, task: ScheduledTask): Boolean {
         val runKey = task.lastRun?.let { ActiveRunKey(task.id, task.generation, it.id) }
         return withContext(dispatchers.mainImmediate) {
             if (work in running) running[work] = runKey
@@ -173,31 +169,24 @@ class ScheduleService(
             val result = withTimeout(task.timeoutSeconds.seconds) { execute(task) }
             recordTaskResult(task, result)
         } catch (_: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            recordTaskFailure(
-                task,
-                "Could not finish timed-out task.",
-                "failed",
-                "The task exceeded its ${task.timeoutSeconds} second timeout.",
-            )
+            recordActiveFailure(task, "Could not finish timed-out task.", "The task exceeded its ${task.timeoutSeconds} second timeout.")
         } catch (cancelled: CancellationException) {
             recordInterruptedTask(task)
             throw cancelled
         } catch (error: Exception) {
-            if (!currentCoroutineContext().isActive) {
-                recordInterruptedTask(task)
-                currentCoroutineContext().ensureActive()
-            }
-            recordTaskFailure(
-                task,
-                "Could not record task failure.",
-                "failed",
-                error.message ?: "The task failed.",
-            )
+            recordActiveFailure(task, "Could not record task failure.", error.message ?: "The task failed.")
             crashReporter.record(CrashSource.ScheduledTaskExecution, error).handleFailure { log { it } }
         } finally {
             releaseWakeLock(ticket)
         }
+    }
+
+    private suspend fun recordActiveFailure(task: ScheduledTask, logMessage: String, error: String) {
+        if (!currentCoroutineContext().isActive) {
+            recordInterruptedTask(task)
+            currentCoroutineContext().ensureActive()
+        }
+        recordTaskFailure(task, logMessage, "failed", error)
     }
 
     private suspend fun recordTaskResult(task: ScheduledTask, result: Result<Pair<String, String?>, String>) {
@@ -239,7 +228,7 @@ class ScheduleService(
 
     private suspend fun startDeviceSetup() {
         setup.start()
-        virtualScreenSettings.ensureLoaded()
+        virtualScreenSettings.ensureLoaded().handleFailure { log { it } }
     }
 
     private suspend fun ensureDeviceBridgeReady(): Result<Unit, String> {
@@ -286,7 +275,7 @@ class ScheduleService(
         setup.awaitConnection().getOrElse { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
         schedules.requireActive(task).getOrElse { return Result.Failure(it) }
-        deviceControl.scheduledIntent(intent).getOrElse { return Result.Failure(it.message) }
+        deviceControl.launchScheduledIntent(intent).getOrElse { return Result.Failure(it.message) }
         return Result.Success("dispatched" to null)
     }
 

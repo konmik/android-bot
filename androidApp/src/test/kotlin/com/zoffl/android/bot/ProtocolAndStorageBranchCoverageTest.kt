@@ -168,13 +168,11 @@ class ProtocolAndStorageBranchCoverageTest {
         }
         val gateway = ProviderHostGateway(host, mockDispatchers(dispatcher))
         try {
-            assertFalse(gateway.isConnected())
             assertEquals("Provider settings stopped.", gateway.getCatalog(ProviderContext()).assertFailure())
             assertEquals("Provider settings stopped.", gateway.answerAuthentication("secret").assertFailure())
 
-            gateway.connect("/workspace", "owner", DisplayPolicy.VirtualOnly).assertSuccess()
-            assertTrue(gateway.isConnected())
-            gateway.connect("/workspace", "owner", DisplayPolicy.VirtualOnly).assertSuccess()
+            assertEquals(true, gateway.connect("/workspace", "owner", DisplayPolicy.VirtualOnly).assertSuccess())
+            assertEquals(false, gateway.connect("/workspace", "owner", DisplayPolicy.VirtualOnly).assertSuccess())
             coVerify(exactly = 1) { host.openSession(any(), any(), any(), any(), any()) }
             assertEquals("No active authentication prompt.", gateway.answerAuthentication("secret").assertFailure())
         } finally {
@@ -216,25 +214,10 @@ class ProtocolAndStorageBranchCoverageTest {
 
             gate1.complete(key1)
             runCurrent()
-            first.await().assertSuccess()
-
-            gate2.complete(key2)
-            runCurrent()
-            assertEquals("Provider settings already connected.", second.await().assertFailure())
-            verify(exactly = 1) { host.closeSession(key2) }
-            coVerify(exactly = 1) { host.awaitClosed(key2) }
-
-            events2.trySend(
-                Result.Success(
-                    hostEventEnvelope("""{"type":"catalog","data":${appJson.encodeToString(ProviderCatalog())}}"""),
-                ),
-            )
-            runCurrent()
-            events2.close()
-            runCurrent()
-
+            assertEquals(true, first.await().assertSuccess())
+            assertEquals(false, second.await().assertSuccess())
+            coVerify(exactly = 1) { host.openSession(any(), any(), any(), any(), any()) }
             assertTrue(received.isEmpty())
-            assertTrue(gateway.isConnected())
         } finally {
             collector.cancel()
             events1.close()
@@ -259,8 +242,7 @@ class ProtocolAndStorageBranchCoverageTest {
         }
         val gateway = ProviderHostGateway(host, mockDispatchers(dispatcher))
         try {
-            gateway.connect("/workspace", "owner", DisplayPolicy.VirtualOnly).assertSuccess()
-            assertTrue(gateway.isConnected())
+            assertEquals(true, gateway.connect("/workspace", "owner", DisplayPolicy.VirtualOnly).assertSuccess())
         } finally {
             gateway.close()
             runCurrent()
@@ -312,7 +294,6 @@ class ProtocolAndStorageBranchCoverageTest {
             }
             runCurrent()
             assertTrue(received.isEmpty())
-            assertTrue(gateway.isConnected())
 
             events.trySend(
                 Result.Success(
@@ -384,8 +365,7 @@ class ProtocolAndStorageBranchCoverageTest {
                 runCurrent()
                 events.trySend(Result.Success(hostEventEnvelope(frame)))
                 runCurrent()
-                assertFalse(gateway.isConnected())
-                assertTrue(ProviderHostEvent.Disconnected("Invalid provider settings event.") in received)
+                assertTrue(received.any { it is ProviderHostEvent.Disconnected && it.message == "Invalid provider settings event." })
             } finally {
                 collector.cancel()
                 events.close()

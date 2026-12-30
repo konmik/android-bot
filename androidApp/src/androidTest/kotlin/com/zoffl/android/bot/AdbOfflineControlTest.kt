@@ -9,8 +9,10 @@ import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.android.bot.gateway.device.AdbPairingClient
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.IntentLaunchSpec
+import org.koin.mp.KoinPlatform
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import kotlinx.coroutines.delay
@@ -48,7 +50,7 @@ class AdbOfflineControlTest {
         val usbDebugging = shell("settings get global adb_enabled").trim()
         try {
             withNativePairingServer(app, automation, classpath, requirePairingSuccess = true, bodyTimeout = 60.seconds) { endpoint ->
-                testAdbSetup().pair(endpoint.pairingPort, endpoint.code).assertSuccess()
+                KoinPlatform.getKoin().get<AdbPairingClient>().pair(endpoint.pairingPort, endpoint.code).assertSuccess()
                 helperCoverage.connect(endpoint.connectionPort, automation).assertSuccess()
                 automation.adoptShellPermissionIdentity("android.permission.MANAGE_DEBUGGING", "android.permission.ACCESS_NETWORK_STATE")
                 val connectivity = app.getSystemService(ConnectivityManager::class.java)

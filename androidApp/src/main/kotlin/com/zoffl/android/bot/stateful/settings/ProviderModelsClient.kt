@@ -6,18 +6,22 @@ import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.ProviderQuery
 import com.zoffl.android.bot.gateway.settings.modelRefOf
 import com.zoffl.android.bot.stateful.readiness.Readiness
+import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.map
-import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 private fun projectProviderState(coord: ProviderCoordinatorState): ProviderState = when (coord) {
     ProviderCoordinatorState.Closed -> Readiness.NotSetUp
@@ -44,22 +48,20 @@ private fun projectUnloadedCoordinator(loadError: String?, working: Boolean): Pr
 
 class ProviderModelsClient(
     private val coordinator: ProviderSessionCoordinator,
+    dispatchers: AppDispatchers,
 ) {
-    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-    private inner class DerivedProviderStateFlow : StateFlow<ProviderState> {
-        override val value: ProviderState
-            get() = projectProviderState(coordinator.state.value)
+    private val scope = CoroutineScope(Job() + dispatchers.mainImmediate)
+    private val mutableState = MutableStateFlow(projectProviderState(coordinator.state.value))
+    val state: StateFlow<ProviderState> = mutableState.asStateFlow()
 
-        override val replayCache: List<ProviderState>
-            get() = listOf(value)
-
-        override suspend fun collect(collector: FlowCollector<ProviderState>): Nothing {
-            coordinator.state.map(::projectProviderState).distinctUntilChanged().collect(collector)
-            awaitCancellation()
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.state.collect { coord ->
+                mutableState.update { projectProviderState(coord) }
+                if (coord is ProviderCoordinatorState.Closed) scope.cancel()
+            }
         }
     }
-
-    val state: StateFlow<ProviderState> = DerivedProviderStateFlow()
 
     suspend fun load(): Result<Unit, String> = coordinator.load()
 
@@ -78,33 +80,29 @@ class ProviderModelsClient(
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = coordinator.query(query)
 
     suspend fun selectProviderDefault(provider: String): Result<Unit, UiText> {
-        val source = state.first { isCatalogSettled(it) }
+        val source = state.first { it !is Readiness.Loading && it.catalog()?.refreshing != true }
         val catalog = source.catalog() ?: return Result.Failure(UiText.Resource(R.string.provider_selection_error_load))
         if (catalog.availableDefaultModel()?.provider == provider) return Result.Success(Unit)
         return pickAndSetProviderDefault(provider)
     }
 
-    private fun isCatalogSettled(source: ProviderState): Boolean =
-        source !is Readiness.Loading && source.catalog()?.refreshing != true
-
     private suspend fun pickAndSetProviderDefault(provider: String): Result<Unit, UiText> {
         val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(UiText.Literal(it)) }
-        val model = findProviderModel(choices, provider).getOrElse { return Result.Failure(it) }
-        return setDefault(model).fold(
+        val model = choices.models.firstOrNull { it.provider == provider }
+            ?: return Result.Failure(missingProviderModelError(choices))
+        return setDefault(modelRefOf(model)).fold(
             onSuccess = { Result.Success(Unit) },
             onFailure = { Result.Failure(UiText.Literal(it)) },
         )
-    }
-
-    private fun findProviderModel(choices: ProviderCatalog, provider: String): Result<ModelRef, UiText> {
-        val model = choices.models.firstOrNull { it.provider == provider }
-            ?: return Result.Failure(missingProviderModelError(choices))
-        return Result.Success(modelRefOf(model))
     }
 
     private fun missingProviderModelError(choices: ProviderCatalog): UiText =
         choices.refreshError?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_editor_error_no_image_models)
 
     @Suppress("unused")
-    fun close() = coordinator.close()
+    suspend fun close() {
+        scope.cancel()
+        mutableState.update { Readiness.NotSetUp }
+        coordinator.close()
+    }
 }

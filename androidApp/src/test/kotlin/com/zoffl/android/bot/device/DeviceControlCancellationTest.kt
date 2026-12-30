@@ -2,13 +2,15 @@ package com.zoffl.android.bot.device
 
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.ActionDisplay
+import com.zoffl.android.bot.gateway.device.ControlStep
 import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.ScreenshotResult
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
-import com.zoffl.android.bot.gateway.settings.ScreenStatus
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
+import com.zoffl.android.bot.result.assertFailure
+import com.zoffl.android.bot.result.assertSuccess
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.device.AdbConnection
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.stateful.device.AdbInputLease
@@ -17,21 +19,23 @@ import com.zoffl.android.bot.stateful.device.AdbSetupState
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.device.DeviceControlLeases
+import com.zoffl.android.bot.stateful.device.DeviceLeaseState
 import com.zoffl.android.bot.stateful.settings.ScreenCredentials
 import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.result.assertFailure
-import com.zoffl.android.bot.result.assertSuccess
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -41,9 +45,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalForInheritanceCoroutinesApi::class)
 class DeviceControlCancellationTest {
     @Test
     fun finishingControlRejectsALateBackendResultWithoutReleasingTheNextConversation() = runTest {
@@ -86,6 +91,7 @@ class DeviceControlCancellationTest {
         coEvery { fixture.hiddenApps.release(first) } coAnswers {
             entered.complete(Unit)
             complete.await()
+            Result.Success(Unit)
         }
         fixture.execute(first).assertSuccess()
         val release = launch { fixture.control.finish(first) }
@@ -159,8 +165,122 @@ class DeviceControlCancellationTest {
         fixture.control.unregister(stopped)
     }
 
+    @Test
+    fun stopSuspendsUntilReleaseCleanupCompletes() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val releaseEntered = CompletableDeferred<Unit>()
+        val releaseGate = CompletableDeferred<Unit>()
+        coEvery { fixture.hiddenApps.release(any()) } coAnswers {
+            releaseEntered.complete(Unit)
+            releaseGate.await()
+            Result.Success(Unit)
+        }
+        val stopped = fixture.control.register(DisplayPolicy.PhysicalAllowed)
+        val other = fixture.control.register(DisplayPolicy.PhysicalAllowed)
+        fixture.execute(stopped).assertSuccess()
+
+        val stopping = launch { fixture.control.stop() }
+        releaseEntered.await()
+        assertFalse(stopping.isCompleted)
+        assertEquals("busy", fixture.execute(other).assertFailure().code)
+
+        releaseGate.complete(Unit)
+        stopping.join()
+        assertTrue(stopping.isCompleted)
+        fixture.execute(other).assertSuccess()
+        fixture.control.unregister(other)
+    }
+
+    @Test
+    fun cleanupFailureStillRevokesInputLeaseForgetsBackendAndReleasesControl() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        coEvery { fixture.hiddenApps.release(any()) } throws IllegalStateException("hidden release failed")
+        val first = fixture.control.register(DisplayPolicy.PhysicalAllowed)
+        val second = fixture.control.register(DisplayPolicy.PhysicalAllowed)
+        fixture.execute(first).assertSuccess()
+
+        fixture.control.finish(first)
+
+        verify(atLeast = 1) { fixture.inputSession.revokeLease(first) }
+        verify(atLeast = 1) { fixture.backend.forget(first) }
+        fixture.execute(second).assertSuccess()
+        fixture.control.unregister(second)
+    }
+
+    @Test
+    fun busyCommandDoesNotLeakALeaseWhenAnotherCommandIsExecuting() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val entered = CompletableDeferred<Unit>()
+        val complete = CompletableDeferred<Unit>()
+        coEvery { fixture.backend.type(any(), any(), any(), any()) } coAnswers {
+            entered.complete(Unit)
+            complete.await()
+            Result.Success(Unit)
+        }
+        val first = fixture.control.register(DisplayPolicy.PhysicalAllowed)
+        val second = fixture.control.register(DisplayPolicy.PhysicalAllowed)
+        val active = async { fixture.execute(first, "type", """{"value":"hello"}""") }
+        entered.await()
+        val leaseBefore = fixture.leases.state.value.lease
+
+        assertEquals("busy", fixture.execute(second).assertFailure().code)
+        assertEquals(leaseBefore, fixture.leases.state.value.lease)
+        complete.complete(Unit)
+        active.await().assertSuccess()
+        fixture.control.finish(first)
+
+        fixture.execute(second).assertSuccess()
+        fixture.control.unregister(second)
+    }
+
+    @Test
+    fun acquireInvalidatesLeaseWhenConnectionDropsBetweenReadAndVerify() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = mockDispatchers(dispatcher)
+        val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 0))
+        val leases = DeviceControlLeases()
+        var armDrop = false
+        val connection = mockk<AdbConnection> {
+            every { state } returns object : StateFlow<AdbConnectionState> by connectionState.asStateFlow() {
+                override val value: AdbConnectionState
+                    get() {
+                        val current = connectionState.value
+                        if (armDrop) {
+                            armDrop = false
+                            connectionState.value = AdbConnectionState.Disconnected(generation = 1)
+                        }
+                        return current
+                    }
+            }
+        }
+        val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
+        val hiddenApps = mockk<HiddenApps> {
+            every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Physical)
+            coEvery { release(any()) } returns Result.Success(Unit)
+        }
+        val backend = mockk<DeviceAdbBackend>(relaxUnitFun = true)
+        val inputSession = mockk<AdbInputSession>(relaxUnitFun = true)
+        val credentials = mockk<ScreenCredentials> { coEvery { requireUnlocked(any()) } returns Result.Success(Unit) }
+        val control = AndroidDeviceControl(
+            connection,
+            setup,
+            hiddenApps,
+            backend,
+            inputSession,
+            credentials,
+            leases,
+            dispatchers,
+        )
+        val owner = control.register(DisplayPolicy.PhysicalAllowed)
+        armDrop = true
+
+        assertEquals("adb_disconnected", control.executeStep(owner, ControlStep.Screenshot, ActionDisplay.Physical, 1000).assertFailure().code)
+        assertFalse(leases.state.value.lease is DeviceLeaseState.Held)
+    }
+
     private class Fixture(dispatcher: CoroutineDispatcher) {
-        private val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 0))
+        private val dispatchers = mockDispatchers(dispatcher)
+        val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 0))
         private val connection = mockk<AdbConnection> {
             every { state } returns connectionState.asStateFlow()
         }
@@ -169,7 +289,7 @@ class DeviceControlCancellationTest {
         }
         val hiddenApps = mockk<HiddenApps> {
             every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Physical)
-            coEvery { release(any()) } returns Unit
+            coEvery { release(any()) } returns Result.Success(Unit)
         }
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any()) } returns Unit
@@ -179,10 +299,11 @@ class DeviceControlCancellationTest {
         private val credentials = mockk<ScreenCredentials> {
             coEvery { requireUnlocked(any()) } returns Result.Success(Unit)
         }
-        private val inputSession = mockk<AdbInputSession>(relaxUnitFun = true) {
+        val inputSession = mockk<AdbInputSession>(relaxUnitFun = true) {
             every { beginLease(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
         }
-        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputSession, credentials, DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        val leases = DeviceControlLeases()
+        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputSession, credentials, leases, dispatchers)
         private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockk(relaxed = true))
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =

@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.android.bot.gateway.device.AdbPairingClient
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.IntentLaunchSpec
 import com.zoffl.android.bot.result.assertSuccess
@@ -115,7 +116,7 @@ class HiddenLaunchTest {
             harness.shell("settings delete secure enabled_accessibility_services")
             harness.shell("settings put secure accessibility_enabled 0")
             arguments.getString("pairingPort")?.let { pairingPort ->
-                testAdbSetup().pair(pairingPort.toInt(), checkNotNull(arguments.getString("pairingCode"))).assertSuccess()
+                KoinPlatform.getKoin().get<AdbPairingClient>().pair(pairingPort.toInt(), checkNotNull(arguments.getString("pairingCode"))).assertSuccess()
             }
             if (!restoreConnection) harness.connect(port).assertSuccess()
             harness.await { testDeviceControl().state.value is Readiness.Ready }

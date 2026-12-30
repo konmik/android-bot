@@ -10,7 +10,7 @@ import com.zoffl.android.bot.gateway.device.controlStepCommand
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery

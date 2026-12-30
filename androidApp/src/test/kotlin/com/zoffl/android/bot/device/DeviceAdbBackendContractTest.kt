@@ -6,8 +6,9 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Base64
+import com.zoffl.android.bot.gateway.device.AdbInputGateway
+import com.zoffl.android.bot.gateway.device.AdbTakeoverEvent
 import com.zoffl.android.bot.gateway.device.AdbTransport
-import com.zoffl.android.bot.gateway.device.AdbTransportEvent
 import com.zoffl.android.bot.gateway.device.AdbTransportStatus
 import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
 import com.zoffl.android.bot.gateway.device.DeviceError
@@ -372,8 +373,16 @@ class DeviceAdbBackendContractTest {
             every { state } returns MutableStateFlow(AdbSetupState(enabled = true)).asStateFlow()
         }
         val backend = DeviceAdbBackend(context, frames, apps, mockDispatchers(dispatcher))
-        private val control = AndroidDeviceControl(adbConnection, setup, apps, backend, inputSession ?: AdbInputSession(adbConnection, mockDispatchers(dispatcher)),
-            ScreenCredentials(ScreenCredentialStore(context, mockDispatchers(dispatcher)), apps, ScreenStatus(context, mockDispatchers(dispatcher)), mockDispatchers()), DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        private val control = AndroidDeviceControl(
+            adbConnection,
+            setup,
+            apps,
+            backend,
+            inputSession ?: AdbInputSession(adbConnection, AdbInputGateway(mockDispatchers(dispatcher)), mockk(), mockDispatchers(dispatcher)),
+            ScreenCredentials(ScreenCredentialStore(context, mockDispatchers(dispatcher)), apps, ScreenStatus(context, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)),
+            DeviceControlLeases(),
+            mockDispatchers(dispatcher),
+        )
         val owner = control.register(policy)
 
         suspend fun open() { apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess() }
@@ -387,8 +396,9 @@ class DeviceAdbBackendContractTest {
     }
 
     private class Connection {
-        private var currentStatus: AdbTransportStatus = AdbTransportStatus.Connected(generation = 0)
-        private val transportEvents = MutableSharedFlow<AdbTransportEvent>(extraBufferCapacity = 64)
+        private var connected = true
+        private val statusFlow = MutableSharedFlow<AdbTransportStatus>(extraBufferCapacity = 64)
+        private val takeoverFlow = MutableSharedFlow<AdbTakeoverEvent>(extraBufferCapacity = 64)
         val captures = ArrayDeque<Result<HiddenCaptureResult, DeviceError>>()
         val geometries = ArrayDeque<Result<HiddenDisplayGeometry, DeviceError>>()
         val unitReplies = ArrayDeque<Result<Unit, DeviceError>>()
@@ -396,17 +406,23 @@ class DeviceAdbBackendContractTest {
         val swipes = mutableListOf<SwipeCall>()
         val types = mutableListOf<TypeCall>()
 
-        fun disconnect() { currentStatus = AdbTransportStatus.Disconnected(generation = currentStatus.generation + 1) }
+        fun disconnect() {
+            connected = false
+            statusFlow.tryEmit(AdbTransportStatus.Disconnected())
+        }
 
         fun takeOver(owner: String) {
-            transportEvents.tryEmit(AdbTransportEvent.TargetTakenOver(owner, currentStatus.generation, 1L))
+            takeoverFlow.tryEmit(AdbTakeoverEvent(owner, 1L))
         }
 
         val mock = mockk<AdbTransport> {
-            every { events } returns transportEvents
-            every { status() } answers { currentStatus }
-            every { requireConnected() } returns Result.Success(Unit)
-            coEvery { disconnect(any()) } returns true
+            every { statusEvents } returns statusFlow
+            every { takeoverEvents } returns takeoverFlow
+            every { requireConnected() } answers {
+                if (connected) Result.Success(Unit)
+                else Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+            }
+            coEvery { disconnect(any()) } returns Result.Success(Unit)
             coEvery { bindOwner(any(), any()) } coAnswers { operations.add("bind-owner"); Result.Success(Unit) }
             coEvery { clearTarget(any()) } coAnswers { operations.add("clear"); Result.Success(Unit) }
             coEvery { launchHidden(any(), any()) } coAnswers {

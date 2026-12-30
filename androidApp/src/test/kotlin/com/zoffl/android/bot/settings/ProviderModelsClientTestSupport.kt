@@ -120,7 +120,7 @@ class ProviderHostTransport : Closeable {
             val command = secondArg<HostCommand<*>>().toJsonObject()
             if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
             commands.add(command)
-            commandChannel.trySend(command)
+            check(commandChannel.trySend(command).isSuccess)
             onCommand(command)
             Result.Success(Unit)
         }

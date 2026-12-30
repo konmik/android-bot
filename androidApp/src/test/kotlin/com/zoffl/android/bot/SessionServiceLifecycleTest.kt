@@ -14,7 +14,7 @@ import com.zoffl.android.bot.gateway.runtime.chatMessageText
 import com.zoffl.android.bot.gateway.runtime.hostEventEnvelope
 import com.zoffl.android.bot.gateway.runtime.toJsonObject
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.chat.data
 import com.zoffl.android.bot.stateful.device.AdbSetupState
@@ -118,7 +118,7 @@ class SessionServiceLifecycleTest {
         }
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
             every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
-            coEvery { ensureLoaded() } returns Unit
+            coEvery { ensureLoaded() } returns Result.Success(Unit)
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
         val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers()), mockCrashReporter()), Intent())
@@ -251,7 +251,7 @@ class SessionServiceLifecycleTest {
         }
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
             every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
-            coEvery { ensureLoaded() } returns Unit
+            coEvery { ensureLoaded() } returns Result.Success(Unit)
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
         val service = ServiceController.of(

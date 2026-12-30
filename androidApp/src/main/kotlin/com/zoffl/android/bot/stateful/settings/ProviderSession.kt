@@ -2,15 +2,12 @@ package com.zoffl.android.bot.stateful.settings
 
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.ModelRef
-import com.zoffl.android.bot.gateway.settings.ProviderAuthUpdate
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.modelRefOf
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.util.UiText
 
 typealias ProviderState = Readiness<ProviderSessionState, ProviderSetupState>
-
-data class ProviderAuthEvent(val sessionToken: String, val update: ProviderAuthUpdate)
 
 sealed interface ProviderCoordinatorCatalog {
     data class Unloaded(val error: String? = null) : ProviderCoordinatorCatalog
@@ -22,6 +19,7 @@ sealed interface ProviderCoordinatorState {
         val connected: Boolean = false,
         val working: Boolean = false,
         val content: ProviderCoordinatorCatalog = ProviderCoordinatorCatalog.Unloaded(),
+        val activityRevision: Long = 0L,
     ) : ProviderCoordinatorState
 
     data object Closed : ProviderCoordinatorState

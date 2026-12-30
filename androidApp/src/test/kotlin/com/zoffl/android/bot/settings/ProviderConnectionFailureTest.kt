@@ -126,12 +126,13 @@ class ProviderConnectionFailureTest {
         val waiting = backgroundScope.async { client.load() }
         runCurrent()
         assertTrue(owner.isNotEmpty())
-        client.close()
+        val closing = backgroundScope.async { client.close() }
         runCurrent()
         client.state.first { it == Readiness.NotSetUp }
         assertEquals(Readiness.NotSetUp, client.state.value)
         release.complete(Unit)
         runCurrent()
+        closing.await()
         assertEquals("Provider settings are closed.", waiting.await().assertFailure())
         assertEquals(1, closures)
         assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)

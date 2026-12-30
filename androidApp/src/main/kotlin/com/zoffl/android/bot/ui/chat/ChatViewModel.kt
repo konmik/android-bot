@@ -18,6 +18,8 @@ import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
 import com.zoffl.android.bot.stateful.device.VirtualScreenPreview
 import com.zoffl.android.bot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.android.bot.stateful.projects.ProjectChats
+import com.zoffl.android.bot.stateful.projects.ProjectChatsState
+import com.zoffl.android.bot.stateful.projects.ProjectSessionState
 import com.zoffl.android.bot.stateful.projects.SessionAvailability
 import com.zoffl.android.bot.stateful.speech.Dictation
 import com.zoffl.android.bot.util.Result
@@ -31,16 +33,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private data class ChatInternals(
     val openPhase: ChatOpenPhase,
@@ -60,66 +59,110 @@ class ChatViewModel(
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
     private val ownerId: String = UUID.randomUUID().toString()
-    private val internals = MutableStateFlow(
-        ChatInternals(
-            openPhase = if (isActiveSessionLoaded(cwd, projectFolder, projectChats.state.value)) ChatOpenPhase.Ready else ChatOpenPhase.Opening,
-            sources = ChatSources(
-                projects = projectChats.state.value,
-                dictation = dictation.state.value,
-                virtualScreenPreview = virtualScreenPreview.state.value,
-            ),
+    private val openChatLock = Mutex()
+    private val stateLock = Any()
+    private var snapshot = ChatInternals(
+        openPhase = if (isActiveSessionLoaded(cwd, projectFolder, projectChats.state.value)) ChatOpenPhase.Ready else ChatOpenPhase.Opening,
+        sources = ChatSources(
+            projects = projectChats.state.value,
+            dictation = dictation.state.value,
+            virtualScreenPreview = virtualScreenPreview.state.value,
         ),
     )
-    val state: StateFlow<ChatUiState> = internals
-        .map { buildChatUiState(cwd, it.openPhase, it.sources, ownerId, it.rejectedPrompt) }
-        .distinctUntilChanged()
-        .stateIn(
-            viewModelScope,
-            SharingStarted.Eagerly,
-            buildChatUiState(cwd, internals.value.openPhase, internals.value.sources, ownerId, internals.value.rejectedPrompt),
-        )
+    private val mutableState = MutableStateFlow(
+        buildChatUiState(cwd, snapshot.openPhase, snapshot.sources, ownerId, snapshot.rejectedPrompt),
+    )
+    val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
 
     init {
         projectChats.setChatOpen(cwd, ownerId, true)
         viewModelScope.launch {
             combine(projectChats.state, dictation.state, virtualScreenPreview.state, ::ChatSources).collect { sources ->
-                internals.update { it.copy(sources = sources) }
+                getAndUpdateSnapshot { it.copy(sources = sources) }
             }
         }
         viewModelScope.launch {
             projectChats.rejectedPrompts.filter { it.first == cwd }.collect { [_, prompt] ->
                 val rejected = RejectedChatPrompt(UUID.randomUUID().toString(), prompt)
-                internals.update { it.copy(rejectedPrompt = rejected) }
+                getAndUpdateSnapshot { it.copy(rejectedPrompt = rejected) }
             }
         }
         viewModelScope.launch { openChat() }
-        viewModelScope.launch {
-            projectChats.state
-                .map { projects ->
-                    val session = projects.sessions[cwd]
-                    session != null && session.activeViewer && !session.loaded && session.availability == SessionAvailability.Open
-                }
-                .distinctUntilChanged()
-                .filter { it }
-                .collect {
-                    if (internals.value.openPhase is ChatOpenPhase.Ready) openChat()
-                }
+        viewModelScope.launch { observeProjectEffects() }
+    }
+
+    private fun getAndUpdateSnapshot(transform: (ChatInternals) -> ChatInternals): ChatInternals = synchronized(stateLock) {
+        val previous = snapshot
+        val next = transform(previous)
+        if (next != previous) {
+            snapshot = next
+            mutableState.value = buildChatUiState(cwd, next.openPhase, next.sources, ownerId, next.rejectedPrompt)
         }
-        viewModelScope.launch {
-            projectChats.state.collect { projects ->
-                if (!isChatDictationRouteEligible(cwd, projects)) {
-                    dictation.cancel(ownerId)
-                }
-            }
+        previous
+    }
+
+    private fun isOpenReady(): Boolean = synchronized(stateLock) {
+        snapshot.openPhase is ChatOpenPhase.Ready
+    }
+
+    private fun isOpenSession(session: ProjectSessionState): Boolean =
+        session.availability == SessionAvailability.Open
+
+    private fun isUnloadedOpenSession(session: ProjectSessionState): Boolean =
+        (!session.loaded) and isOpenSession(session)
+
+    private fun isUnloadedActiveOpenSession(session: ProjectSessionState): Boolean =
+        session.activeViewer and isUnloadedOpenSession(session)
+
+    private fun needsSessionReopen(projects: ProjectChatsState): Boolean {
+        val session = projects.sessions[cwd] ?: return false
+        return isUnloadedActiveOpenSession(session)
+    }
+
+    private suspend fun observeProjectEffects() {
+        var wasReopenNeeded = false
+        projectChats.state.collect { projects ->
+            wasReopenNeeded = handleProjectEffect(projects, wasReopenNeeded)
         }
     }
+
+    private fun handleProjectEffect(projects: ProjectChatsState, wasReopenNeeded: Boolean): Boolean {
+        cancelDictationIfIneligible(projects)
+        val reopenNeeded = needsSessionReopen(projects)
+        if (shouldLaunchSessionReopen(reopenNeeded, wasReopenNeeded)) {
+            viewModelScope.launch { openChat(onlyIfNeedsReopen = true) }
+        }
+        return reopenNeeded
+    }
+
+    private fun cancelDictationIfIneligible(projects: ProjectChatsState) {
+        if (!isChatDictationRouteEligible(cwd, projects)) dictation.cancel(ownerId)
+    }
+
+    private fun shouldLaunchSessionReopen(reopenNeeded: Boolean, wasReopenNeeded: Boolean): Boolean =
+        reopenNeeded and canTriggerSessionReopen(wasReopenNeeded)
+
+    private fun canTriggerSessionReopen(wasReopenNeeded: Boolean): Boolean =
+        (!wasReopenNeeded) and isOpenReady()
 
     private fun publishOpenPhase(phase: ChatOpenPhase) {
         if (phase is ChatOpenPhase.Failed) dictation.cancel(ownerId)
-        internals.update { it.copy(openPhase = phase) }
+        getAndUpdateSnapshot { it.copy(openPhase = phase) }
     }
 
-    private suspend fun openChat() {
+    private suspend fun openChat(onlyIfNeedsReopen: Boolean = false) {
+        openChatLock.withLock {
+            if (shouldRunOpenChat(onlyIfNeedsReopen)) executeOpenChat()
+        }
+    }
+
+    private fun shouldRunOpenChat(onlyIfNeedsReopen: Boolean): Boolean =
+        (!onlyIfNeedsReopen) or isReopenReady()
+
+    private fun isReopenReady(): Boolean =
+        isOpenReady() and needsSessionReopen(projectChats.state.value)
+
+    private suspend fun executeOpenChat() {
         try {
             projectChats.select(projectFolder).getOrElse { error ->
                 currentCoroutineContext().ensureActive()
@@ -139,7 +182,7 @@ class ChatViewModel(
     }
 
     fun consumeRejectedPrompt(id: String): Boolean {
-        val previous = internals.getAndUpdate { current ->
+        val previous = getAndUpdateSnapshot { current ->
             if (current.rejectedPrompt?.id == id) current.copy(rejectedPrompt = null) else current
         }
         return previous.rejectedPrompt?.id == id

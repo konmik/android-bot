@@ -21,7 +21,7 @@ import com.zoffl.android.bot.gateway.device.DeviceResult
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.LaunchResult
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 
 class DisplayPolicyTest {
     private val dispatcher = StandardTestDispatcher()

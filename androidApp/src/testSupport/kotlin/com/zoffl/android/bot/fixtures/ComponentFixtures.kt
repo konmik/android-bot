@@ -10,6 +10,7 @@ import com.zoffl.android.bot.gateway.chat.CameraCaptures
 import com.zoffl.android.bot.gateway.chat.ChatImage
 import com.zoffl.android.bot.gateway.chat.StoredChatImages
 import com.zoffl.android.bot.gateway.device.AdbPairingLauncher
+import com.zoffl.android.bot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.android.bot.gateway.monitor.AndroidAppVersion
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.android.bot.gateway.permissions.AppPermissionState
@@ -189,14 +190,14 @@ fun mockVirtualScreenSettings(
     state: StateFlow<VirtualScreenSettingsState> = MutableStateFlow(VirtualScreenSettingsState.Loaded(alwaysOn = false)),
 ): VirtualScreenSettings = mockk {
     every { this@mockk.state } returns state
-    coEvery { ensureLoaded() } just Runs
+    coEvery { ensureLoaded() } returns Result.Success(Unit)
     coEvery { setAlwaysOn(any()) } returns Result.Success(Unit)
 }
 
 fun mockAdbAuthorizationTimeout(state: StateFlow<AdbAuthorizationTimeoutState> = MutableStateFlow(AdbAuthorizationTimeoutState(disabled = true))): AdbAuthorizationTimeout = mockk {
     every { this@mockk.state } returns state
     every { startObserving() } just Runs
-    coEvery { refresh() } just Runs
+    coEvery { refresh() } answers { Result.Success(state.value.disabled) }
 }
 
 fun mockAdbConnection(state: StateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState.Disconnected())): AdbConnection = mockk {
@@ -271,6 +272,7 @@ fun fixtureChat(
     cameraCaptures: CameraCaptures = CameraCaptures(mockk(), mockDispatchers()),
     openingProjects: ProjectChats? = null,
     virtualScreenPreview: VirtualScreenPreview = mockVirtualScreenPreview(),
+    previewSurface: PreviewSurfaceGateway = PreviewSurfaceGateway(),
 ): ChatViewModel {
     val images = mockk<StoredChatImages> { coEvery { import(any(), any()) } coAnswers { importAttachment(secondArg()) } }
     val directory = cwd ?: "/workspace"

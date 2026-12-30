@@ -7,24 +7,32 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.commitChanges
 import com.zoffl.android.bot.util.flatMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class AdbSettingsStore(private val context: Context, private val dispatchers: AppDispatchers) {
-    suspend fun isAutoConnectEnabled(): Result<Boolean, String> =
-        readFlag(KEY_ENABLED, "Could not read Android debugging settings.")
+    private val lock = Mutex()
 
-    suspend fun setAutoConnectEnabled(enabled: Boolean): Result<Unit, String> =
+    suspend fun isAutoConnectEnabled(): Result<Boolean, String> = lock.withLock {
+        readFlag(KEY_ENABLED, "Could not read Android debugging settings.")
+    }
+
+    suspend fun setAutoConnectEnabled(enabled: Boolean): Result<Unit, String> = lock.withLock {
         writeFlag(
             KEY_ENABLED,
             enabled,
             if (enabled) "Could not enable automatic Android debugging." else "Could not disable automatic Android debugging.",
         )
+    }
 
-    suspend fun isVirtualScreenAlwaysOn(): Result<Boolean, String> =
+    suspend fun isVirtualScreenAlwaysOn(): Result<Boolean, String> = lock.withLock {
         readFlag(KEY_VIRTUAL_SCREEN_ALWAYS_ON, "Could not read virtual screen settings.")
+    }
 
-    suspend fun setVirtualScreenAlwaysOn(enabled: Boolean): Result<Unit, String> =
+    suspend fun setVirtualScreenAlwaysOn(enabled: Boolean): Result<Unit, String> = lock.withLock {
         writeFlag(KEY_VIRTUAL_SCREEN_ALWAYS_ON, enabled, context.getString(R.string.device_control_error_save_virtual_screen))
+    }
 
     private suspend fun readFlag(key: String, error: String): Result<Boolean, String> = withContext(dispatchers.io) {
         captureResult(error) {

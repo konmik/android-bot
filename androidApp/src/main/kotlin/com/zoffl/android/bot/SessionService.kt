@@ -15,7 +15,7 @@ import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.HostRetentionId
 import com.zoffl.android.bot.service.SessionNotification
 import com.zoffl.android.bot.service.SessionNotificationTracker
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
@@ -28,6 +28,8 @@ import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.log
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -65,7 +67,6 @@ class SessionService(
         visibility,
     )
     private var foreground = false
-    private var setupLoaded = false
 
     override fun onCreate() {
         super.onCreate()
@@ -73,62 +74,83 @@ class SessionService(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
         if (adbSetup.state.value.enabled) showForeground(R.string.session_idle, false)
-        scope.launch {
+        launchLogged("Could not start Android debugging setup.") {
             withContext(dispatchers.io) { adbSetup.start() }
-            setupLoaded = true
         }
-        scope.launch(dispatchers.io) { virtualScreenSettings.ensureLoaded() }
-        scope.launch(dispatchers.io) {
-            socketServer.start().handleFailure { log { it } }
-            val retention: HostRetentionId = host.retain().getOrElse {
-                log { it }
-                return@launch
-            }
-            try {
-                awaitCancellation()
-            } finally {
-                withContext(NonCancellable) {
-                    try { session.unload().handleFailure { log { it } } }
-                    finally { host.release(retention) }
-                }
-            }
+        launchLogged("Could not load virtual screen settings.", dispatchers.io) {
+            virtualScreenSettings.ensureLoaded().handleFailure { log { it } }
         }
-        scope.launch { providerSessions.load().handleFailure { log { it } } }
-        scope.launch { credentials.initialize() }
-        scope.launch {
+        launchLogged("Session host lifecycle failed.", dispatchers.io) {
+            runHostLifecycle()
+        }
+        launchLogged("Could not load provider sessions.") {
+            providerSessions.load().handleFailure { log { it } }
+        }
+        launchLogged("Could not initialize screen credentials.") {
+            credentials.initialize()
+        }
+        launchLogged("Could not observe Android debugging state.") {
             adbSetup.state.map { it.enabled }.distinctUntilChanged().drop(1).collect {
                 startService(Intent(this@SessionService, SessionService::class.java))
             }
         }
-        scope.launch {
-            notificationTracker.state.collect { notification ->
-                when (notification) {
-                    is SessionNotification.Hidden -> hideForeground()
-                    is SessionNotification.Visible -> showForeground(notification.textResource, notification.deviceActive)
-                }
+        launchLogged("Could not observe session notifications.") {
+            notificationTracker.state.collect(::applyNotification)
+        }
+    }
+
+    private fun launchLogged(
+        errorMessage: String,
+        context: CoroutineContext = EmptyCoroutineContext,
+        block: suspend () -> Unit,
+    ) {
+        scope.launch(context) {
+            captureResult(errorMessage) { block() }.handleFailure { log { it } }
+        }
+    }
+
+    private suspend fun runHostLifecycle() {
+        socketServer.start().handleFailure { log { it } }
+        val retention: HostRetentionId = host.retain().getOrElse {
+            log { it }
+            return
+        }
+        try {
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable) {
+                try { session.unload().handleFailure { log { it } } }
+                finally { host.release(retention) }
             }
+        }
+    }
+
+    private fun applyNotification(notification: SessionNotification) {
+        when (notification) {
+            is SessionNotification.Hidden -> hideForeground()
+            is SessionNotification.Visible -> showForeground(notification.textResource, notification.deviceActive)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         handleStopAction(intent)
-        if (isRecoveryStart(intent)) return handleRecoveryStart(startId)
+        if (intent == null || intent.action == RECOVER_DEVICE_CONTROL) return handleRecoveryStart(startId)
         return if (adbSetup.state.value.enabled) START_STICKY else START_NOT_STICKY
     }
 
     private fun handleStopAction(intent: Intent?) {
-        if (intent?.action == "com.zoffl.android.bot.STOP_DEVICE_CONTROL") deviceControl.stop()
+        if (intent?.action == "com.zoffl.android.bot.STOP_DEVICE_CONTROL") {
+            launchLogged("Could not stop device control.") {
+                deviceControl.stop()
+            }
+        }
     }
-
-    private fun isRecoveryStart(intent: Intent?): Boolean =
-        intent == null || intent.action == RECOVER_DEVICE_CONTROL
 
     private fun handleRecoveryStart(startId: Int): Int {
         val setup = adbSetup.state.value
-        if (setup.started || setupLoaded) return finishRecoveryStart(setup.enabled, startId)
-        scope.launch {
+        if (setup.started) return finishRecoveryStart(setup.enabled, startId)
+        launchLogged("Could not recover device control.") {
             val enabled = withContext(dispatchers.io) { adbSetup.start() }
-            setupLoaded = true
             finishRecoveryStart(enabled, startId)
         }
         return START_STICKY

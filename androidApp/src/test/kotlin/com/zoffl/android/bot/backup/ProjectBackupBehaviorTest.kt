@@ -249,7 +249,7 @@ class ProjectBackupBehaviorTest {
         val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
         val archive = BackupArchive(app, storage, store, mockDispatchers(dispatcher))
         val settingsStore = BackupSettingsStore(app, mockDispatchers(dispatcher))
-        val settings = BackupSettings(settingsStore, mockDispatchers())
+        val settings = BackupSettings(settingsStore)
         val lock = ProjectLock(mockDispatchers())
         val sessions = ProjectSessionRegistry(mockk(), mockk(), store, mockDispatchers(dispatcher), lock, AppVisibility(mockDispatchers(dispatcher)))
         val upload = ByteArrayOutputStream()

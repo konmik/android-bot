@@ -5,6 +5,7 @@ import com.zoffl.android.bot.gateway.chat.StoredChatImages
 import com.zoffl.android.bot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.android.bot.gateway.device.AdbDiscovery
 import com.zoffl.android.bot.gateway.device.AdbIdentityStore
+import com.zoffl.android.bot.gateway.device.AdbInputGateway
 import com.zoffl.android.bot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.android.bot.gateway.device.AdbPairingClient
 import com.zoffl.android.bot.gateway.device.AdbPairingLauncher
@@ -19,8 +20,6 @@ import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.speech.SpeechGateway
-import com.zoffl.android.bot.service.device.DeviceCommandRouter
-import com.zoffl.android.bot.service.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
 import com.zoffl.android.bot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.android.bot.stateful.device.AdbConnection
@@ -28,7 +27,9 @@ import com.zoffl.android.bot.stateful.device.AdbInputSession
 import com.zoffl.android.bot.stateful.device.AdbPairing
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
+import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.device.DeviceControlLeases
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.device.VirtualScreenPreview
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.speech.Dictation
@@ -42,6 +43,7 @@ fun deviceModule() = module {
     singleOf(::AdbIdentityStore)
     singleOf(::AdbDiscovery)
     singleOf(::AdbInputRecoveryStore)
+    singleOf(::AdbInputGateway)
     singleOf(::AdbInputSession)
     singleOf(::AdbTransport)
     singleOf(::AdbConnection)

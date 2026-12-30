@@ -180,17 +180,18 @@ class SettingsPageViewModelTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "test", "oauth")
         store.put("auth", model); runCurrent()
         session.auth.value = ProviderAuthState.Active(
-            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Key"), submitting = true),
+            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Key")),
             sessionToken = session.activeSessionToken!!,
         ); runCurrent()
-        model.respond("private-response")
-        assertTrue(session.responses.isEmpty())
+        model.respond("private-response"); runCurrent()
+        model.respond("duplicate-response"); runCurrent()
+        assertEquals(listOf("private-response"), session.responses)
         session.auth.value = ProviderAuthState.Active(
             activePrompt = ActiveAuthPrompt("p2", AuthPrompt.Input(AuthInputKind.Text, "Code")),
             sessionToken = session.activeSessionToken!!,
         ); runCurrent()
         model.respond("code-value"); runCurrent()
-        assertEquals(listOf("code-value"), session.responses)
+        assertEquals(listOf("private-response", "code-value"), session.responses)
     }
 
     @Test

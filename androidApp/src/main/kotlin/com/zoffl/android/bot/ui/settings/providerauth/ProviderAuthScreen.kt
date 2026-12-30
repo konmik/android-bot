@@ -47,6 +47,7 @@ import com.zoffl.android.bot.ui.components.asString
 import com.zoffl.android.bot.ui.settings.ProviderRoute
 import com.zoffl.android.bot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.android.bot.ui.viewModelArguments
+import com.zoffl.android.bot.util.Result
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -68,6 +69,7 @@ fun ProviderAuthScreen(
     var lastActive by remember { mutableStateOf<ProviderAuthStage.Active?>(null) }
     if (active != null) lastActive = active
     var response by remember(active?.prompt?.id) { mutableStateOf("") }
+    var submitting by remember(active?.prompt?.id, active?.prompt?.error) { mutableStateOf(false) }
     var openingBrowser by remember { mutableStateOf(false) }
     var copyingUrl by remember { mutableStateOf(false) }
 
@@ -80,10 +82,22 @@ fun ProviderAuthScreen(
     val starting = stage is ProviderAuthStage.Starting
 
     val canSubmit = active?.prompt?.let {
-        !it.submitting &&
+        !submitting &&
             it.prompt is AuthPrompt.Input &&
             (it.prompt.kind != AuthInputKind.Secret || response.isNotBlank())
     } == true
+
+    fun submitResponse() {
+        if (!canSubmit || submitting) return
+        submitting = true
+        if (model.respond(response) is Result.Failure) submitting = false
+    }
+
+    fun chooseOption(optionId: String) {
+        if (submitting) return
+        submitting = true
+        if (model.choose(optionId) is Result.Failure) submitting = false
+    }
 
     BackHandler(enabled = canCancel || cancelling || removing, onBack = model::cancel)
     LifecycleResumeEffect(stage) {
@@ -130,7 +144,7 @@ fun ProviderAuthScreen(
                     LoadingButtonContent(cancelling) { Text(stringResource(R.string.common_cancel)) }
                 }
                 Button(
-                    onClick = { model.respond(response) },
+                    onClick = ::submitResponse,
                     enabled = canSubmit,
                 ) { Text(stringResource(R.string.provider_auth_continue)) }
             }
@@ -145,6 +159,7 @@ fun ProviderAuthScreen(
                 stage = stage,
                 lastActive = lastActive,
                 response = response,
+                submitting = submitting,
                 openingBrowser = openingBrowser,
                 copyingUrl = copyingUrl,
                 onOpenBrowser = { url, userCode ->
@@ -172,8 +187,8 @@ fun ProviderAuthScreen(
                     }
                 },
                 onEditResponse = { response = it },
-                onSubmitResponse = { if (canSubmit) model.respond(response) },
-                onChooseOption = model::choose,
+                onSubmitResponse = ::submitResponse,
+                onChooseOption = ::chooseOption,
             )
         }
     }
@@ -184,6 +199,7 @@ private fun ProviderAuthStageContent(
     stage: ProviderAuthStage,
     lastActive: ProviderAuthStage.Active?,
     response: String,
+    submitting: Boolean,
     openingBrowser: Boolean,
     copyingUrl: Boolean,
     onOpenBrowser: (String, String?) -> Unit,
@@ -199,6 +215,7 @@ private fun ProviderAuthStageContent(
             active = stage,
             response = response,
             enabled = true,
+            submitting = submitting,
             openingBrowser = openingBrowser,
             copyingUrl = copyingUrl,
             onOpenBrowser = { stage.urlAction?.url?.let { onOpenBrowser(it, stage.userCode) } },
@@ -218,6 +235,7 @@ private fun CancellingProviderAuthContent(lastActive: ProviderAuthStage.Active?,
         active = lastActive,
         response = response,
         enabled = false,
+        submitting = true,
         openingBrowser = true,
         copyingUrl = true,
         onOpenBrowser = {},
@@ -228,11 +246,14 @@ private fun CancellingProviderAuthContent(lastActive: ProviderAuthStage.Active?,
     )
 }
 
+private fun isActionEnabled(enabled: Boolean, busy: Boolean): Boolean = enabled and !busy
+
 @Composable
 private fun ActiveProviderAuthContent(
     active: ProviderAuthStage.Active,
     response: String,
     enabled: Boolean,
+    submitting: Boolean,
     openingBrowser: Boolean,
     copyingUrl: Boolean,
     onOpenBrowser: () -> Unit,
@@ -242,18 +263,23 @@ private fun ActiveProviderAuthContent(
     onChooseOption: (String) -> Unit,
 ) {
     ActiveProviderAuthHeader(active)
-    ActiveProviderAuthUrlSection(active.urlAction, enabled, openingBrowser, copyingUrl, onOpenBrowser, onCopyUrl)
-    ActiveProviderAuthPromptSection(active.prompt, response, enabled, onEditResponse, onSubmitResponse, onChooseOption)
+    ActiveProviderAuthUrlSection(
+        urlAction = active.urlAction,
+        enabled = enabled,
+        openingBrowser = openingBrowser,
+        copyingUrl = copyingUrl,
+        onOpenBrowser = onOpenBrowser,
+        onCopyUrl = onCopyUrl,
+    )
+    ActiveProviderAuthPromptSection(
+        active.prompt,
+        response,
+        isActionEnabled(enabled, submitting),
+        onEditResponse,
+        onSubmitResponse,
+        onChooseOption,
+    )
 }
-
-@Composable
-private fun ActiveProviderAuthHeader(active: ProviderAuthStage.Active) {
-    active.prompt?.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
-    active.message?.let { Text(it.asString(), style = MaterialTheme.typography.bodyMedium) }
-    active.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
-}
-
-private fun isUrlActionEnabled(enabled: Boolean, busy: Boolean): Boolean = enabled && !busy
 
 @Composable
 private fun ActiveProviderAuthUrlSection(
@@ -267,11 +293,18 @@ private fun ActiveProviderAuthUrlSection(
     if (urlAction == null) return
     ProviderAuthUrlContent(
         urlAction = urlAction,
-        browserEnabled = isUrlActionEnabled(enabled, openingBrowser),
-        copyEnabled = isUrlActionEnabled(enabled, copyingUrl),
+        browserEnabled = isActionEnabled(enabled, openingBrowser),
+        copyEnabled = isActionEnabled(enabled, copyingUrl),
         onOpenBrowser = onOpenBrowser,
         onCopyUrl = onCopyUrl,
     )
+}
+
+@Composable
+private fun ActiveProviderAuthHeader(active: ProviderAuthStage.Active) {
+    active.prompt?.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+    active.message?.let { Text(it.asString(), style = MaterialTheme.typography.bodyMedium) }
+    active.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
 }
 
 @Composable
@@ -296,7 +329,7 @@ private fun ActiveProviderAuthPromptSection(
         onSubmit = onSubmitResponse,
         onChoose = onChooseOption,
         label = label,
-        enabled = enabled && !promptState.submitting,
+        enabled = enabled,
     )
 }
 

@@ -3,7 +3,6 @@ package com.zoffl.android.bot.ui.settings.providerauth
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
-import com.zoffl.android.bot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
 import com.zoffl.android.bot.stateful.settings.ProviderState
 import com.zoffl.android.bot.stateful.settings.catalog
@@ -24,7 +23,6 @@ data class ProviderAuthUrlState(
 data class ProviderAuthPromptState(
     val id: String,
     val prompt: AuthPrompt,
-    val submitting: Boolean = false,
     val error: UiText? = null,
 )
 
@@ -96,31 +94,24 @@ private fun projectUrlState(
     return ProviderAuthUrlState(
         url = url,
         copyFeedback = matchingCopyFeedback(running.copyFeedback, url, auth.userCode),
-        browserError = matchingBrowserError(running.browserError, url),
+        browserError = running.browserError?.takeIf { it.url == url }?.error,
     )
 }
+
+private fun matchesCopyUserCode(keyUserCode: String?, userCode: String?): Boolean =
+    keyUserCode == null || keyUserCode == userCode
+
+private fun matchesCopyKey(key: CopyKey, url: String, userCode: String?): Boolean =
+    (key.url == url) and matchesCopyUserCode(key.userCode, userCode)
 
 private fun matchingCopyFeedback(
     scoped: ScopedCopyFeedback?,
     url: String,
     userCode: String?,
 ): ProviderAuthCopyFeedback? {
-    if (scoped == null || scoped.key.url != url) return null
-    return scoped.feedback.takeIf { matchesCopyUserCode(scoped.key.userCode, userCode) }
+    if (scoped == null) return null
+    return if (matchesCopyKey(scoped.key, url, userCode)) scoped.feedback else null
 }
-
-private fun matchesCopyUserCode(scopedCode: String?, currentCode: String?): Boolean =
-    scopedCode == null || scopedCode == currentCode
-
-private fun matchingBrowserError(scoped: ScopedBrowserError?, url: String): UiText? =
-    if (scoped != null && scoped.url == url) scoped.error else null
-
-private fun projectPromptState(activePrompt: ActiveAuthPrompt): ProviderAuthPromptState = ProviderAuthPromptState(
-    id = activePrompt.id,
-    prompt = activePrompt.prompt,
-    submitting = activePrompt.submitting,
-    error = activePrompt.error?.let(UiText::Literal),
-)
 
 private fun projectAuthStage(
     auth: ProviderAuthState,
@@ -141,7 +132,9 @@ private fun projectRunningAuthStage(auth: ProviderAuthState, phase: AuthLifecycl
         message = activeAuth.message,
         userCode = activeAuth.userCode,
         urlAction = projectUrlState(activeAuth, phase),
-        prompt = activeAuth.activePrompt?.let(::projectPromptState),
+        prompt = activeAuth.activePrompt?.let {
+            ProviderAuthPromptState(it.id, it.prompt, it.error?.let(UiText::Literal))
+        },
     )
 }
 

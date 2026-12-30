@@ -9,6 +9,7 @@ import android.os.Binder
 import android.os.Bundle
 import com.zoffl.android.bot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.android.bot.util.AppDispatchers
+import com.zoffl.android.bot.util.Result
 import kotlinx.coroutines.runBlocking
 
 class PreviewFrameProvider(
@@ -19,20 +20,12 @@ class PreviewFrameProvider(
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         if (Binder.getCallingUid() != 2000) throw SecurityException("Only Android shell can render preview frames.")
-        return handleAuthorizedCall(method, extras)
-    }
-
-    private fun handleAuthorizedCall(method: String, extras: Bundle?): Bundle {
         if (method != "preview-frame") return Bundle().apply { putString("error", "Invalid preview request.") }
-        return renderPreviewBundle(extractHardwareBuffer(extras))
+        return renderPreviewFrame(extras)
     }
 
-    private fun extractHardwareBuffer(extras: Bundle?): HardwareBuffer? {
-        if (extras == null) return null
-        return extras.getParcelable("buffer", HardwareBuffer::class.java)
-    }
-
-    private fun renderPreviewBundle(buffer: HardwareBuffer?): Bundle {
+    private fun renderPreviewFrame(extras: Bundle?): Bundle {
+        val buffer = extras?.getParcelable("buffer", HardwareBuffer::class.java)
         val rendered = buffer?.use(::renderBuffer) ?: false
         return Bundle().apply { putBoolean("rendered", rendered) }
     }
@@ -40,7 +33,7 @@ class PreviewFrameProvider(
     private fun renderBuffer(frame: HardwareBuffer): Boolean =
         !Thread.currentThread().isInterrupted && try {
             runBlocking(dispatchers.io) {
-                previewSurface.renderHardwareBuffer(frame)
+                previewSurface.renderHardwareBuffer(frame) is Result.Success
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

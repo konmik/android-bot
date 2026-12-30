@@ -12,7 +12,7 @@ import com.zoffl.android.bot.R
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.gateway.runtime.LinuxProcesses
-import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
