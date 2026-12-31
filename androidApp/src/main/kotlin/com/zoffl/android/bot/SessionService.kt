@@ -11,12 +11,12 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import com.zoffl.android.bot.crashlytics.CrashReporter
 import com.zoffl.android.bot.crashlytics.CrashSource
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.HostRetentionId
-import com.zoffl.android.bot.service.SessionNotification
-import com.zoffl.android.bot.service.SessionNotificationTracker
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
-import com.zoffl.android.bot.stateful.AppVisibility
+import com.zoffl.android.bot.stateful.SessionNotification
+import com.zoffl.android.bot.stateful.SessionNotificationTracker
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
@@ -35,9 +35,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -49,9 +46,9 @@ class SessionService(
     private val adbSetup: AndroidAdbSetup,
     private val virtualScreenSettings: VirtualScreenSettings,
     private val host: AgentHostGateway,
-    private val socketServer: DeviceSocketServer,
+    private val socketGateway: DeviceSocketGateway,
+    private val notificationTracker: SessionNotificationTracker,
     private val dispatchers: AppDispatchers,
-    visibility: AppVisibility,
     private val crashReporter: CrashReporter,
 ) : Service() {
     companion object {
@@ -59,13 +56,7 @@ class SessionService(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
-    private val notificationTracker = SessionNotificationTracker(
-        scope,
-        session,
-        providerSessions,
-        deviceControl,
-        visibility,
-    )
+    private var latestStartId = 0
     private var foreground = false
 
     override fun onCreate() {
@@ -73,29 +64,29 @@ class SessionService(
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
-        if (adbSetup.state.value.enabled) showForeground(R.string.session_idle, false)
+        launchLogged("Could not observe session notifications.") {
+            notificationTracker.state.collect { notification ->
+                when (notification) {
+                    SessionNotification.Hidden -> hideForeground()
+                    SessionNotification.Idle -> showForeground(R.string.session_idle, deviceActive = false)
+                    is SessionNotification.Working -> showForeground(R.string.session_working, notification.deviceActive)
+                }
+            }
+        }
         launchLogged("Could not start Android debugging setup.") {
-            withContext(dispatchers.io) { adbSetup.start() }
+            adbSetup.start()
         }
         launchLogged("Could not load virtual screen settings.", dispatchers.io) {
             virtualScreenSettings.ensureLoaded().handleFailure { log { it } }
         }
         launchLogged("Session host lifecycle failed.", dispatchers.io) {
-            runHostLifecycle()
+            retainSocketAndHost()
         }
         launchLogged("Could not load provider sessions.") {
             providerSessions.load().handleFailure { log { it } }
         }
         launchLogged("Could not initialize screen credentials.") {
             credentials.initialize()
-        }
-        launchLogged("Could not observe Android debugging state.") {
-            adbSetup.state.map { it.enabled }.distinctUntilChanged().drop(1).collect {
-                startService(Intent(this@SessionService, SessionService::class.java))
-            }
-        }
-        launchLogged("Could not observe session notifications.") {
-            notificationTracker.state.collect(::applyNotification)
         }
     }
 
@@ -109,8 +100,30 @@ class SessionService(
         }
     }
 
-    private suspend fun runHostLifecycle() {
-        socketServer.start().handleFailure { log { it } }
+    private suspend fun retainSocketAndHost() {
+        val socketRetention = retainSocketOrNull()
+        try {
+            retainHostUntilCancelled()
+        } finally {
+            releaseSocketIfRetained(socketRetention)
+        }
+    }
+
+    private suspend fun retainSocketOrNull(): DeviceSocketRetentionId? =
+        socketGateway.retain().getOrElse {
+            log { it }
+            null
+        }
+
+    private suspend fun releaseSocketIfRetained(retention: DeviceSocketRetentionId?) {
+        if (retention == null) return
+        withContext(NonCancellable) {
+            captureResult("Could not release device socket.") { socketGateway.release(retention) }
+                .handleFailure { log { it } }
+        }
+    }
+
+    private suspend fun retainHostUntilCancelled() {
         val retention: HostRetentionId = host.retain().getOrElse {
             log { it }
             return
@@ -125,18 +138,15 @@ class SessionService(
         }
     }
 
-    private fun applyNotification(notification: SessionNotification) {
-        when (notification) {
-            is SessionNotification.Hidden -> hideForeground()
-            is SessionNotification.Visible -> showForeground(notification.textResource, notification.deviceActive)
-        }
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         handleStopAction(intent)
-        if (intent == null || intent.action == RECOVER_DEVICE_CONTROL) return handleRecoveryStart(startId)
+        if (isRecoveryStart(intent)) return handleRecoveryStart(startId)
         return if (adbSetup.state.value.enabled) START_STICKY else START_NOT_STICKY
     }
+
+    private fun isRecoveryStart(intent: Intent?): Boolean =
+        intent == null || intent.action == RECOVER_DEVICE_CONTROL
 
     private fun handleStopAction(intent: Intent?) {
         if (intent?.action == "com.zoffl.android.bot.STOP_DEVICE_CONTROL") {
@@ -147,21 +157,27 @@ class SessionService(
     }
 
     private fun handleRecoveryStart(startId: Int): Int {
-        val setup = adbSetup.state.value
-        if (setup.started) return finishRecoveryStart(setup.enabled, startId)
+        val setupState = adbSetup.state.value
+        if (setupState.started) return finishRecoveryStart(setupState.enabled, startId)
         launchLogged("Could not recover device control.") {
-            val enabled = withContext(dispatchers.io) { adbSetup.start() }
+            val enabled = adbSetup.start()
             finishRecoveryStart(enabled, startId)
         }
         return START_STICKY
     }
 
     private fun finishRecoveryStart(enabled: Boolean, startId: Int): Int {
-        if (enabled) return START_STICKY
+        if (shouldKeepRunningAfterRecovery(enabled, startId)) return START_STICKY
         hideForeground()
         stopSelf(startId)
         return START_NOT_STICKY
     }
+
+    private fun shouldKeepRunningAfterRecovery(enabled: Boolean, startId: Int): Boolean =
+        enabled || startId != latestStartId || hasActiveWorkNotification()
+
+    private fun hasActiveWorkNotification(): Boolean =
+        notificationTracker.state.value is SessionNotification.Working
 
     override fun onBind(intent: Intent): IBinder? = null
 
@@ -172,7 +188,7 @@ class SessionService(
     }
 
     private fun showForeground(textResource: Int, deviceActive: Boolean) {
-        val notification = notification(getString(textResource), deviceActive)
+        val notification = buildForegroundNotification(getString(textResource), deviceActive)
         if (foreground) {
             captureResult("Could not update foreground notification.") {
                 getSystemService(NotificationManager::class.java).notify(1, notification)
@@ -196,7 +212,7 @@ class SessionService(
         foreground = false
     }
 
-    private fun notification(text: String, deviceActive: Boolean): Notification {
+    private fun buildForegroundNotification(text: String, deviceActive: Boolean): Notification {
         val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val contentIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, "session")

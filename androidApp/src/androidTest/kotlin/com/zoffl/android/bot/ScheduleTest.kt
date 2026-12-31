@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.gateway.device.ControlStep
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.IntentExtraValue
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
@@ -19,7 +20,7 @@ import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
@@ -52,7 +53,7 @@ class ScheduleTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
     private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
-    private val router get() = KoinPlatform.getKoin().get<DeviceCommandRouter>()
+    private val router get() = KoinPlatform.getKoin().get<DeviceCommandHandler>()
     private val deviceControl get() = KoinPlatform.getKoin().get<AndroidDeviceControl>()
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject = runBlocking {
         KoinPlatform.getKoin().get<ProjectSessionRegistry>().activate().assertSuccess()
@@ -309,10 +310,11 @@ class ScheduleTest {
         val previousServices = shell("settings get secure enabled_accessibility_services")
         val previousEnabled = shell("settings get secure accessibility_enabled")
         var id: String? = null
+        var socketRetention: DeviceSocketRetentionId? = null
         try {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceSocketServer().state.value.status.assertSuccess()
+            socketRetention = testDeviceSocketGateway().retain().assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)).assertSuccess()
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
@@ -335,6 +337,7 @@ class ScheduleTest {
             assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == storedTask(id).id.hashCode() })
         } finally {
             id?.let(::remove)
+            socketRetention?.let { testDeviceSocketGateway().release(it) }
             helperCoverage.disconnect().assertSuccess()
             shell("settings put secure enabled_accessibility_services $previousServices")
             shell("settings put secure accessibility_enabled $previousEnabled")

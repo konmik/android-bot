@@ -1,33 +1,37 @@
 package com.zoffl.android.bot.schedule
 
+import android.app.Application
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.TaskSchedule
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
-import com.zoffl.android.bot.ScheduleService
+import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
+import com.zoffl.android.bot.util.Result
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.spyk
-import kotlinx.coroutines.Dispatchers
-
-import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.result.assertSuccess
-import android.app.Application
-import androidx.test.platform.app.InstrumentationRegistry
 import java.io.Closeable
 import java.io.File
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -38,7 +42,7 @@ class ScheduleTimingTest {
     private data class Armed(val id: String, val generation: String, val nextRunAt: String?)
 
     private class Fixture : Closeable {
-        private val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(context.cacheDir, "schedule-timing-${UUID.randomUUID()}").apply { mkdirs() }
         private val app = spyk(context.applicationContext as Application).apply {
             every { filesDir } answers { root }
@@ -59,24 +63,31 @@ class ScheduleTimingTest {
             }
         }
         var executions = 0
+        var runTurn: suspend () -> Result<String?, String> = {
+            executions++
+            Result.Success("result-$executions")
+        }
         private val store = ScheduledTaskStore(app, mockDispatchers(Dispatchers.IO))
         private val projects = mockk<ProjectChats> {
-            coEvery { runScheduledTurn("/workspace", "Check calendar") } coAnswers {
-                executions++
-                Result.Success("result-$executions")
-            }
+            coEvery { runScheduledTurn("/workspace", "Check calendar") } coAnswers { runTurn() }
         }
         val schedules = ScheduleTasks(store, alarms, mockDispatchers())
-        private val runner = ScheduleService(
+        val wakeLock = TrackingWakeLock()
+        private val socketGateway = mockk<DeviceSocketGateway> {
+            coEvery { retain() } returns Result.Success(DeviceSocketRetentionId("timing-socket"))
+            coEvery { release(any()) } just Runs
+        }
+
+        fun createService(): ScheduleService = ScheduleService(
             schedules,
             mockk<AndroidAdbSetup> { coEvery { start() } returns false },
             mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Result.Success(Unit) },
-            mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) },
+            socketGateway,
             projects,
             mockk(),
             mockk(),
             mockk(),
-            mockk(),
+            wakeLock.mock,
             mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
             mockk(relaxed = true),
             mockCrashReporter(),
@@ -101,9 +112,12 @@ class ScheduleTimingTest {
 
         suspend fun claim(task: Armed) = schedules.claim(task.id, task.generation, requireNotNull(task.nextRunAt)).assertSuccess()
 
-        suspend fun complete(task: ScheduledTask) {
-            val result = runner.execute(task).assertSuccess()
-            schedules.finish(task, result.first, result.second).assertSuccess()
+        suspend fun runDue(task: Armed) {
+            withRunningScheduleService(context, ::createService) {
+                val done = wakeLock.prepareRun()
+                context.startForegroundService(scheduleDueIntent(context, task.id, task.generation, task.nextRunAt))
+                withTimeout(15_000) { done.await() }
+            }
         }
 
         override fun close() { root.deleteRecursively() }
@@ -118,15 +132,14 @@ class ScheduleTimingTest {
             fixture.now = fixture.now.plusSeconds(5).minusNanos(1)
             assertNull(fixture.claim(scheduled))
             fixture.now = fixture.now.plusNanos(1)
-            val running = requireNotNull(fixture.claim(scheduled))
-            fixture.complete(running)
+            fixture.runDue(scheduled)
             repeat(8) { assertNull(fixture.claim(scheduled)) }
             fixture.now = fixture.now.plusSeconds(12)
             assertNull(fixture.claim(scheduled))
             assertEquals(1, fixture.executions)
             assertTrue(fixture.armed.isEmpty())
             val run = fixture.saved().lastRun
-            assertEquals(running.lastRun?.id, run?.id)
+            assertNotNull(run)
             assertEquals("completed", run?.status)
             assertEquals("result-1", run?.output)
         }
@@ -142,8 +155,7 @@ class ScheduleTimingTest {
             repeat(2) { fixture.schedules.restore().assertSuccess() }
             val overdue = fixture.armed.getValue(scheduled.id)
             assertEquals(scheduled.nextRunAt, overdue.nextRunAt)
-            val running = requireNotNull(fixture.claim(overdue))
-            fixture.complete(running)
+            fixture.runDue(overdue)
             fixture.schedules.restore().assertSuccess()
             fixture.now = fixture.now.plusSeconds(60)
             assertNull(fixture.claim(overdue))
@@ -157,18 +169,40 @@ class ScheduleTimingTest {
         Fixture().use { fixture ->
             val scheduled = fixture.add(cron = true)
             fixture.now = Instant.parse(scheduled.nextRunAt)
-            val running = requireNotNull(fixture.claim(scheduled))
-            val next = fixture.armed.getValue(scheduled.id)
-            fixture.now = Instant.parse(next.nextRunAt)
-            assertNull(fixture.claim(next))
-            val following = fixture.armed.getValue(scheduled.id)
-            assertEquals(fixture.now.plusSeconds(60).toString(), following.nextRunAt)
-            fixture.complete(running)
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            fixture.runTurn = {
+                started.complete(Unit)
+                release.await()
+                fixture.executions++
+                Result.Success("result-${fixture.executions}")
+            }
+            lateinit var following: Armed
+            try {
+                withRunningScheduleService(fixture.context, fixture::createService) {
+                    val firstDone = fixture.wakeLock.prepareRun()
+                    fixture.context.startForegroundService(
+                        scheduleDueIntent(fixture.context, scheduled.id, scheduled.generation, scheduled.nextRunAt),
+                    )
+                    withTimeout(15_000) { started.await() }
+                    val next = fixture.armed.getValue(scheduled.id)
+                    fixture.now = Instant.parse(next.nextRunAt)
+                    assertNull(fixture.claim(next))
+                    following = fixture.armed.getValue(scheduled.id)
+                    assertEquals(fixture.now.plusSeconds(60).toString(), following.nextRunAt)
+                    release.complete(Unit)
+                    withTimeout(15_000) { firstDone.await() }
+                }
+            } finally {
+                release.complete(Unit)
+            }
             assertEquals(1, fixture.executions)
+            fixture.runTurn = {
+                fixture.executions++
+                Result.Success("result-${fixture.executions}")
+            }
             fixture.now = Instant.parse(following.nextRunAt)
-            val nextRun = fixture.claim(following)
-            assertNotNull(nextRun)
-            fixture.complete(requireNotNull(nextRun))
+            fixture.runDue(following)
             assertEquals(2, fixture.executions)
         }
     }

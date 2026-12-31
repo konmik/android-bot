@@ -21,6 +21,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import androidx.test.filters.LargeTest
@@ -32,12 +33,12 @@ class UserNotificationsTest {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val tags = mutableListOf<String>()
     private lateinit var owner: String
+    private var socketRetention: DeviceSocketRetentionId? = null
 
     @Before
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        runBlocking { testDeviceSocketServer().start() }.assertSuccess()
-        testDeviceSocketServer().state.value.status.assertSuccess()
+        socketRetention = runBlocking { testDeviceSocketGateway().retain() }.assertSuccess()
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
     }
 
@@ -45,6 +46,7 @@ class UserNotificationsTest {
     fun tearDown() {
         tags.forEach { manager.cancel(it, 0) }
         if (::owner.isInitialized) runBlocking { testDeviceControl().unregister(owner) }
+        socketRetention?.let { runBlocking { testDeviceSocketGateway().release(it) } }
     }
 
     @Test

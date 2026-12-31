@@ -6,6 +6,7 @@ import com.zoffl.android.bot.DeviceTestOwners
 import com.zoffl.android.bot.fixtures.releaseAtomicFileMocks
 import com.zoffl.android.bot.fixtures.replaceAtomicFileWrites
 import com.zoffl.android.bot.gateway.device.DeviceError
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
@@ -16,7 +17,7 @@ import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectLock
@@ -30,6 +31,7 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
@@ -299,12 +301,13 @@ class ProjectCommandsBehaviorTest {
             }
         }
         val projects = ProjectChats(store, lock, registry, schedules, mockDispatchers(dispatcher))
-        private val router: DeviceCommandRouter
+        private val router: DeviceCommandHandler
         private val owner: String
 
         init {
             owner = device.register(DisplayPolicy.VirtualOnly)
-            router = DeviceCommandRouter(mockk(), mockk(), projects, schedules, mockk(), registry, device, mockk(), mockk(relaxed = true))
+            val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+            router = DeviceCommandHandler(mockk(), mockk(), projects, mockk(), device, mockk(), mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
         }
 
         suspend fun projectCommand(arguments: JsonObject): Result<JsonElement, DeviceError> {

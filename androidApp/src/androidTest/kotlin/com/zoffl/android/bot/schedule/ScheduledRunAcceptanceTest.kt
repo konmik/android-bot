@@ -1,40 +1,43 @@
 package com.zoffl.android.bot.schedule
 
+import android.app.Application
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.TaskSchedule
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
-import com.zoffl.android.bot.ScheduleService
+import com.zoffl.android.bot.result.assertFailure
+import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
+import com.zoffl.android.bot.util.Result
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.spyk
-import kotlinx.coroutines.Dispatchers
-
-import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.result.assertFailure
-import android.app.Application
-import androidx.test.platform.app.InstrumentationRegistry
 import java.io.Closeable
 import java.io.File
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ScheduledRunAcceptanceTest {
     private class Fixture : Closeable {
-        private val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(context.cacheDir, "scheduled-run-${UUID.randomUUID()}").apply { mkdirs() }
         val app = spyk(context.applicationContext as Application).apply {
             every { filesDir } answers { root }
@@ -81,23 +84,31 @@ class ScheduledRunAcceptanceTest {
                 }
             }
             val schedules = fixture.schedules()
-            val runner = ScheduleService(
-                schedules,
-                mockk<AndroidAdbSetup> { coEvery { start() } returns false },
-                mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Result.Success(Unit) },
-                mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) },
-                projects,
-                mockk(),
-                mockk(),
-                mockk(),
-                mockk(),
-                mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
-                mockk(relaxed = true),
-                mockCrashReporter(),
-            )
-            val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
-            val result = runner.execute(claimed).assertSuccess()
-            schedules.finish(claimed, result.first, result.second).assertSuccess()
+            val wakeLock = TrackingWakeLock()
+            val socketGateway = mockk<DeviceSocketGateway> {
+                coEvery { retain() } returns Result.Success(DeviceSocketRetentionId("acceptance-socket"))
+                coEvery { release(any()) } just Runs
+            }
+            withRunningScheduleService(fixture.context, {
+                ScheduleService(
+                    schedules,
+                    mockk<AndroidAdbSetup> { coEvery { start() } returns false },
+                    mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Result.Success(Unit) },
+                    socketGateway,
+                    projects,
+                    mockk(),
+                    mockk(),
+                    mockk(),
+                    wakeLock.mock,
+                    mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
+                    mockk(relaxed = true),
+                    mockCrashReporter(),
+                )
+            }) {
+                val done = wakeLock.prepareRun()
+                fixture.context.startForegroundService(scheduleDueIntent(fixture.context, fixture.task))
+                withTimeout(15_000) { done.await() }
+            }
             val reopened = fixture.schedules()
             val run = requireNotNull(reopened.tasks().assertSuccess().single().lastRun)
             assertEquals(1, sends)

@@ -6,7 +6,7 @@ import com.zoffl.android.bot.gateway.runtime.AgentInstaller
 import com.zoffl.android.bot.gateway.runtime.LinuxProcesses
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
-import com.zoffl.android.bot.testDeviceSocketServer
+import com.zoffl.android.bot.testDeviceSocketGateway
 import java.io.File
 import java.util.TimeZone
 import kotlinx.coroutines.runBlocking
@@ -26,7 +26,7 @@ class AgentTimezoneRuntimeTest {
         val original = TimeZone.getDefault()
         val root = installer.prepare().assertSuccess()
         val utc = File(root, "usr/share/zoneinfo/Etc/UTC").readBytes()
-        testDeviceSocketServer().state.value.status.assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         try {
             for ((zone, expected) in listOf(
                 "Asia/Kathmandu" to "Asia/Kathmandu\n+0545\n+0545\n-345",
@@ -47,6 +47,7 @@ class AgentTimezoneRuntimeTest {
                 }
             }
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             TimeZone.setDefault(original)
             installer.refreshTimezones().assertSuccess()
         }

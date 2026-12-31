@@ -4,12 +4,14 @@ import io.mockk.every
 import io.mockk.coEvery
 import io.mockk.mockk
 import com.zoffl.android.bot.DeviceTestOwners
+import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.result.assertFailure
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -18,10 +20,11 @@ import org.junit.Test
 import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceResult
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.LaunchResult
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 
 class DisplayPolicyTest {
     private val dispatcher = StandardTestDispatcher()
@@ -35,10 +38,10 @@ class DisplayPolicyTest {
             val expected = if (origin == ConversationOrigin.OpenChat) DisplayPolicy.PhysicalAllowed else DisplayPolicy.VirtualOnly
             val owner = deviceControl.register(origin.displayPolicy)
             try {
-                assertEquals(expected, deviceControl.displayPolicy(owner).assertSuccess())
+                assertEquals(expected, deviceControl.ownerContext(owner).assertSuccess().policy)
                 deviceControl.finish(owner)
                 deviceControl.resume(owner)
-                assertEquals(expected, deviceControl.displayPolicy(owner).assertSuccess())
+                assertEquals(expected, deviceControl.ownerContext(owner).assertSuccess().policy)
             } finally { deviceControl.unregister(owner) }
         }
     }
@@ -71,7 +74,8 @@ class DisplayPolicyTest {
         }
         val owners = DeviceTestOwners(dispatcher, backend = backend, connectionState = MutableStateFlow(AdbConnectionState.Connected(generation = 0)))
         val deviceControl = owners.deviceControl
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), deviceControl, owners.hiddenApps, mockk(relaxed = true))
+        val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+        val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), deviceControl, owners.hiddenApps, mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         suspend fun dispatch(command: String, args: String): Result<DeviceResult, DeviceError> =
             when (val decoded = decodeDeviceRequest("""{"id":"req","owner":"$owner","command":"$command","args":$args}""")) {

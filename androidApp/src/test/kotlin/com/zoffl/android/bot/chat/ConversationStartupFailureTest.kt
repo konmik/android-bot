@@ -53,7 +53,7 @@ class ConversationStartupFailureTest {
                 runCurrent()
                 assertEquals(ChatPhase.Failed, chatPhaseOf(session.state.value.chat))
                 assertEquals(UiText.Literal(message ?: "Could not start the session."), session.state.value.chat.data.error)
-                assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+                assertEquals("invalid_owner", deviceControl.ownerContext(owner).assertFailure().code)
             } finally { session.retire() }
         }
     }
@@ -82,7 +82,7 @@ class ConversationStartupFailureTest {
             runCurrent()
             released.complete(Unit)
             unloading.await().assertSuccess()
-            assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+            assertEquals("invalid_owner", deviceControl.ownerContext(owner).assertFailure().code)
             assertNull(session.state.value.chat.data.error)
         } finally { released.complete(Unit); session.retire() }
     }
@@ -110,7 +110,7 @@ class ConversationStartupFailureTest {
                 val failed = session.state.value.chat
                 assertEquals(ChatPhase.Failed, chatPhaseOf(failed))
                 assertEquals(UiText.Literal(if (cancelled) "factory cancelled" else "factory failed"), failed.data.error)
-                assertEquals("invalid_owner", deviceControl.displayPolicy(owner.await()).assertFailure().code)
+                assertEquals("invalid_owner", deviceControl.ownerContext(owner.await()).assertFailure().code)
                 session.retire().assertSuccess()
                 session.send(ChatPrompt("prompt", emptyList())).assertFailure()
             } finally { session.retire() }

@@ -98,7 +98,7 @@ class HiddenDisplayGeometryAndPreviewTest {
     }
 
     @Test
-    fun landscapeOddAndInvalidMainDisplayMetricsProduceExpectedVirtualDisplays() = withSession { session, _, _, _ ->
+    fun landscapeOddAndInvalidMainDisplayMetricsProduceExpectedVirtualDisplays() {
         val cases = listOf(
             Triple(2424, 1080, 420) to Triple(1616, 720, 280),
             Triple(1081, 2401, 420) to Triple(720, 1599, 280),
@@ -106,19 +106,20 @@ class HiddenDisplayGeometryAndPreviewTest {
             Triple(0, 0, 0) to Triple(720, 1280, DisplayMetrics.DENSITY_DEFAULT),
         )
         for ([input, expected] in cases) {
-            shadowOf(displayManager.getDisplay(Display.DEFAULT_DISPLAY)).apply {
-                setRealWidth(input.first)
-                setRealHeight(input.second)
-                setDensityDpi(input.third)
+            withSession { session, _, _, _ ->
+                shadowOf(displayManager.getDisplay(Display.DEFAULT_DISPLAY)).apply {
+                    setRealWidth(input.first)
+                    setRealHeight(input.second)
+                    setDensityDpi(input.third)
+                }
+                val result = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
+                assertEquals(expected.first, result.geometry.screenWidth)
+                assertEquals(expected.second, result.geometry.screenHeight)
+                val virtualMetrics = DisplayMetrics().also { displayManager.getDisplay(result.geometry.displayId).getRealMetrics(it) }
+                assertEquals(expected.first, virtualMetrics.widthPixels)
+                assertEquals(expected.second, virtualMetrics.heightPixels)
+                assertEquals(expected.third, virtualMetrics.densityDpi)
             }
-            val result = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
-            assertEquals(expected.first, result.geometry.screenWidth)
-            assertEquals(expected.second, result.geometry.screenHeight)
-            val virtualMetrics = DisplayMetrics().also { displayManager.getDisplay(result.geometry.displayId).getRealMetrics(it) }
-            assertEquals(expected.first, virtualMetrics.widthPixels)
-            assertEquals(expected.second, virtualMetrics.heightPixels)
-            assertEquals(expected.third, virtualMetrics.densityDpi)
-            session.destroyVirtualDisplay()
         }
     }
 

@@ -4,6 +4,7 @@ import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.runtime.AgentInstaller
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
@@ -13,8 +14,7 @@ import com.zoffl.android.bot.gateway.search.SearchEngineCatalogue
 import com.zoffl.android.bot.gateway.search.SearchSettingsStore
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.runtime.runGuestCommand
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.search.StoredWebSearch
 import com.zoffl.android.bot.testDeviceControl
 import com.zoffl.android.bot.util.appJson
@@ -75,10 +75,12 @@ class DirectSearchRuntimeTest {
             val settings = StoredWebSearch(SearchSettingsStore(app, mockDispatchers(Dispatchers.IO)), catalogue, mockDispatchers())
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
-            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk(), mockk(relaxed = true)), mockDispatchers(Dispatchers.IO))
-            socket.start().assertSuccess()
+            val dispatchers = mockDispatchers(Dispatchers.IO)
+            val socket = DeviceSocketGateway(storage, dispatchers)
+            DeviceCommandHandler(settings, mockk(), mockk(), mockk(), device, mockk(), mockk(relaxed = true), socket, dispatchers)
+            val socketRetention = socket.retain().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
-                AgentInstaller(app, storage, mockDispatchers(Dispatchers.IO)), AndroidProcessGroups(mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
+                AgentInstaller(app, storage, dispatchers), AndroidProcessGroups(dispatchers), dispatchers)
             val owner = device.register(DisplayPolicy.PhysicalAllowed)
             try {
                 val command = "exec node --import /workspace/fetch-fixture.mjs /opt/com.zoffl.android.bot/.agents/skills/web-search/scripts/search.mjs 'search runtime'"
@@ -89,6 +91,7 @@ class DirectSearchRuntimeTest {
                 val keenableResult = runGuestCommand(launcher, "/workspace", owner, command, 180_000)
                 assertEquals(appJson.parseToJsonElement(expected.replace("Example", "Keenable result")), appJson.parseToJsonElement(keenableResult))
             } finally {
+                socket.release(socketRetention)
                 device.unregister(owner)
             }
         } finally {

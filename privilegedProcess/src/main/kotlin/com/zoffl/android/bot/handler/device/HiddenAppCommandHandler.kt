@@ -1,4 +1,4 @@
-package com.zoffl.android.bot.service.device
+package com.zoffl.android.bot.handler.device
 
 import android.view.Display
 import com.zoffl.android.bot.gateway.device.DeviceError
@@ -17,12 +17,16 @@ import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
-class HiddenAppCommandExecutor(
+class HiddenAppCommandHandler(
     private val tasks: HiddenTasks,
     private val displays: HiddenDisplaySession,
-    private val input: HiddenInputController,
-    private val textInput: HiddenTextInputController,
+    private val input: HiddenInputHandler,
+    private val textInput: HiddenTextInputHandler,
     private val installedApps: InstalledApps,
     private val owners: HiddenAppOwners,
 ) {
@@ -33,6 +37,7 @@ class HiddenAppCommandExecutor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
             HiddenProtocolReply.Failure(request.id, deviceErrorFromThrowable(error, errorCode))
         } catch (error: LinkageError) {
             HiddenProtocolReply.Failure(request.id, deviceErrorFromThrowable(error, errorCode))
@@ -88,46 +93,34 @@ class HiddenAppCommandExecutor(
     ): HiddenProtocolReply = when (action) {
         is HiddenCommandAction.HiddenLaunch -> executeHiddenLaunch(id, owner, action.spec)
         is HiddenCommandAction.VisibleLaunch -> executeVisibleLaunch(id, owner, action.spec)
-        is HiddenCommandAction.DescribeDisplay -> executeDescribeDisplay(id, owner, virtualOnly, action)
-        is HiddenCommandAction.CaptureDisplay -> executeCaptureDisplay(id, owner, virtualOnly, action)
-        else -> executeInputAction(id, owner, virtualOnly, action, appPackage)
+        else -> executeDisplayOrInputAction(id, owner, virtualOnly, action, appPackage)
     }
 
-    private suspend fun executeDescribeDisplay(
-        id: String,
-        owner: String,
-        virtualOnly: Boolean,
-        action: HiddenCommandAction.DescribeDisplay,
-    ): HiddenProtocolReply =
-        displays.describeDisplay(owner, action.expectedGeneration, virtualOnly).toReply(id) { HiddenProtocolReply.Display(id, it) }
-
-    private suspend fun executeCaptureDisplay(
-        id: String,
-        owner: String,
-        virtualOnly: Boolean,
-        action: HiddenCommandAction.CaptureDisplay,
-    ): HiddenProtocolReply =
-        displays.captureDisplay(owner, action.expectedGeneration, virtualOnly).toReply(id) { HiddenProtocolReply.Capture(id, it) }
-
-    private suspend fun executeInputAction(
+    private suspend fun executeDisplayOrInputAction(
         id: String,
         owner: String,
         virtualOnly: Boolean,
         action: HiddenCommandAction,
         appPackage: String,
     ): HiddenProtocolReply = when (action) {
-        is HiddenCommandAction.Invalid -> failureReply(id, action.error)
-        else -> executePerformedInput(id, owner, virtualOnly, action, appPackage)
+        is HiddenCommandAction.DescribeDisplay ->
+            displays.describeDisplay(owner, action.expectedGeneration, virtualOnly).toReply(id) { HiddenProtocolReply.Display(id, it) }
+        is HiddenCommandAction.CaptureDisplay ->
+            displays.captureDisplay(owner, action.expectedGeneration, virtualOnly).toReply(id) { HiddenProtocolReply.Capture(id, it) }
+        else -> executeInputOrInvalidAction(id, owner, virtualOnly, action, appPackage)
     }
 
-    private suspend fun executePerformedInput(
+    private suspend fun executeInputOrInvalidAction(
         id: String,
         owner: String,
         virtualOnly: Boolean,
         action: HiddenCommandAction,
         appPackage: String,
-    ): HiddenProtocolReply =
+    ): HiddenProtocolReply = if (action is HiddenCommandAction.Invalid) {
+        failureReply(id, action.error)
+    } else {
         performInput(owner, virtualOnly, action, appPackage).toReply(id) { HiddenProtocolReply.Performed(id) }
+    }
 
     private suspend fun executeHiddenLaunch(
         id: String,
@@ -145,7 +138,9 @@ class HiddenAppCommandExecutor(
     ): HiddenProtocolReply {
         val spec = specResult.getOrElse { return failureReply(id, it.copy(code = "intent_failed")) }
         tasks.startActivity(spec, Display.DEFAULT_DISPLAY).handleFailure { return failureReply(id, it) }
-        displays.releaseOwner(owner)
+        withContext(NonCancellable) {
+            displays.releaseOwner(owner)
+        }
         return HiddenProtocolReply.Performed(id)
     }
 

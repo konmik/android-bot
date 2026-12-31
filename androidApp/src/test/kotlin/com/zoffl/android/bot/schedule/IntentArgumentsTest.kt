@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.DeviceError
+import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
@@ -14,6 +15,7 @@ import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkClass
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
@@ -84,7 +86,7 @@ class IntentArgumentsTest {
                     is Result.Failure -> Result.Failure(parsed.error)
                     is Result.Success -> {
                         val action = parsed.value.action as TaskAction.AndroidIntent
-                        val tasks = HiddenTasks(RuntimeEnvironment.getApplication(), mockDispatchers(Dispatchers.Unconfined))
+                        val tasks = HiddenTasks(RuntimeEnvironment.getApplication(), mockk<HiddenShell>(relaxed = true), mockDispatchers(Dispatchers.Unconfined))
                         capturedIntent = null
                         when (val started = tasks.startActivity(action.intent, 0)) {
                             is Result.Failure -> started

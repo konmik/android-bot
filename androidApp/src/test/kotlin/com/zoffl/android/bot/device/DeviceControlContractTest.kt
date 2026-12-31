@@ -6,6 +6,7 @@ import com.zoffl.android.bot.gateway.device.AdbAuthorization
 import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceResult
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.IntentLaunchSpec
@@ -14,7 +15,7 @@ import com.zoffl.android.bot.gateway.device.ScreenshotResult
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
 import com.zoffl.android.bot.gateway.settings.ScreenStatus
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.device.AdbConnection
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.stateful.device.AdbInputLease
@@ -42,6 +43,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -59,14 +61,14 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
 
-        assertEquals(DisplayPolicy.PhysicalAllowed, fixture.control.displayPolicy(owner).assertSuccess())
+        assertEquals(DisplayPolicy.PhysicalAllowed, fixture.control.ownerContext(owner).assertSuccess().policy)
         fixture.control.resume(owner, DisplayPolicy.VirtualOnly)
-        assertEquals(DisplayPolicy.VirtualOnly, fixture.control.displayPolicy(owner).assertSuccess())
+        assertEquals(DisplayPolicy.VirtualOnly, fixture.control.ownerContext(owner).assertSuccess().policy)
 
         fixture.control.unregister(owner)
-        assertEquals("invalid_owner", fixture.control.displayPolicy(owner).assertFailure().code)
+        assertEquals("invalid_owner", fixture.control.ownerContext(owner).assertFailure().code)
         fixture.control.resume(owner, DisplayPolicy.PhysicalAllowed)
-        assertEquals("invalid_owner", fixture.control.displayPolicy(owner).assertFailure().code)
+        assertEquals("invalid_owner", fixture.control.ownerContext(owner).assertFailure().code)
     }
 
     @Test
@@ -415,12 +417,12 @@ class DeviceControlContractTest {
         }
         val (scheduledOwner, scheduledPolicy) = entered.await()
         assertEquals(DisplayPolicy.VirtualOnly, scheduledPolicy)
-        assertEquals(DisplayPolicy.VirtualOnly, fixture.control.displayPolicy(scheduledOwner).assertSuccess())
+        assertEquals(DisplayPolicy.VirtualOnly, fixture.control.ownerContext(scheduledOwner).assertSuccess().policy)
 
         scheduled.cancel()
         scheduled.join()
 
-        assertEquals("invalid_owner", fixture.control.displayPolicy(scheduledOwner).assertFailure().code)
+        assertEquals("invalid_owner", fixture.control.ownerContext(scheduledOwner).assertFailure().code)
         val next = fixture.control.register(DisplayPolicy.PhysicalAllowed)
         fixture.execute(next).assertSuccess()
         fixture.control.unregister(next)
@@ -482,7 +484,8 @@ class DeviceControlContractTest {
             DeviceControlLeases(),
             dispatchers,
         )
-        private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockk(relaxed = true))
+        private val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+        private val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockk(relaxed = true), socketGateway, dispatchers)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             when (val decoded = decodeDeviceRequest("""{"id":"request","owner":"$owner","command":"$command","args":$args,"timeoutMs":120000}""")) {

@@ -132,7 +132,7 @@ class HiddenServerStartupTest {
     private suspend fun runHelper(arguments: List<String>, input: String = ""): NativeHelperExit = withContext(Dispatchers.IO) {
         HiddenServerCoverage.create(app, dumpOnExit = true).use { coverage ->
             val source = coverage?.context?.applicationInfo?.sourceDir ?: app.applicationInfo.sourceDir
-            val command = "toybox timeout -k 1s 8s env CLASSPATH=${shellQuote(source)} app_process /system/bin com.zoffl.android.bot.service.device.HiddenAppServer " +
+            val command = "toybox timeout -k 1s 8s env CLASSPATH=${shellQuote(source)} app_process /system/bin com.zoffl.android.bot.handler.device.HiddenAppServer " +
                 arguments.joinToString(" ", transform = ::shellQuote)
             val script = "printf %s ${shellQuote(input)} | $command\nresult=${'$'}?\nprintf '\\n{\"processExit\":%s}\\n' \"${'$'}result\"\n"
             val descriptors = automation.executeShellCommandRw("sh")

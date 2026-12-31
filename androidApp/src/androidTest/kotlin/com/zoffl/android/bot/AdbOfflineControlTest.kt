@@ -119,7 +119,7 @@ class AdbOfflineControlTest {
     private fun helperPids(): List<Int> = shell("ps -A -o PID,ARGS").lineSequence().mapNotNull { line ->
         val fields = line.trim().split(Regex("\\s+"), limit = 2)
         fields.firstOrNull()?.toIntOrNull()?.takeIf {
-            fields.size == 2 && fields[1].split(Regex("\\s+")).contains("com.zoffl.android.bot.service.device.HiddenAppServer")
+            fields.size == 2 && fields[1].split(Regex("\\s+")).contains("com.zoffl.android.bot.handler.device.HiddenAppServer")
         }
     }.toList()
 

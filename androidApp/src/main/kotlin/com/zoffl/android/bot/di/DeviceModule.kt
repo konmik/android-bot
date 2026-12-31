@@ -12,6 +12,7 @@ import com.zoffl.android.bot.gateway.device.AdbPairingLauncher
 import com.zoffl.android.bot.gateway.device.AdbSettingsStore
 import com.zoffl.android.bot.gateway.device.AdbTransport
 import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.android.bot.gateway.device.ScreenshotFrames
@@ -20,6 +21,9 @@ import com.zoffl.android.bot.gateway.monitor.AndroidAppVersion
 import com.zoffl.android.bot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.speech.SpeechGateway
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
+import com.zoffl.android.bot.handler.device.ScheduleCommandHandler
+import com.zoffl.android.bot.stateful.SessionNotificationTracker
 import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
 import com.zoffl.android.bot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.android.bot.stateful.device.AdbConnection
@@ -27,9 +31,7 @@ import com.zoffl.android.bot.stateful.device.AdbInputSession
 import com.zoffl.android.bot.stateful.device.AdbPairing
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
 import com.zoffl.android.bot.stateful.device.DeviceControlLeases
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.device.VirtualScreenPreview
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.speech.Dictation
@@ -62,8 +64,10 @@ fun deviceModule() = module {
     singleOf(::AdbPairingLauncher)
     singleOf(::ScreenshotFrames)
     singleOf(::DeviceAdbBackend)
-    singleOf(::DeviceCommandRouter)
-    singleOf(::DeviceSocketServer)
+    singleOf(::DeviceSocketGateway)
+    singleOf(::ScheduleCommandHandler)
+    singleOf(::DeviceCommandHandler)
+    singleOf(::SessionNotificationTracker)
     singleOf(::CameraCaptures)
     singleOf(::StoredChatImages)
     singleOf(::ChatImageLoader)

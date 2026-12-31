@@ -99,11 +99,11 @@ class AdbDeviceControlTest {
         val oldServices = shell("settings get secure enabled_accessibility_services").trim()
         val oldEnabled = shell("settings get secure accessibility_enabled").trim()
         val owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         try {
             cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceSocketServer().start().assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             helperCoverage.connect(port, automation).assertSuccess()
             await { testDeviceControl().state.value is Readiness.Ready }
@@ -240,6 +240,7 @@ class AdbDeviceControlTest {
                 executor.shutdownNow()
             }
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             testDeviceControl().unregister(owner)
             helperCoverage.disconnect().assertSuccess()
             cleanupFixtures()

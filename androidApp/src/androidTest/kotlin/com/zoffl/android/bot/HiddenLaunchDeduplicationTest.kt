@@ -60,7 +60,7 @@ class HiddenLaunchDeduplicationTest {
 
     @Test
     fun repeatedHiddenLaunchesReuseTaskAndKeepSingleRecentEntry() = runBlocking {
-        testDeviceSocketServer().start().assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         val owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
         val args = JSONObject().put("hidden", true).put("component", fixtureComponent("HiddenLaunchActivity"))
         try {
@@ -94,6 +94,7 @@ class HiddenLaunchDeduplicationTest {
             assertTrue(afterReconnect.getInt("displayId") > 0)
             assertEquals(listOf(afterReconnect.getInt("taskId")), recentTaskIdsForAffinity(testPackage))
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             testDeviceControl().unregister(owner)
             helperCoverage.disconnect().assertSuccess()
             cleanupAllFixtures()
@@ -102,7 +103,7 @@ class HiddenLaunchDeduplicationTest {
 
     @Test
     fun hiddenLaunchPreservesMainScreenTaskWithoutDuplicatingAcrossTurns() = runBlocking {
-        testDeviceSocketServer().start().assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         val owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
         val visibleArgs = JSONObject().put("hidden", false).put("component", fixtureComponent("HiddenLaunchActivity"))
         val hiddenArgs = JSONObject().put("hidden", true).put("component", fixtureComponent("HiddenLaunchActivity"))
@@ -150,6 +151,7 @@ class HiddenLaunchDeduplicationTest {
             assertEquals(listOf(mainTaskId), displayZeroTaskIdsForAffinity(testPackage))
             assertEquals(listOf(mainTaskId), recentTaskIdsForAffinity(testPackage))
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             testDeviceControl().unregister(owner)
             helperCoverage.disconnect().assertSuccess()
             cleanupAllFixtures()
@@ -158,7 +160,7 @@ class HiddenLaunchDeduplicationTest {
 
     @Test
     fun switchingAppsInSameTurnProtectsSecondAppOnMainScreen() = runBlocking {
-        testDeviceSocketServer().start().assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         val owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
         val firstHiddenArgs = JSONObject().put("hidden", true).put("component", fixtureComponent("HiddenLaunchActivity"))
         val secondVisibleArgs = JSONObject().put("hidden", false).put("component", fixtureComponent("AdbControlActivity"))
@@ -185,6 +187,7 @@ class HiddenLaunchDeduplicationTest {
             assertEquals(listOf(mainSecondTaskId), displayZeroTaskIdsForAffinity(secondAffinity))
             assertEquals(2, recentTaskIdsForAffinity(secondAffinity).size)
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             testDeviceControl().unregister(owner)
             helperCoverage.disconnect().assertSuccess()
             cleanupAllFixtures()

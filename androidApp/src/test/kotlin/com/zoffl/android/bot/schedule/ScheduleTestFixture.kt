@@ -3,10 +3,13 @@ package com.zoffl.android.bot.schedule
 import android.content.Intent
 import android.provider.Settings
 import com.zoffl.android.bot.DeviceTestOwners
+import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.fixtures.mockScheduledConversations
 import com.zoffl.android.bot.gateway.device.DeviceError
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
@@ -17,8 +20,8 @@ import com.zoffl.android.bot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
+import com.zoffl.android.bot.handler.device.ScheduleCommandHandler
 import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.device.AdbSetupState
@@ -33,10 +36,13 @@ import com.zoffl.android.bot.stateful.schedule.TaskReference
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import com.zoffl.android.bot.util.map
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import io.mockk.spyk
 import java.io.File
 import java.time.Instant
@@ -122,9 +128,13 @@ class ScheduleTestFixture(
             is Result.Failure -> return Result.Failure(decoded.error.error)
             is Result.Success -> decoded.value
         }
-        val result = DeviceCommandRouter(
-            mockk(), mockk(), projects, schedules, alarms,
-            mockScheduledConversations(location, session), control, mockk(), mockk(relaxed = true),
+        val analytics = mockk<AppAnalytics>(relaxed = true)
+        val scheduleCommands = ScheduleCommandHandler(schedules, alarms, mockScheduledConversations(location, session), analytics)
+        val result = DeviceCommandHandler(
+            mockk(), mockk(), projects, scheduleCommands,
+            control, mockk(), analytics,
+            mockk { every { events } returns emptyFlow() },
+            mockDispatchers(dispatcher),
         ).execute(request)
         return result.map {
             appJson.parseToJsonElement(encodeDeviceResponse(requestId, Result.Success(it))).jsonObject.getValue("result").jsonObject
@@ -169,7 +179,10 @@ suspend fun TestScope.withScheduleService(
         coEvery { awaitConnection() } returns Result.Success(Unit)
     },
     virtualScreenSettings: VirtualScreenSettings = mockk { coEvery { ensureLoaded() } returns Result.Success(Unit) },
-    socketServer: DeviceSocketServer = mockk { coEvery { start() } returns Result.Success(Unit) },
+    socketGateway: DeviceSocketGateway = mockk {
+        coEvery { retain() } returns Result.Success(DeviceSocketRetentionId("test-socket"))
+        coEvery { release(any()) } just Runs
+    },
     action: suspend (ScheduleTestFixture, ScheduleTasks, ScheduleService) -> Unit,
 ) {
     val dispatcher = StandardTestDispatcher(testScheduler)
@@ -178,7 +191,7 @@ suspend fun TestScope.withScheduleService(
     val schedules = fixture.schedules()
     val controller = ServiceController.of(
         ScheduleService(
-            schedules, setup, virtualScreenSettings, socketServer, fixture.projects, fixture.launcher, fixture.control,
+            schedules, setup, virtualScreenSettings, socketGateway, fixture.projects, fixture.launcher, fixture.control,
             ProjectLock(mockDispatchers()), ScheduleWakeLock(fixture.app), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
             mockk(relaxed = true),
             mockCrashReporter(),

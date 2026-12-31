@@ -4,6 +4,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.filters.LargeTest
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.result.assertSuccess
 import java.io.File
@@ -20,17 +21,18 @@ import org.junit.Test
 class DeviceSocketProtocolTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
     private var owner: String? = null
+    private var socketRetention: DeviceSocketRetentionId? = null
 
     @Before
     fun startExistingServer() {
-        runBlocking { testDeviceSocketServer().start() }.assertSuccess()
-        testDeviceSocketServer().state.value.status.assertSuccess()
+        socketRetention = runBlocking { testDeviceSocketGateway().retain() }.assertSuccess()
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
     }
 
     @After
     fun releaseOwner() {
         owner?.let { runBlocking { testDeviceControl().unregister(it) } }
+        socketRetention?.let { runBlocking { testDeviceSocketGateway().release(it) } }
     }
 
     @Test

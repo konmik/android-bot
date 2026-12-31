@@ -2,8 +2,10 @@ package com.zoffl.android.bot.device
 
 import android.app.Application
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.result.assertFailure
+import io.mockk.mockk
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -36,7 +38,7 @@ class HiddenTasksBoundaryTest {
 
     @Test
     fun aMissingTaskServiceCannotCreateAController() = runTest {
-        val tasks = HiddenTasks(app, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val tasks = HiddenTasks(app, mockk<HiddenShell>(relaxed = true), mockDispatchers(StandardTestDispatcher(testScheduler)))
         assertEquals("adb_failed", tasks.initialize().assertFailure().code)
         assertEquals("adb_failed", tasks.removeTasksOnDisplay(2).assertFailure().code)
     }
@@ -44,7 +46,7 @@ class HiddenTasksBoundaryTest {
     @Test
     fun aDeniedTaskServiceReturnsAFailureInsteadOfThrowing() = runTest {
         app.denied = true
-        val tasks = HiddenTasks(app, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val tasks = HiddenTasks(app, mockk<HiddenShell>(relaxed = true), mockDispatchers(StandardTestDispatcher(testScheduler)))
         assertEquals("adb_failed", tasks.initialize().assertFailure().code)
     }
 

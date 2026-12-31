@@ -32,7 +32,7 @@ import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
 import com.zoffl.android.bot.gateway.device.IncomingDeviceRequest
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.notifications.UserNotifications
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
@@ -74,7 +74,7 @@ class NotificationNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val router = KoinPlatform.getKoin().get<DeviceCommandRouter>()
+    private val router = KoinPlatform.getKoin().get<DeviceCommandHandler>()
     private val projectChats = KoinPlatform.getKoin().get<ProjectChats>()
     private val tags = mutableListOf<String>()
     private val first = Project("First bot", "first")

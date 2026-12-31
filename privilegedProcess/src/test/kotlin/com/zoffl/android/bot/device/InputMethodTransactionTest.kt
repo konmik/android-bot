@@ -11,19 +11,23 @@ import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
 import com.zoffl.android.bot.gateway.device.HiddenInputFocus
 import com.zoffl.android.bot.gateway.device.HiddenInputLease
+import com.zoffl.android.bot.gateway.device.HiddenInputMethodGateway
 import com.zoffl.android.bot.gateway.device.HiddenInputProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenOwnerDisplay
 import com.zoffl.android.bot.gateway.device.HiddenShell
+import com.zoffl.android.bot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.service.device.HiddenTextInputController
+import com.zoffl.android.bot.handler.device.HiddenTextInputHandler
 import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.AfterClass
@@ -123,7 +127,7 @@ class InputMethodTransactionTest {
             putString("previous", "original/.Keyboard")
             putString("enabled", "original/.Keyboard")
         }
-        input.recoverInput("com.example").assertSuccess()
+        input.recoverInputMethod("com.example").assertSuccess()
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
         assertTrue(app.entered.isEmpty())
@@ -184,7 +188,7 @@ class InputMethodTransactionTest {
         assertEquals(1, app.editorActions)
         assertEquals(selected, app.current)
 
-        input.recoverInput("com.example").assertSuccess()
+        input.recoverInputMethod("com.example").assertSuccess()
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
         assertNull(app.recovery)
@@ -205,14 +209,32 @@ class InputMethodTransactionTest {
     }
 
     @Test
-    fun failedRestorationCanBeRecoveredByTheNextInputRecovery() = withInput { input ->
+    fun failedRestorationStillDisablesBotKeyboardAndCanBeRecovered() = withInput { input ->
         app.restoreError = true
         assertEquals("keyboard_restore_failed", type(input).assertFailure().code)
+        assertEquals(setOf("original/.Keyboard"), app.enabled)
         app.restoreError = false
-        input.recoverInput("com.example").assertSuccess()
+        input.recoverInputMethod("com.example").assertSuccess()
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
         assertNull(app.recovery)
+    }
+
+    @Test
+    fun cleanupExceptionDoesNotOverwritePrimaryFailureOrCancellation() = withInput { input ->
+        app.editError = "action_failed"
+        app.restoreException = IllegalStateException("cleanup boom")
+        assertEquals("action_failed", type(input).assertFailure().code)
+
+        app.editError = null
+        app.cancelAfterPrepare = true
+        var cancelled = false
+        try {
+            type(input)
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
     }
 
     @Test
@@ -221,7 +243,7 @@ class InputMethodTransactionTest {
         app.restoreError = true
         assertEquals("action_failed", type(input).assertFailure().code)
         app.restoreError = false
-        input.recoverInput("com.example").assertSuccess()
+        input.recoverInputMethod("com.example").assertSuccess()
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
         assertTrue(app.entered.isEmpty())
@@ -293,36 +315,38 @@ class InputMethodTransactionTest {
         assertNull(app.recovery)
     }
 
-    private suspend fun type(input: HiddenTextInputController, strictVirtual: Boolean = false) =
+    private suspend fun type(input: HiddenTextInputHandler, strictVirtual: Boolean = false) =
         input.typeText(
             "owner", null, strictVirtual, null,
             HiddenInputLease("owner", "lease", SystemClock.uptimeMillis() + 10000),
             "A message", "com.example",
         )
 
-    private suspend fun editorAction(input: HiddenTextInputController, strictVirtual: Boolean = false) =
+    private suspend fun editorAction(input: HiddenTextInputHandler, strictVirtual: Boolean = false) =
         input.performEditorAction(
             "owner", null, strictVirtual, null,
             HiddenInputLease("owner", "lease", SystemClock.uptimeMillis() + 10000),
             "com.example",
         )
 
-    private fun withInput(virtualDisplayId: Int? = null, block: suspend (HiddenTextInputController) -> Unit) = runTest {
+    private fun withInput(virtualDisplayId: Int? = null, block: suspend (HiddenTextInputHandler) -> Unit) = runTest {
         val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
         val displayId = virtualDisplayId ?: 0
         app.editorDisplay = displayId
-        val tasks = HiddenTasks(app, dispatchers).also { it.initialize().assertSuccess() }
-        val displays = mockk<HiddenDisplaySession> {
-            coEvery { resolveDisplayForInput(any(), any(), any(), any(), any()) } returns
-                Result.Success(HiddenOwnerDisplay(displayId, virtualDisplayId != null, HiddenDisplayGeometry(displayId, 0, 640, 480)))
-            coEvery { verifyDisplayOwnership(any(), any(), any()) } returns Result.Success(Unit)
-        }
         val shell = mockk<HiddenShell> {
             coEvery { run(*anyVararg()) } answers { app.command(firstArg()) }
         }
+        val tasks = HiddenTasks(app, shell, dispatchers).also { it.initialize().assertSuccess() }
+        val displays = mockk<HiddenDisplaySession> {
+            every { takeovers } returns MutableSharedFlow<HiddenTakeoverEvent>()
+            coEvery { resolveDisplayForInput(any(), any(), any(), any()) } returns
+                Result.Success(HiddenOwnerDisplay(displayId, virtualDisplayId != null, HiddenDisplayGeometry(displayId, 0, 640, 480)))
+            coEvery { verifyDisplayOwnership(any(), any(), any()) } returns Result.Success(Unit)
+        }
+        val inputMethod = HiddenInputMethodGateway(shell)
         val provider = HiddenInputProviderGateway(dispatchers)
         val focus = HiddenInputFocus(app, dispatchers)
-        block(HiddenTextInputController(tasks, displays, shell, provider, focus, dispatchers))
+        block(HiddenTextInputHandler(tasks, displays, inputMethod, provider, focus))
     }
 
     class NativeApplication : Application() {
@@ -338,6 +362,7 @@ class InputMethodTransactionTest {
         var keyboardChosenDuringEdit: String? = null
         var switchError = false
         var restoreError = false
+        var restoreException: RuntimeException? = null
         val entered = mutableListOf<String>()
         var editorActions = 0
         val commandFailures = mutableMapOf<List<String>, DeviceError>()
@@ -379,7 +404,10 @@ class InputMethodTransactionTest {
                     val keyboard = arguments[2]
                     when (arguments[1]) {
                         "enable" -> enabled.add(keyboard)
-                        "disable" -> enabled.remove(keyboard)
+                        "disable" -> {
+                            restoreException?.let { throw it }
+                            enabled.remove(keyboard)
+                        }
                         "set" -> {
                             if (switchError && keyboard != "original/.Keyboard") {
                                 return Result.Failure(DeviceError("keyboard_switch_failed", "Keyboard switch failed"))

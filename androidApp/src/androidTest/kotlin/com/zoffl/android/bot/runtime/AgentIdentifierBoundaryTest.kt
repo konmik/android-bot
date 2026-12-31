@@ -18,7 +18,7 @@ import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
-import com.zoffl.android.bot.testDeviceSocketServer
+import com.zoffl.android.bot.testDeviceSocketGateway
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -58,7 +58,7 @@ class AgentIdentifierBoundaryTest {
                 .filterIsInstance<MainActivity>().forEach(initialActivities::add)
         }
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        testDeviceSocketServer().state.value.status.assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         val project = projects.create(title, folder).assertSuccess()
         var owner: String? = null
 
@@ -128,6 +128,7 @@ class AgentIdentifierBoundaryTest {
             assertEquals(MainActivity::class.java.name, delivered.get().component?.className)
             assertEquals(project.folder, dependencies.get<UserNotifications>().notificationProjectFolder(delivered.get()))
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             owner?.let { device.unregister(it) }
             instrumentation.waitForIdleSync()
             instrumentation.runOnMainSync {

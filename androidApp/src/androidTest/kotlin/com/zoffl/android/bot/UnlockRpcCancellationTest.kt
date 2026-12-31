@@ -47,9 +47,9 @@ class UnlockRpcCancellationTest {
         }
         HiddenServerCoverage.create(app).use { coverage ->
             val owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
+            val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
             try {
                 setup.disconnect().assertSuccess()
-                testDeviceSocketServer().state.value.status.assertSuccess()
                 connectTestAdb(port, automation).assertSuccess()
                 coverage?.connected(connection.state.value.generation)
                 testHiddenApps().displayGeometry(owner, DisplayPolicy.PhysicalAllowed).assertSuccess()
@@ -90,6 +90,7 @@ class UnlockRpcCancellationTest {
                 failures.add(0, failure)
             } finally {
                 withContext(NonCancellable) {
+                    cleanup { testDeviceSocketGateway().release(socketRetention) }
                     cleanup { setup.disconnect().assertSuccess() }
                     cleanup { testDeviceControl().unregister(owner) }
                     cleanup { setup.start() }

@@ -5,11 +5,12 @@ import android.app.Service
 import android.content.Intent
 import com.zoffl.android.bot.fixtures.releaseAtomicFileMocks
 import com.zoffl.android.bot.fixtures.replaceAtomicFileWrites
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.runtime.CommandOutput
 import com.zoffl.android.bot.gateway.schedule.TaskRun
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.stateful.device.AdbSetupState
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
@@ -17,9 +18,11 @@ import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.stateful.schedule.TaskReference
 import com.zoffl.android.bot.util.Result
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import java.io.File
 import java.time.Instant
@@ -28,6 +31,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -75,9 +79,12 @@ class ScheduleFailureBoundaryTest {
             coEvery { awaitConnection() } returns Result.Success(Unit)
         },
         virtualScreenSettings: VirtualScreenSettings = mockk { coEvery { ensureLoaded() } returns Result.Success(Unit) },
-        socketServer: DeviceSocketServer = mockk { coEvery { start() } returns Result.Success(Unit) },
+        socketGateway: DeviceSocketGateway = mockk {
+            coEvery { retain() } returns Result.Success(DeviceSocketRetentionId("test-socket"))
+            coEvery { release(any()) } just Runs
+        },
         action: suspend (ScheduleTestFixture, ScheduleTasks, ScheduleService) -> Unit,
-    ) = withScheduleService(temporary.newFolder(), setup, virtualScreenSettings, socketServer, action)
+    ) = withScheduleService(temporary.newFolder(), setup, virtualScreenSettings, socketGateway, action)
 
     @Test
     fun compactReferencesSurviveReloadAndPreserveStoredIdentities() = runTest {
@@ -318,13 +325,15 @@ class ScheduleFailureBoundaryTest {
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
             coEvery { ensureLoaded() } answers { events.add("virtual-screen"); Result.Success(Unit) }
         }
-        val socketServer = mockk<DeviceSocketServer> {
-            coEvery { start() } answers {
+        val retention = DeviceSocketRetentionId("pi-socket")
+        val socketGateway = mockk<DeviceSocketGateway> {
+            coEvery { retain() } answers {
                 events.add("socket")
-                Result.Success(Unit)
+                Result.Success(retention)
             }
+            coEvery { release(any()) } just Runs
         }
-        withService(setup = setup, virtualScreenSettings = virtualScreenSettings, socketServer = socketServer) { fixture, schedules, service ->
+        withService(setup = setup, virtualScreenSettings = virtualScreenSettings, socketGateway = socketGateway) { fixture, schedules, service ->
             fixture.runPrompt = {
                 events.add("pi")
                 Result.Success("Alarms updated")
@@ -337,15 +346,17 @@ class ScheduleFailureBoundaryTest {
             assertEquals(listOf("adb", "virtual-screen", "socket", "pi"), events)
             assertEquals("completed", fixture.task(schedules).lastRun?.status)
             assertEquals("Alarms updated", fixture.task(schedules).lastRun?.output)
+            coVerify(exactly = 1) { socketGateway.release(retention) }
         }
     }
 
     @Test
     fun scheduledPiAndShellFailBeforeRunningWhenDeviceSocketCannotStart() = runTest {
-        val socketServer = mockk<DeviceSocketServer> {
-            coEvery { start() } returns Result.Failure("Could not start the device control socket.")
+        val socketGateway = mockk<DeviceSocketGateway> {
+            coEvery { retain() } returns Result.Failure("Could not start the device control socket.")
+            coEvery { release(any()) } just Runs
         }
-        withService(socketServer = socketServer) { fixture, schedules, service ->
+        withService(socketGateway = socketGateway) { fixture, schedules, service ->
             fixture.add(schedules).assertSuccess()
             val piTask = fixture.task(schedules)
             fixture.now = Instant.parse(checkNotNull(piTask.nextRunAt))
@@ -354,8 +365,9 @@ class ScheduleFailureBoundaryTest {
             assertEquals(0, fixture.executions)
             assertEquals("failed", fixture.task(schedules).lastRun?.status)
             assertEquals("Could not start the device control socket.", fixture.task(schedules).lastRun?.error)
+            coVerify(exactly = 0) { socketGateway.release(any()) }
         }
-        withService(socketServer = socketServer) { fixture, schedules, service ->
+        withService(socketGateway = socketGateway) { fixture, schedules, service ->
             fixture.addShell(schedules).assertSuccess()
             val shellTask = fixture.task(schedules)
             fixture.now = Instant.parse(checkNotNull(shellTask.nextRunAt))
@@ -364,6 +376,7 @@ class ScheduleFailureBoundaryTest {
             coVerify(exactly = 0) { fixture.launcher.runShell(any(), any(), any(), any(), any()) }
             assertEquals("failed", fixture.task(schedules).lastRun?.status)
             assertEquals("Could not start the device control socket.", fixture.task(schedules).lastRun?.error)
+            coVerify(exactly = 0) { socketGateway.release(any()) }
         }
     }
 
@@ -379,13 +392,15 @@ class ScheduleFailureBoundaryTest {
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
             coEvery { ensureLoaded() } answers { events.add("virtual-screen"); Result.Success(Unit) }
         }
-        val socketServer = mockk<DeviceSocketServer> {
-            coEvery { start() } answers {
+        val retention = DeviceSocketRetentionId("shell-socket")
+        val socketGateway = mockk<DeviceSocketGateway> {
+            coEvery { retain() } answers {
                 events.add("socket")
-                Result.Success(Unit)
+                Result.Success(retention)
             }
+            coEvery { release(any()) } just Runs
         }
-        withService(setup = setup, virtualScreenSettings = virtualScreenSettings, socketServer = socketServer) { fixture, schedules, service ->
+        withService(setup = setup, virtualScreenSettings = virtualScreenSettings, socketGateway = socketGateway) { fixture, schedules, service ->
             coEvery { fixture.launcher.runShell(any(), any(), any(), any(), any()) } coAnswers {
                 events.add("shell")
                 Result.Success(CommandOutput(0, "ok", ""))
@@ -398,6 +413,51 @@ class ScheduleFailureBoundaryTest {
             assertEquals(listOf("adb", "virtual-screen", "socket", "shell"), events)
             assertEquals("completed", fixture.task(schedules).lastRun?.status)
             assertEquals("ok", fixture.task(schedules).lastRun?.output)
+            coVerify(exactly = 1) { socketGateway.release(retention) }
+        }
+    }
+
+    @Test
+    fun innerTimeoutCancellationIsNotReportedAsTaskTimeout() = runTest {
+        withService { fixture, schedules, service ->
+            fixture.runPrompt = {
+                withTimeout(100) { awaitCancellation() }
+            }
+            fixture.add(schedules).assertSuccess()
+            val task = fixture.task(schedules)
+            fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+            service.onStartCommand(dueScheduleIntent(task), 0, 1)
+            runCurrent()
+            advanceTimeBy(100)
+            runCurrent()
+            assertEquals("interrupted", fixture.task(schedules).lastRun?.status)
+            assertEquals("The task was stopped.", fixture.task(schedules).lastRun?.error)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun cancellingARunningTaskStopsItsExecutionViaWatcher() = runTest {
+        withService { fixture, schedules, service ->
+            var promptCancelled = false
+            fixture.runPrompt = {
+                try {
+                    awaitCancellation()
+                } finally {
+                    promptCancelled = true
+                }
+            }
+            fixture.add(schedules).assertSuccess()
+            val task = fixture.task(schedules)
+            fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+            service.onStartCommand(dueScheduleIntent(task), 0, 1)
+            runCurrent()
+            assertEquals("running", fixture.task(schedules).lastRun?.status)
+            schedules.cancel(task.id).assertSuccess()
+            runCurrent()
+            assertTrue(promptCancelled)
+            assertEquals("cancelled", fixture.task(schedules).lastRun?.status)
+            assertTrue(shadowOf(service).isStoppedBySelf)
         }
     }
 }

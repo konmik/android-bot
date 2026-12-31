@@ -5,6 +5,7 @@ import com.zoffl.android.bot.gateway.device.AdbTransport
 import com.zoffl.android.bot.gateway.device.AdbTransportStatus
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceResult
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
@@ -13,7 +14,7 @@ import com.zoffl.android.bot.gateway.device.InstalledApp
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.device.DeviceOwnerContext
 import com.zoffl.android.bot.util.Result
@@ -74,7 +75,8 @@ class AppsLookupRoutingTest {
     fun routerAuthenticatesLookupAndLeavesDeviceControlUntouched() = runTest {
         val device = mockk<AndroidDeviceControl>()
         val apps = mockk<HiddenApps>()
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, apps, mockk(relaxed = true))
+        val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+        val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), device, apps, mockk(relaxed = true), socketGateway, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val request = IncomingDeviceRequest("lookup", "owner", 10_000, IncomingDeviceOperation.Apps("Waterfox", null))
         val result = emptyList<InstalledApp>()
         every { device.ownerContext("owner") } returns Result.Success(DeviceOwnerContext(DisplayPolicy.VirtualOnly))

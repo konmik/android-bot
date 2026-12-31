@@ -7,7 +7,6 @@ import com.zoffl.android.bot.gateway.device.HiddenDisplayDescription
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
 import com.zoffl.android.bot.gateway.device.HiddenDisplayLaunch
 import com.zoffl.android.bot.gateway.device.HiddenOwnerDisplay
-import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.HiddenVirtualDisplayGateway
@@ -57,7 +56,6 @@ data class HiddenDisplaySessionState(
 class HiddenDisplaySession(
     private val tasks: HiddenTasks,
     private val displayGateway: HiddenVirtualDisplayGateway,
-    private val shell: HiddenShell,
     private val dispatchers: AppDispatchers,
 ) {
     private data class CaptureSnapshot(val displayId: Int, val isVirtual: Boolean, val generation: Long)
@@ -66,32 +64,28 @@ class HiddenDisplaySession(
     private val sessionLock = Mutex()
     private val mutableState = MutableStateFlow(HiddenDisplaySessionState())
     val state: StateFlow<HiddenDisplaySessionState> = mutableState.asStateFlow()
-    private val mutableTakeovers = MutableSharedFlow<HiddenTakeoverEvent>(32, 0, BufferOverflow.DROP_OLDEST)
+    private val mutableTakeovers = MutableSharedFlow<HiddenTakeoverEvent>(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     val takeovers: Flow<HiddenTakeoverEvent> = mutableTakeovers.asSharedFlow()
 
     private var idleJob: Job? = null
 
     suspend fun setAlwaysOn(enabled: Boolean) = withContext(dispatchers.io) {
-        sessionLock.withLock { applyAlwaysOnLocked(enabled) }
-    }
-
-    private fun applyAlwaysOnLocked(enabled: Boolean) {
-        val current = state.value
-        if (current.closed) return
-        mutableState.update { it.copy(alwaysOn = enabled) }
-        updateIdleScheduleForAlwaysOnLocked(current, enabled)
+        sessionLock.withLock {
+            val current = state.value
+            if (current.closed) return@withLock
+            mutableState.update { it.copy(alwaysOn = enabled) }
+            updateIdleScheduleForAlwaysOnLocked(current, enabled)
+        }
     }
 
     private fun updateIdleScheduleForAlwaysOnLocked(current: HiddenDisplaySessionState, enabled: Boolean) {
         if (enabled) cancelIdleJobLocked()
-        else if (shouldScheduleIdleDestroyLocked(current)) scheduleIdleDestroyLocked()
+        else if (current.displayId != null && current.owner == null && idleJob == null) scheduleIdleDestroyLocked()
     }
-
-    private fun shouldScheduleIdleDestroyLocked(current: HiddenDisplaySessionState): Boolean =
-        isIdleVirtualDisplay(current) and (idleJob == null)
-
-    private fun isIdleVirtualDisplay(current: HiddenDisplaySessionState): Boolean =
-        (current.displayId != null) and (current.owner == null)
 
     suspend fun launchOnVirtualDisplay(requestedOwner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> = withContext(dispatchers.io) {
         sessionLock.withLock {
@@ -99,19 +93,19 @@ class HiddenDisplaySession(
             if (current.closed) return@withLock Result.Failure(DeviceError("hidden_launch_failed", "Hidden display session is closed."))
             current.displayId?.let { displayId ->
                 val running = tasks.listRunningTasks().getOrElse { return@withLock Result.Failure(it) }
-                if (hasTrackedTaskMovedLocked(displayId, running)) handleTakeoverLocked()
+                if (hasTrackedTaskMovedLocked(displayId, running)) emitTakeoverAndDestroyDisplayLocked()
             }
             launchLocked(requestedOwner, spec)
         }
     }
 
-    suspend fun pollDisplayTasks() = withContext(dispatchers.io) {
+    suspend fun reconcileDisplayTasks() = withContext(dispatchers.io) {
         sessionLock.withLock {
             val current = state.value
             if (current.closed) return@withLock
             val displayId = current.displayId ?: return@withLock
-            val running = tasks.listRunningTasks().getOrElse { handleTakeoverLocked(); return@withLock }
-            if (hasTrackedTaskMovedLocked(displayId, running)) handleTakeoverLocked()
+            val running = tasks.listRunningTasks().getOrElse { emitTakeoverAndDestroyDisplayLocked(); return@withLock }
+            if (hasTrackedTaskMovedLocked(displayId, running)) emitTakeoverAndDestroyDisplayLocked()
             else recordTaskIdsLocked(running.filter { it.displayId == displayId })
         }
     }
@@ -130,27 +124,19 @@ class HiddenDisplaySession(
         }
     }
 
-    suspend fun destroyVirtualDisplay() = withContext(dispatchers.io) {
-        sessionLock.withLock { if (!state.value.closed) destroyVirtualDisplayLocked() }
-    }
-
     suspend fun describeDisplay(requestedOwner: String, expectedGeneration: Long?, virtualOnly: Boolean): Result<HiddenDisplayDescription, DeviceError> =
         withContext(dispatchers.io) {
-            sessionLock.withLock { describeDisplayLocked(requestedOwner, expectedGeneration, virtualOnly) }
+            sessionLock.withLock {
+                if (state.value.closed) return@withLock closedTargetError()
+                val owned = resolveOwnedDisplayLocked(requestedOwner, expectedGeneration, virtualOnly).getOrElse { return@withLock Result.Failure(it) }
+                readDescriptionForDisplay(owned)
+            }
         }
-
-    private suspend fun describeDisplayLocked(requestedOwner: String, expectedGeneration: Long?, virtualOnly: Boolean): Result<HiddenDisplayDescription, DeviceError> {
-        if (state.value.closed) return closedTargetError()
-        val owned = resolveOwnedDisplayLocked(requestedOwner, expectedGeneration, virtualOnly).getOrElse { return Result.Failure(it) }
-        return readDescriptionForDisplay(owned)
-    }
 
     private suspend fun readDescriptionForDisplay(owned: Int?): Result<HiddenDisplayDescription, DeviceError> {
         val geometry = displayGateway.readGeometry(owned ?: 0).getOrElse { return Result.Failure(it) }
-        return Result.Success(HiddenDisplayDescription(geometry, taskIdForOwnedDisplay(owned)))
+        return Result.Success(HiddenDisplayDescription(geometry, if (owned != null) state.value.taskId else null))
     }
-
-    private fun taskIdForOwnedDisplay(owned: Int?): Int? = if (owned != null) state.value.taskId else null
 
     suspend fun captureDisplay(requestedOwner: String, expectedGeneration: Long?, virtualOnly: Boolean): Result<HiddenCaptureResult, DeviceError> =
         withContext(dispatchers.io) {
@@ -167,12 +153,11 @@ class HiddenDisplaySession(
         expectedGeneration: Long?,
         virtualOnly: Boolean,
         expectedGeometry: HiddenDisplayGeometry? = null,
-        isTextInput: Boolean = false,
     ): Result<HiddenOwnerDisplay, DeviceError> = withContext(dispatchers.io) {
         sessionLock.withLock {
             if (state.value.closed) return@withLock closedTargetError()
             val owned = resolveOwnedDisplayLocked(requestedOwner, expectedGeneration, virtualOnly).getOrElse { return@withLock Result.Failure(it) }
-            resolveGeometryForInputLocked(owned, expectedGeometry, isTextInput)
+            resolveGeometryForInputLocked(owned, expectedGeometry)
         }
     }
 
@@ -240,7 +225,7 @@ class HiddenDisplaySession(
             val current = state.value
             if (current.closed) return@withLock closedTargetError()
             if (!isSnapshotCurrent(current, requestedOwner, snapshot)) return@withLock targetChangedError()
-            verifyDisplayTasksLocked(snapshot.displayId)
+            verifyDisplayTasksOrTakeoverLocked(snapshot.displayId)
         }
 
     private fun isSnapshotCurrent(current: HiddenDisplaySessionState, requestedOwner: String, snapshot: CaptureSnapshot): Boolean =
@@ -248,35 +233,33 @@ class HiddenDisplaySession(
 
     private fun matchesDisplayId(actual: Int?, expected: Int): Boolean = actual == expected
 
-    private suspend fun resolveGeometryForInputLocked(ownedDisplay: Int?, expectedGeometry: HiddenDisplayGeometry?, isTextInput: Boolean): Result<HiddenOwnerDisplay, DeviceError> {
+    private suspend fun resolveGeometryForInputLocked(ownedDisplay: Int?, expectedGeometry: HiddenDisplayGeometry?): Result<HiddenOwnerDisplay, DeviceError> {
         val displayId = ownedDisplay ?: 0
-        val geometry = readInputDisplayGeometryLocked(displayId, ownedDisplay, isTextInput).getOrElse { return Result.Failure(it) }
+        val geometry = finishInputDisplayGeometryLocked(displayGateway.readGeometry(displayId), ownedDisplay)
+            .getOrElse { return Result.Failure(it) }
         return validateExpectedGeometry(displayId, ownedDisplay, geometry, expectedGeometry)
     }
 
-    private suspend fun readInputDisplayGeometryLocked(displayId: Int, ownedDisplay: Int?, isTextInput: Boolean): Result<HiddenDisplayGeometry, DeviceError> =
-        finishInputDisplayGeometryLocked(displayGateway.readGeometry(displayId), ownedDisplay, isTextInput)
+    private suspend fun finishInputDisplayGeometryLocked(read: Result<HiddenDisplayGeometry, DeviceError>, ownedDisplay: Int?): Result<HiddenDisplayGeometry, DeviceError> =
+        if (read is Result.Failure) handleInputGeometryFailureLocked(ownedDisplay, read.error) else read
 
-    private suspend fun finishInputDisplayGeometryLocked(read: Result<HiddenDisplayGeometry, DeviceError>, ownedDisplay: Int?, isTextInput: Boolean): Result<HiddenDisplayGeometry, DeviceError> =
-        if (read is Result.Failure) handleInputGeometryFailureLocked(ownedDisplay, isTextInput, read.error) else read
+    private suspend fun handleInputGeometryFailureLocked(ownedDisplay: Int?, error: DeviceError): Result<HiddenDisplayGeometry, DeviceError> =
+        if (ownedDisplay != null) verifyDisplayTasksIfUnavailableLocked(ownedDisplay, error) else Result.Failure(error)
 
-    private suspend fun handleInputGeometryFailureLocked(ownedDisplay: Int?, isTextInput: Boolean, error: DeviceError): Result<HiddenDisplayGeometry, DeviceError> =
-        if (ownedDisplay == null) Result.Failure(error) else verifyTasksOnGeometryFailureLocked(ownedDisplay, isTextInput, error)
-
-    private suspend fun verifyTasksOnGeometryFailureLocked(ownedDisplay: Int, isTextInput: Boolean, error: DeviceError): Result<HiddenDisplayGeometry, DeviceError> =
-        if (!(isTextInput and (error.code == "display_unavailable"))) Result.Failure(error) else verifyDisplayTasksForGeometryErrorLocked(ownedDisplay, error)
+    private suspend fun verifyDisplayTasksIfUnavailableLocked(ownedDisplay: Int, error: DeviceError): Result<HiddenDisplayGeometry, DeviceError> =
+        if (error.code == "display_unavailable") verifyDisplayTasksForGeometryErrorLocked(ownedDisplay, error) else Result.Failure(error)
 
     private suspend fun verifyDisplayTasksForGeometryErrorLocked(ownedDisplay: Int, error: DeviceError): Result<HiddenDisplayGeometry, DeviceError> {
-        verifyDisplayTasksLocked(ownedDisplay).handleFailure { return Result.Failure(it) }
+        verifyDisplayTasksOrTakeoverLocked(ownedDisplay).handleFailure { return Result.Failure(it) }
         return Result.Failure(error)
     }
 
     private fun validateExpectedGeometry(displayId: Int, ownedDisplay: Int?, geometry: HiddenDisplayGeometry, expectedGeometry: HiddenDisplayGeometry?): Result<HiddenOwnerDisplay, DeviceError> =
-        if (isStaleGeometry(expectedGeometry, geometry)) Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
-        else Result.Success(HiddenOwnerDisplay(displayId, ownedDisplay != null, geometry))
-
-    private fun isStaleGeometry(expected: HiddenDisplayGeometry?, actual: HiddenDisplayGeometry): Boolean =
-        expected != null && !matchesHiddenGeometry(expected, actual)
+        if (expectedGeometry != null && !matchesHiddenGeometry(expectedGeometry, geometry)) {
+            Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
+        } else {
+            Result.Success(HiddenOwnerDisplay(displayId, ownedDisplay != null, geometry))
+        }
 
     private suspend fun launchLocked(requestedOwner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> {
         val resolved = tasks.resolveActivity(spec).getOrElse { return Result.Failure(it) }
@@ -337,7 +320,7 @@ class HiddenDisplaySession(
 
     private suspend fun startFreshActivityLocked(displayId: Int, resolved: ResolvedLaunchActivity, createSeparateTask: Boolean, targetAffinity: String): Result<HiddenDisplayLaunch, DeviceError> {
         val uri = if (createSeparateTask) resolved.separateTaskLaunchUri else resolved.launchUri
-        shell.run("am", "start", "-W", "--display", displayId.toString(), uri).map {}
+        tasks.startActivityUri(displayId, uri)
             .handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
         return awaitAndSelectTaskLocked(displayId, "Android did not start the app on the hidden display.") { onDisplay, affinities ->
             onDisplay.firstOrNull { affinities[it.taskId] == targetAffinity }
@@ -367,22 +350,15 @@ class HiddenDisplaySession(
 
     private suspend fun resolveOwnedDisplayLocked(requestedOwner: String, expectedGeneration: Long?, virtualOnly: Boolean): Result<Int?, DeviceError> {
         val current = state.value
-        val owned = ownedDisplayId(current, requestedOwner)
+        val owned = if (current.owner == requestedOwner) current.displayId else null
         validateTargetGenerationLocked(current, owned, expectedGeneration).handleFailure { return Result.Failure(it) }
         validateVirtualOnlyLocked(owned, virtualOnly).handleFailure { return Result.Failure(it) }
-        return verifyOwnedDisplayLocked(owned)
+        return if (owned == null) Result.Success(null) else verifyDisplayTasksOrTakeoverLocked(owned).map { owned }
     }
 
-    private fun ownedDisplayId(current: HiddenDisplaySessionState, requestedOwner: String): Int? =
-        if (current.owner == requestedOwner) current.displayId else null
-
-    private fun validateTargetGenerationLocked(current: HiddenDisplaySessionState, owned: Int?, expectedGeneration: Long?): Result<Unit, DeviceError> {
-        if (expectedGeneration == null) return Result.Success(Unit)
-        return if (matchesTargetGeneration(current, owned, expectedGeneration)) Result.Success(Unit) else targetChangedError()
-    }
-
-    private fun matchesTargetGeneration(current: HiddenDisplaySessionState, owned: Int?, expectedGeneration: Long): Boolean =
-        (owned != null) and (current.generation == expectedGeneration)
+    private fun validateTargetGenerationLocked(current: HiddenDisplaySessionState, owned: Int?, expectedGeneration: Long?): Result<Unit, DeviceError> =
+        if (expectedGeneration != null && (owned == null || current.generation != expectedGeneration)) targetChangedError()
+        else Result.Success(Unit)
 
     private fun validateVirtualOnlyLocked(owned: Int?, virtualOnly: Boolean): Result<Unit, DeviceError> {
         if (!virtualOnly) return Result.Success(Unit)
@@ -392,15 +368,10 @@ class HiddenDisplaySession(
 
     private fun isVirtualDisplayId(owned: Int?): Boolean = owned != null && owned > 0
 
-    private suspend fun verifyOwnedDisplayLocked(owned: Int?): Result<Int?, DeviceError> {
-        if (owned == null) return Result.Success(null)
-        return verifyDisplayTasksLocked(owned).map { owned }
-    }
-
-    private suspend fun verifyDisplayTasksLocked(displayId: Int): Result<Unit, DeviceError> {
+    private suspend fun verifyDisplayTasksOrTakeoverLocked(displayId: Int): Result<Unit, DeviceError> {
         val current = tasks.listRunningTasks().getOrElse { return Result.Failure(it) }
         if (hasTrackedTaskMovedLocked(displayId, current)) {
-            handleTakeoverLocked()
+            emitTakeoverAndDestroyDisplayLocked()
             return Result.Failure(DeviceError("user_takeover", "user_takeover"))
         }
         return if (current.any { it.displayId == displayId }) Result.Success(Unit)
@@ -418,7 +389,7 @@ class HiddenDisplaySession(
         return current.any { (it.taskId in tracked) and (it.displayId != displayId) }
     }
 
-    private suspend fun handleTakeoverLocked() {
+    private suspend fun emitTakeoverAndDestroyDisplayLocked() {
         val current = state.value
         current.owner?.let { mutableTakeovers.tryEmit(HiddenTakeoverEvent(it, current.generation)) }
         destroyVirtualDisplayLocked()

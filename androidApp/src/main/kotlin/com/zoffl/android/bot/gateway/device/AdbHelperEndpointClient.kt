@@ -5,10 +5,13 @@ import android.util.AtomicFile
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import com.zoffl.android.bot.util.captureResult
+import com.zoffl.android.bot.util.closeQuietly
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.writeAtomically
+import io.github.muntashirakon.adb.AdbStream
 import java.io.BufferedReader
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -17,9 +20,18 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AdbHelperEndpointClient(
     private val context: Context,
@@ -29,23 +41,64 @@ class AdbHelperEndpointClient(
         connecting: AdbConnectionAttempt,
         manager: AdbConnectionManager,
     ): Result<AdbSession, String> {
-        val listener = runInterruptible(ioDispatcher) { ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).also(connecting::own) }
-        listener.soTimeout = 15_000
-        val secret = generateHelperSecret()
-        val command = buildHelperLaunchCommand(listener.localPort, secret)
-        val bootstrap = runInterruptible(ioDispatcher) { manager.openStream(command).also(connecting::own) }
-        val socket = runInterruptible(ioDispatcher) { listener.accept().also(connecting::own) }
-        socket.soTimeout = 10_000
-        val reader = authenticateAndAwaitReady(socket, secret).getOrElse { return Result.Failure(it) }
-        runInterruptible {
-            bootstrap.openOutputStream().write(10)
-            readBootstrapCompletion({ bootstrap.isClosed }) { bootstrap.openInputStream().read() }
-        }.getOrElse { return Result.Failure(it) }
-        runInterruptible(ioDispatcher) {
-            bootstrap.close()
-            listener.close()
+        var listener: ServerSocket? = null
+        val bootstrap = AtomicReference<AdbStream?>(null)
+        var socket: Socket? = null
+        var session: AdbSession? = null
+        return try {
+            val server = runInterruptible(ioDispatcher) { ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).also(connecting::own) }
+                .also { it.soTimeout = 15_000; listener = it }
+            val secret = generateHelperSecret()
+            val command = buildHelperLaunchCommand(server.localPort, secret)
+            coroutineScope {
+                val streamJob = launch(ioDispatcher) {
+                    runInterruptible { manager.openStream(command).also(connecting::own) }.also(bootstrap::set)
+                }
+                val accepted = acceptHelperSocket(connecting, server).also { socket = it }
+                val reader = authenticateAndAwaitReady(accepted, secret).getOrElse {
+                    streamJob.cancel()
+                    return@coroutineScope Result.Failure(it)
+                }
+                finishBootstrapStream(streamJob, bootstrap).getOrElse { return@coroutineScope Result.Failure(it) }
+                session = AdbSession(accepted, reader)
+                Result.Success(session)
+            }
+        } finally {
+            releaseBootstrapResources(connecting, bootstrap.get(), listener, socket, session)
         }
-        return Result.Success(AdbSession(socket, reader))
+    }
+
+    private suspend fun finishBootstrapStream(
+        streamJob: Job,
+        bootstrap: AtomicReference<AdbStream?>,
+    ): Result<Unit, String> {
+        val opened = withTimeoutOrNull(1_500.milliseconds) { streamJob.join(); bootstrap.get() }
+        if (opened == null) {
+            streamJob.cancel()
+            return Result.Success(Unit)
+        }
+        return signalBootstrapReadyAndDrain(opened)
+    }
+
+    private suspend fun acceptHelperSocket(
+        connecting: AdbConnectionAttempt,
+        listener: ServerSocket,
+    ): Socket = withCancellationAbort(listener::closeQuietly) {
+        runInterruptible(ioDispatcher) { listener.accept().also(connecting::own) }.also {
+            it.soTimeout = 10_000
+        }
+    }
+
+    private fun releaseBootstrapResources(
+        connecting: AdbConnectionAttempt,
+        bootstrap: AdbStream?,
+        listener: ServerSocket?,
+        socket: Socket?,
+        session: AdbSession?,
+    ) {
+        releaseAndClose(connecting, bootstrap)
+        releaseAndClose(connecting, listener)
+        if (session == null) releaseAndClose(connecting, socket)
     }
 
     private fun generateHelperSecret(): String =
@@ -53,42 +106,47 @@ class AdbHelperEndpointClient(
 
     private fun buildHelperLaunchCommand(localPort: Int, secret: String): String {
         val source = "'" + context.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
-        return "shell:CLASSPATH=$source nohup setsid app_process /system/bin com.zoffl.android.bot.service.device.HiddenAppServer ${context.packageName} --callback $localPort $secret </dev/null >/dev/null 2>&1 & read -r ready"
+        return "shell:CLASSPATH=$source nohup setsid app_process /system/bin com.zoffl.android.bot.handler.device.HiddenAppServer ${context.packageName} --callback $localPort $secret </dev/null >/dev/null 2>&1 & read -r -t 15 ready"
     }
 
-    private suspend fun authenticateAndAwaitReady(socket: Socket, secret: String): Result<BufferedReader, String> {
-        authenticateHelper(socket, secret, ioDispatcher).getOrElse { return Result.Failure(it) }
-        val reader = runInterruptible(ioDispatcher) { socket.getInputStream().bufferedReader(Charsets.UTF_8) }
-        val event = readHelperReadyEvent(reader, ioDispatcher).getOrElse { return Result.Failure(it) }
-        saveHelperEndpoint(event)
-        socket.soTimeout = 0
-        return Result.Success(reader)
-    }
+    private suspend fun authenticateAndAwaitReady(socket: Socket, secret: String): Result<BufferedReader, String> =
+        withCancellationAbort(socket::closeQuietly) {
+            authenticateHelper(socket, secret, ioDispatcher).getOrElse { return@withCancellationAbort Result.Failure(it) }
+            val reader = runInterruptible(ioDispatcher) { socket.getInputStream().bufferedReader(Charsets.UTF_8) }
+            val event = readHelperReadyEvent(reader, ioDispatcher).getOrElse { return@withCancellationAbort Result.Failure(it) }
+            saveHelperEndpoint(event)
+            socket.soTimeout = 0
+            Result.Success(reader)
+        }
 
-    private fun readBootstrapCompletion(isClosed: () -> Boolean, drain: () -> Unit): Result<Unit, String> = try {
-        drain()
+    private suspend fun signalBootstrapReadyAndDrain(bootstrap: AdbStream): Result<Unit, String> =
+        withCancellationAbort(bootstrap::closeQuietly) {
+            runInterruptible(ioDispatcher) {
+                bootstrap.openOutputStream().write(10)
+                readBootstrapCompletion(bootstrap)
+            }
+        }
+
+    private fun readBootstrapCompletion(bootstrap: AdbStream): Result<Unit, String> = try {
+        bootstrap.openInputStream().read()
         Result.Success(Unit)
     } catch (error: IOException) {
-        handleBootstrapDrainError(isClosed, error)
+        handleBootstrapDrainError(bootstrap, error)
     }
 
-    private fun handleBootstrapDrainError(isClosed: () -> Boolean, error: IOException): Result<Unit, String> =
-        if (isClosed()) Result.Success(Unit) else Result.Failure(bootstrapErrorMessage(error))
+    private fun handleBootstrapDrainError(bootstrap: AdbStream, error: IOException): Result<Unit, String> =
+        if (bootstrap.isClosed) Result.Success(Unit) else Result.Failure(bootstrapErrorMessage(error))
 
     private fun bootstrapErrorMessage(error: IOException): String =
         error.message ?: "Could not complete Android debugging bootstrap."
 
     suspend fun reconnectSavedHelper(connecting: AdbConnectionAttempt, endpoint: HelperReconnectEndpoint): AdbSession? {
-        val connected = connectSavedEndpoint(endpoint, connectTimeoutMs = 2_000, readTimeoutMs = 10_000, owner = connecting)
+        val connected = connectAndHandshakeSavedEndpoint(endpoint, connectTimeoutMs = 2_000, readTimeoutMs = 10_000, owner = connecting)
         if (connected == null) {
-            clearHelperEndpointIfOpen(connecting)
+            if (!connecting.isClosed()) clearHelperEndpoint()
             return null
         }
         return adoptReconnectedHelper(connecting, connected)
-    }
-
-    private fun clearHelperEndpointIfOpen(connecting: AdbConnectionAttempt) {
-        if (!connecting.isClosed()) clearHelperEndpoint()
     }
 
     private suspend fun adoptReconnectedHelper(
@@ -98,29 +156,25 @@ class AdbHelperEndpointClient(
         val [socket, reader, event] = connected
         var adopted: AdbSession? = null
         return try {
-            adopted = verifyAndAdoptReconnectedHelper(socket, reader, event)
+            adopted = adoptOrShutdownMismatchedHelper(socket, reader, event)
             adopted
         } finally {
             releaseSocketIfNull(adopted, connecting, socket)
         }
     }
 
-    private suspend fun verifyAndAdoptReconnectedHelper(
+    private suspend fun adoptOrShutdownMismatchedHelper(
         socket: Socket,
         reader: BufferedReader,
         event: WireHelperReadyEvent,
     ): AdbSession? {
         if (isHelperSourceDirMismatch(event.sourceDir)) {
-            shutdownMismatchedHelper(socket, reader)
+            requestHelperShutdown(socket, reader)
+            clearHelperEndpoint()
             return null
         }
         socket.soTimeout = 0
         return AdbSession(socket, reader)
-    }
-
-    private suspend fun shutdownMismatchedHelper(socket: Socket, reader: BufferedReader) {
-        requestHelperShutdown(socket, reader)
-        clearHelperEndpoint()
     }
 
     private fun isHelperSourceDirMismatch(sourceDir: String?): Boolean =
@@ -131,22 +185,21 @@ class AdbHelperEndpointClient(
 
     private fun differsFromCurrentSourceDir(readySourceDir: String): Boolean {
         val expectedSourceDir = currentSourceDir()
-        return expectedSourceDir.isNotEmpty() && isDifferentString(readySourceDir, expectedSourceDir)
+        return expectedSourceDir.isNotEmpty() && readySourceDir != expectedSourceDir
     }
-
-    private fun isDifferentString(first: String, second: String): Boolean = first != second
 
     private fun releaseSocketIfNull(value: Any?, owner: AdbConnectionAttempt?, socket: Socket) {
-        if (value == null) releaseAndCloseSocket(owner, socket)
+        if (value == null) releaseAndClose(owner, socket)
     }
 
-    private fun releaseAndCloseSocket(owner: AdbConnectionAttempt?, socket: Socket) {
-        owner?.release(socket)
-        captureResult({}) { socket.close() }.handleFailure { }
+    private fun releaseAndClose(owner: AdbConnectionAttempt?, resource: Closeable?) {
+        if (resource == null) return
+        owner?.release(resource)
+        resource.closeQuietly()
     }
 
     suspend fun shutdownSavedHelper(endpoint: HelperReconnectEndpoint) {
-        val connected = connectSavedEndpoint(endpoint, connectTimeoutMs = 1_000, readTimeoutMs = 1_500, owner = null) ?: return
+        val connected = connectAndHandshakeSavedEndpoint(endpoint, connectTimeoutMs = 1_000, readTimeoutMs = 1_500, owner = null) ?: return
         try {
             requestHelperShutdown(connected.first, connected.second)
         } finally {
@@ -154,7 +207,7 @@ class AdbHelperEndpointClient(
         }
     }
 
-    private suspend fun connectSavedEndpoint(
+    private suspend fun connectAndHandshakeSavedEndpoint(
         endpoint: HelperReconnectEndpoint,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
@@ -181,6 +234,7 @@ class AdbHelperEndpointClient(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
         null
     }
 
@@ -190,16 +244,12 @@ class AdbHelperEndpointClient(
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
         owner: AdbConnectionAttempt?,
-    ): Triple<Socket, BufferedReader, WireHelperReadyEvent>? {
-        ownSocketIfPresent(owner, socket)
-        runInterruptible { socket.connect(InetSocketAddress("127.0.0.1", endpoint.port), connectTimeoutMs) }
-        socket.soTimeout = readTimeoutMs
-        if (authenticateHelper(socket, endpoint.secret, ioDispatcher) is Result.Failure) return null
-        return awaitSavedEndpointReady(socket)
-    }
-
-    private fun ownSocketIfPresent(owner: AdbConnectionAttempt?, socket: Socket) {
+    ): Triple<Socket, BufferedReader, WireHelperReadyEvent>? = withCancellationAbort(socket::closeQuietly) {
         owner?.own(socket)
+        runInterruptible(ioDispatcher) { socket.connect(InetSocketAddress("127.0.0.1", endpoint.port), connectTimeoutMs) }
+        socket.soTimeout = readTimeoutMs
+        if (authenticateHelper(socket, endpoint.secret, ioDispatcher) is Result.Failure) return@withCancellationAbort null
+        awaitSavedEndpointReady(socket)
     }
 
     private suspend fun awaitSavedEndpointReady(
@@ -212,21 +262,28 @@ class AdbHelperEndpointClient(
 
     private suspend fun requestHelperShutdown(socket: Socket, reader: BufferedReader) {
         try {
-            socket.soTimeout = 1_500
-            val frame = appJson.encodeToString(
-                WireAdbRequest.serializer(WireEmptyAdbArgs.serializer()),
-                WireAdbRequest(UUID.randomUUID().toString(), "", "shutdown", WireEmptyAdbArgs()),
-            ).toByteArray(Charsets.UTF_8)
-            runInterruptible {
-                val out = socket.getOutputStream()
-                out.write(frame)
-                out.write('\n'.code)
-                out.flush()
+            withCancellationAbort(socket::closeQuietly) {
+                sendShutdownFrame(socket)
+                readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher, socket)
             }
-            readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+        }
+    }
+
+    private suspend fun sendShutdownFrame(socket: Socket) {
+        socket.soTimeout = 1_500
+        val frame = appJson.encodeToString(
+            WireAdbRequest.serializer(WireEmptyAdbArgs.serializer()),
+            WireAdbRequest(UUID.randomUUID().toString(), "", "shutdown", WireEmptyAdbArgs()),
+        ).toByteArray(Charsets.UTF_8)
+        runInterruptible(ioDispatcher) {
+            val out = socket.getOutputStream()
+            out.write(frame)
+            out.write('\n'.code)
+            out.flush()
         }
     }
 
@@ -235,30 +292,21 @@ class AdbHelperEndpointClient(
     }.getOrElse { null }
 
     private fun currentSourceDir(): String = captureResult({}) {
-        readApplicationSourceDir()
+        context.applicationInfo?.sourceDir ?: ""
     }.getOrElse { "" }
 
-    private fun readApplicationSourceDir(): String {
-        val info = context.applicationInfo ?: return ""
-        return nonNullSourceDir(info.sourceDir)
-    }
-
-    private fun nonNullSourceDir(sourceDir: String?): String = sourceDir ?: ""
-
-    fun readHelperEndpoint(): HelperReconnectEndpoint? {
-        val file = helperEndpointFile() ?: return null
-        return captureResult({}) { decodeHelperEndpointFile(file) }.getOrElse { null }
+    suspend fun readHelperEndpoint(): HelperReconnectEndpoint? = withContext(ioDispatcher) {
+        val file = helperEndpointFile() ?: return@withContext null
+        captureResult({}) { decodeHelperEndpointFile(file) }.getOrElse { null }
     }
 
     private fun decodeHelperEndpointFile(file: File): HelperReconnectEndpoint? {
         val atomic = AtomicFile(file)
         if (!atomic.baseFile.exists()) return null
         val text = atomic.openRead().use { it.readBytes().toString(Charsets.UTF_8) }
-        return validatedHelperEndpoint(appJson.decodeFromString<HelperReconnectEndpoint>(text))
+        return appJson.decodeFromString<HelperReconnectEndpoint>(text)
+            .takeIf { isValidReconnectEndpoint(it.port, it.secret) }
     }
-
-    private fun validatedHelperEndpoint(endpoint: HelperReconnectEndpoint): HelperReconnectEndpoint? =
-        if (isValidReconnectEndpoint(endpoint.port, endpoint.secret)) endpoint else null
 
     private fun isValidReconnectEndpoint(port: Int, secret: String): Boolean =
         port in 1..65535 && secret.length == 64
@@ -270,17 +318,17 @@ class AdbHelperEndpointClient(
         return HelperReconnectEndpoint(port, secret)
     }
 
-    private fun saveHelperEndpoint(event: WireHelperReadyEvent) {
-        val endpoint = extractReconnectEndpoint(event) ?: return
-        val file = helperEndpointFile() ?: return
+    private suspend fun saveHelperEndpoint(event: WireHelperReadyEvent) = withContext(ioDispatcher) {
+        val endpoint = extractReconnectEndpoint(event) ?: return@withContext
+        val file = helperEndpointFile() ?: return@withContext
         val payload = appJson.encodeToString(endpoint).toByteArray(Charsets.UTF_8)
         AtomicFile(file).writeAtomically({ it.message ?: "Could not save helper endpoint." }) { output ->
             output.write(payload)
         }.handleFailure { }
     }
 
-    fun clearHelperEndpoint() {
-        val file = helperEndpointFile() ?: return
+    suspend fun clearHelperEndpoint() = withContext(ioDispatcher) {
+        val file = helperEndpointFile() ?: return@withContext
         captureResult({}) { AtomicFile(file).delete() }.handleFailure { }
     }
 }

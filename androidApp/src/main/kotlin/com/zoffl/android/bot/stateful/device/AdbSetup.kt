@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class AdbSetupState(
     val enabled: Boolean = false,
@@ -36,17 +37,11 @@ data class AdbSetupState(
     val started: Boolean = false,
 )
 
-private sealed interface EnableAttempt {
-    data object Enabled : EnableAttempt
-    data object Cancelled : EnableAttempt
-    data class Failed(val error: String) : EnableAttempt
-}
-
 class AndroidAdbSetup(
     private val settings: AdbSettingsStore,
     private val connection: AdbConnection,
     private val discovery: AdbDiscovery,
-    dispatchers: AppDispatchers,
+    private val dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
@@ -63,21 +58,22 @@ class AndroidAdbSetup(
         }
     }
 
-    suspend fun start(): Boolean = operations.withLock {
-        val current = mutableState.value
-        if (current.started) return@withLock current.enabled
-        val enabled = settings.isAutoConnectEnabled().getOrElse { false }
-        mutableState.updateAndGet { state ->
-            if (state.started) state else state.copy(enabled = enabled, started = true)
-        }.enabled
+    suspend fun start(): Boolean = withContext(dispatchers.io) {
+        operations.withLock {
+            val current = mutableState.value
+            if (current.started) return@withLock current.enabled
+            val enabled = settings.isAutoConnectEnabled().getOrElse { false }
+            mutableState.updateAndGet { state ->
+                if (state.started) state else state.copy(enabled = enabled, started = true)
+            }.enabled
+        }
     }
 
-    suspend fun enableAutoConnect(generation: Long? = null): Result<Unit, String> =
-        when (val attempt = enableAutoConnectLocked(generation)) {
-            EnableAttempt.Enabled -> Result.Success(Unit)
-            EnableAttempt.Cancelled -> Result.Failure("Android debugging setup was cancelled.")
-            is EnableAttempt.Failed -> Result.Failure(attempt.error)
-        }
+    @Suppress("unused")
+    suspend fun enableAutoConnect(): Result<Unit, String> = operations.withLock {
+        if (!mutableState.value.started) return@withLock Result.Failure("Device control has not started.")
+        persistAndEnableAutoConnectLocked()
+    }
 
     suspend fun connect(port: Int): Result<Unit, String> {
         val generation = beginConnectAttempt(port).getOrElse { return Result.Failure(it) }
@@ -97,16 +93,6 @@ class AndroidAdbSetup(
         saved
     }
 
-    private suspend fun enableAutoConnectLocked(generation: Long?): EnableAttempt = operations.withLock {
-        val current = mutableState.value
-        if (!current.started) return@withLock EnableAttempt.Failed("Device control has not started.")
-        val target = generation ?: current.setupGeneration
-        if (target != current.setupGeneration) return@withLock EnableAttempt.Cancelled
-        settings.setAutoConnectEnabled(true).handleFailure { return@withLock EnableAttempt.Failed(it) }
-        mutableState.update { state -> state.copy(enabled = true) }
-        EnableAttempt.Enabled
-    }
-
     private fun beginConnectAttempt(port: Int): Result<Long, String> {
         if (port !in 1..65535) return Result.Failure("Enter a valid connection port.")
         val current = mutableState.value
@@ -115,11 +101,24 @@ class AndroidAdbSetup(
     }
 
     private suspend fun finalizeConnect(generation: Long): Result<Unit, String> {
-        val result = enableAutoConnect(generation)
+        val result = enableAutoConnectForGeneration(generation)
         if (result is Result.Failure && mutableState.value.setupGeneration != generation) {
             connection.disconnectTransport()
         }
         return result
+    }
+
+    private suspend fun enableAutoConnectForGeneration(generation: Long): Result<Unit, String> = operations.withLock {
+        val current = mutableState.value
+        if (!current.started) return@withLock Result.Failure("Device control has not started.")
+        if (generation != current.setupGeneration) return@withLock Result.Failure("Android debugging setup was cancelled.")
+        persistAndEnableAutoConnectLocked()
+    }
+
+    private suspend fun persistAndEnableAutoConnectLocked(): Result<Unit, String> {
+        settings.setAutoConnectEnabled(true).handleFailure { return Result.Failure(it) }
+        mutableState.update { state -> state.copy(enabled = true) }
+        return Result.Success(Unit)
     }
 
     private fun autoConnectGeneration(setup: AdbSetupState, conn: AdbConnectionState): Long? =

@@ -81,7 +81,7 @@ class InputProviderCallTest {
         for ([message, code] in listOf("input_timeout" to "input_timeout", "Keyboard is unavailable" to "adb_failed")) {
             app.events.clear()
             app.reply = Reply(value = Bundle().apply { putString("error", message) })
-            val failure = gateway.pollSession("com.example", 0, "pkg", "owner", "lease", -1L).assertFailure()
+            val failure = gateway.querySession("com.example", 0, "pkg", "owner", "lease", -1L).assertFailure()
             assertEquals(code, failure.code)
             assertEquals(message, failure.message)
             assertEquals(listOf("acquire", "call", "release"), app.events.map { it.name })

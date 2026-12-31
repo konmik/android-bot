@@ -22,7 +22,7 @@ import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.gateway.device.encodeDeviceResponse
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.schedule.TaskReference
 import com.zoffl.android.bot.util.Result
@@ -49,7 +49,7 @@ class ScheduleValidationTest {
     val exactAlarms = ExactAlarmAccessRule()
 
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-    private val router get() = KoinPlatform.getKoin().get<DeviceCommandRouter>()
+    private val router get() = KoinPlatform.getKoin().get<DeviceCommandHandler>()
     private val deviceControl get() = KoinPlatform.getKoin().get<AndroidDeviceControl>()
 
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject = runBlocking {
@@ -144,7 +144,7 @@ class ScheduleValidationTest {
             recording.startForegroundService(intent)
             assertEquals(listOf("broadcast", "service", "foreground-service"), dispatched)
             dispatched.clear()
-            val isolated = container.koin.get<DeviceCommandRouter>()
+            val isolated = container.koin.get<DeviceCommandHandler>()
             val isolatedDevice = container.koin.get<AndroidDeviceControl>()
             val owner = isolatedDevice.register(DisplayPolicy.VirtualOnly)
             try {

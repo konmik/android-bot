@@ -8,11 +8,14 @@ import android.content.Context
 import android.content.Intent
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.AgentInstaller
 import com.zoffl.android.bot.gateway.runtime.HostRetentionId
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.AppVisibility
+import com.zoffl.android.bot.stateful.SessionNotificationTracker
+import com.zoffl.android.bot.stateful.chat.ChatPhase
 import com.zoffl.android.bot.stateful.chat.ChatState
 import com.zoffl.android.bot.stateful.device.AdbSetupState
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
@@ -31,9 +34,11 @@ import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
 import com.zoffl.android.bot.stateful.settings.ProviderState
 import com.zoffl.android.bot.stateful.settings.ScreenCredentials
 import com.zoffl.android.bot.util.Result
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
 import kotlin.time.Duration.Companion.milliseconds
@@ -99,13 +104,23 @@ suspend fun TestScope.withTestSessionService(
         coEvery { retain() } returns Result.Success(HostRetentionId(1L))
         every { release(any()) } returns Unit
     }
-    val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
+    val socketGateway = mockk<DeviceSocketGateway> {
+        coEvery { retain() } returns Result.Success(DeviceSocketRetentionId("socket-1"))
+        coEvery { release(any()) } just Runs
+    }
     val virtualScreenSettings = mockk<VirtualScreenSettings> {
         every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
         coEvery { ensureLoaded() } returns Result.Success(Unit)
     }
+    val notificationTracker = SessionNotificationTracker(
+        projects,
+        providers,
+        device,
+        visibility,
+        mockDispatchers(StandardTestDispatcher(testScheduler)),
+    )
     val controller = ServiceController.of(
-        SessionService(projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), visibility, mockCrashReporter()),
+        SessionService(projects, providers, credentials, device, setup, virtualScreenSettings, host, socketGateway, notificationTracker, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), mockCrashReporter()),
         Intent(),
     )
     try {
@@ -164,24 +179,22 @@ class SessionServiceRecoveryTest {
     }
 
     @Test
-    fun changingAutoConnectRefreshesTheRestartPolicyBeforeTheIdleNotificationExpires() = runTest {
+    fun changingAutoConnectUpdatesObservedRestartPolicyWithoutSelfRestarting() = runTest {
         val visibility = AppVisibility(mockDispatchers()).apply { setVisible(true) }
         withTestSessionService(false, visibility = visibility) { controller, setup, _, _, _ ->
             val service = controller.get()
             val manager = service.getSystemService(NotificationManager::class.java)
             assertEquals(Service.START_NOT_STICKY, service.onStartCommand(Intent(), 0, 1))
             assertNull(shadowOf(manager).getNotification(1))
-            setup.value = AdbSetupState(enabled = true)
+            setup.value = AdbSetupState(enabled = true, started = true)
             runCurrent()
-            val enabled = shadowOf(service).nextStartedService
-            assertEquals(SessionService::class.java.name, enabled.component?.className)
+            assertNull(shadowOf(service).nextStartedService)
             assertNull(shadowOf(manager).getNotification(1))
-            assertEquals(Service.START_STICKY, service.onStartCommand(enabled, 0, 2))
-            setup.value = AdbSetupState(enabled = false)
+            assertEquals(Service.START_STICKY, service.onStartCommand(Intent(), 0, 2))
+            setup.value = AdbSetupState(enabled = false, started = true)
             runCurrent()
-            val disabled = shadowOf(service).nextStartedService
-            assertEquals(SessionService::class.java.name, disabled.component?.className)
-            assertEquals(Service.START_NOT_STICKY, service.onStartCommand(disabled, 0, 3))
+            assertNull(shadowOf(service).nextStartedService)
+            assertEquals(Service.START_NOT_STICKY, service.onStartCommand(Intent(), 0, 3))
             assertNull(shadowOf(manager).getNotification(1))
             visibility.setVisible(false)
             runCurrent()
@@ -319,16 +332,27 @@ class SessionServiceRecoveryTest {
                 coEvery { retain() } returns Result.Success(HostRetentionId(1L))
                 every { release(any()) } returns Unit
             }
-            val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
+            val socketRetention = DeviceSocketRetentionId("socket-1")
+            val socketGateway = mockk<DeviceSocketGateway> {
+                coEvery { retain() } returns Result.Success(socketRetention)
+                coEvery { release(any()) } just Runs
+            }
             val virtualScreenSettings = mockk<VirtualScreenSettings> {
                 every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
                 coEvery { ensureLoaded() } returns Result.Success(Unit)
             }
+            val notificationTracker = SessionNotificationTracker(
+                projects,
+                providers,
+                device,
+                AppVisibility(mockDispatchers()),
+                mockDispatchers(StandardTestDispatcher(testScheduler)),
+            )
             val controller = ServiceController.of(
                 SessionService(
-                    projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer,
+                    projects, providers, credentials, device, setup, virtualScreenSettings, host, socketGateway,
+                    notificationTracker,
                     mockDispatchers(StandardTestDispatcher(testScheduler), Dispatchers.Main.immediate),
-                    AppVisibility(mockDispatchers()),
                     mockCrashReporter(),
                 ),
                 Intent(),
@@ -341,12 +365,26 @@ class SessionServiceRecoveryTest {
                 loadReady.complete(persistedEnabled)
                 runCurrent()
                 assertEquals(!persistedEnabled, shadowOf(service).isStoppedBySelf)
-                coVerify(atLeast = 1) { socketServer.start() }
+                coVerify(atLeast = 1) { socketGateway.retain() }
             } finally {
                 controller.destroy()
                 runCurrent()
+                coVerify(exactly = 1) { socketGateway.release(socketRetention) }
                 Dispatchers.resetMain()
             }
+        }
+    }
+
+    @Test
+    fun disabledRecoveryDoesNotStopWhenSupersededOrWorking() = runTest {
+        val projectState = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.NotStarted()))
+        withTestSessionService(false, projectState = projectState) { controller, _, _, _, _ ->
+            val service = controller.get()
+            projectState.value = projectState.value.copy(lifecycle = ChatPhase.Responding)
+            runCurrent()
+            assertEquals(Service.START_STICKY, service.onStartCommand(null, 0, 10))
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertNotNull(shadowOf(service.getSystemService(NotificationManager::class.java)).getNotification(1))
         }
     }
 

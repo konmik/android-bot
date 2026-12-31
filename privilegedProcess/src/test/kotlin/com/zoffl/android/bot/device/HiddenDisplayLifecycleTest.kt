@@ -12,7 +12,9 @@ import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
 import io.mockk.every
 import io.mockk.mockkConstructor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -126,7 +128,7 @@ class HiddenDisplayLifecycleTest {
         app.removedTaskIds.clear()
         session.launchOnVirtualDisplay("second", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         assertTrue(app.removedTaskIds.isEmpty())
     }
 
@@ -190,7 +192,7 @@ class HiddenDisplayLifecycleTest {
     fun movingTheAppToTheMainDisplayStopsControlAndNotifiesItsOwner() = withSession { session, _, events ->
         val first = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         assertNull(displayManager.getDisplay(first.geometry.displayId))
         session.describeDisplay("first", null, true).assertFailure()
         assertEquals(HiddenTakeoverEvent("first", first.generation), events.single())
@@ -204,10 +206,10 @@ class HiddenDisplayLifecycleTest {
             javaClass.getField("displayId").setInt(this, first.geometry.displayId)
         }
         app.currentTasks = app.currentTasks + extra
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         assertTrue(events.isEmpty())
         extra.javaClass.getField("displayId").setInt(extra, 0)
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         assertEquals(HiddenTakeoverEvent("first", first.generation), events.single())
     }
 
@@ -215,7 +217,7 @@ class HiddenDisplayLifecycleTest {
     fun losingAccessToTasksStopsControlAndReleasesTheDisplay() = withSession { session, _, events ->
         val first = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
         app.queryFailure = SecurityException("Task access revoked")
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         assertNull(displayManager.getDisplay(first.geometry.displayId))
         session.describeDisplay("first", null, true).assertFailure()
         assertEquals("first", events.single().owner)
@@ -231,11 +233,11 @@ class HiddenDisplayLifecycleTest {
         }
         val first = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         assertNull(displayManager.getDisplay(first.geometry.displayId))
         session.describeDisplay("first", null, true).assertFailure()
         assertEquals("first", events.single().owner)
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         assertEquals(1, events.size)
     }
 
@@ -266,7 +268,7 @@ class HiddenDisplayLifecycleTest {
     fun takeoverWithoutCollectorsStillReleasesTheDisplay() = withSession { session, _, _ ->
         val first = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-        session.pollDisplayTasks()
+        session.reconcileDisplayTasks()
         session.describeDisplay("first", null, true).assertFailure()
         assertNull(displayManager.getDisplay(first.geometry.displayId))
     }
@@ -277,7 +279,7 @@ class HiddenDisplayLifecycleTest {
         val first = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
         ShadowDisplayManager.removeDisplay(first.geometry.displayId)
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-        val reply = session.resolveDisplayForInput("first", null, true, isTextInput = true).assertFailure()
+        val reply = session.resolveDisplayForInput("first", null, true).assertFailure()
         assertEquals("user_takeover", reply.code)
         session.describeDisplay("first", null, true).assertFailure()
         assertEquals("first", events.single().owner)
@@ -306,5 +308,23 @@ class HiddenDisplayLifecycleTest {
         assertNotNull(displayManager.getDisplay(displayId))
         advanceBy(1)
         assertNull(displayManager.getDisplay(displayId))
+    }
+
+    @Test
+    fun newTakeoverCollectorDoesNotReceiveStaleEventsFromBeforeSubscription() = withSession { session, _, events ->
+        val first = session.launchOnVirtualDisplay("first", launchSpec()).assertSuccess()
+        app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
+        session.reconcileDisplayTasks()
+        assertEquals(listOf(HiddenTakeoverEvent("first", first.generation)), events)
+
+        val lateEvents = mutableListOf<HiddenTakeoverEvent>()
+        val lateCollector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            session.takeovers.collect { lateEvents += it }
+        }
+        try {
+            assertTrue(lateEvents.isEmpty())
+        } finally {
+            lateCollector.cancel()
+        }
     }
 }

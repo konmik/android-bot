@@ -1,4 +1,4 @@
-package com.zoffl.android.bot.service.device
+package com.zoffl.android.bot.handler.device
 
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.HiddenProtocolReply
@@ -9,16 +9,18 @@ import com.zoffl.android.bot.gateway.settings.CredentialKind
 import com.zoffl.android.bot.stateful.device.HiddenAppOwners
 import com.zoffl.android.bot.util.Result
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class HiddenAppUnlockHandler(
     private val owners: HiddenAppOwners,
     private val screenUnlock: ScreenUnlock,
 ) {
-    suspend fun handle(request: HiddenProtocolRequest.UnlockScreen): HiddenProtocolReply {
+    suspend fun unlockScreen(request: HiddenProtocolRequest.UnlockScreen): HiddenProtocolReply {
         val secret = request.secret
         return try {
             val kind = request.kind
-            if (!isAuthorizedRequest(request.owner, kind, secret)) {
+            if (!isAuthorizedAndValidRequest(request.owner, kind, secret)) {
                 unlockFailure(request.id, UnlockPhase.Initialization)
             } else {
                 performScreenUnlock(request.id, kind!!, secret!!)
@@ -26,6 +28,7 @@ class HiddenAppUnlockHandler(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
             unlockFailure(request.id, UnlockPhase.Initialization)
         } catch (_: LinkageError) {
             unlockFailure(request.id, UnlockPhase.Initialization)
@@ -34,7 +37,7 @@ class HiddenAppUnlockHandler(
         }
     }
 
-    private fun isAuthorizedRequest(owner: String, kind: CredentialKind?, secret: CharArray?): Boolean =
+    private fun isAuthorizedAndValidRequest(owner: String, kind: CredentialKind?, secret: CharArray?): Boolean =
         owners.allowsPhysical(owner) &&
             kind != null &&
             secret != null &&
@@ -46,17 +49,14 @@ class HiddenAppUnlockHandler(
             is Result.Failure -> unlockFailure(id, result.error)
         }
 
-    private fun isValidCredentialSecret(kind: CredentialKind, secret: CharArray): Boolean =
-        if (kind == CredentialKind.None) secret.isEmpty() else isValidSecuredCredential(kind, secret)
-
-    private fun isValidSecuredCredential(kind: CredentialKind, secret: CharArray): Boolean =
-        if (kind == CredentialKind.Password) isValidPassword(secret) else isValidPin(secret)
+    private fun isValidCredentialSecret(kind: CredentialKind, secret: CharArray): Boolean = when (kind) {
+        CredentialKind.None -> secret.isEmpty()
+        CredentialKind.Password -> isValidPassword(secret)
+        CredentialKind.Pin -> isValidPin(secret)
+    }
 
     private fun isValidPassword(secret: CharArray): Boolean =
-        isValidCredentialLength(secret) && hasNoControlChars(secret)
-
-    private fun hasNoControlChars(secret: CharArray): Boolean =
-        secret.all { !it.isISOControl() }
+        isValidCredentialLength(secret) && secret.none(Char::isISOControl)
 
     private fun isValidPin(secret: CharArray): Boolean =
         isValidCredentialLength(secret) && secret.all { it in '0'..'9' }

@@ -13,9 +13,11 @@ import com.zoffl.android.bot.gateway.runtime.HostSessionKey
 import com.zoffl.android.bot.gateway.runtime.chatMessageText
 import com.zoffl.android.bot.gateway.runtime.hostEventEnvelope
 import com.zoffl.android.bot.gateway.runtime.toJsonObject
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.AppVisibility
+import com.zoffl.android.bot.stateful.SessionNotificationTracker
 import com.zoffl.android.bot.stateful.chat.data
 import com.zoffl.android.bot.stateful.device.AdbSetupState
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
@@ -31,9 +33,11 @@ import com.zoffl.android.bot.stateful.settings.ScreenCredentials
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import com.zoffl.android.bot.util.map
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
@@ -120,8 +124,13 @@ class SessionServiceLifecycleTest {
             every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
             coEvery { ensureLoaded() } returns Result.Success(Unit)
         }
-        val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
-        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers()), mockCrashReporter()), Intent())
+        val socketRetention = DeviceSocketRetentionId("socket-1")
+        val socketGateway = mockk<DeviceSocketGateway> {
+            coEvery { retain() } returns Result.Success(socketRetention)
+            coEvery { release(any()) } just Runs
+        }
+        val tracker = SessionNotificationTracker(chats, providers, device, AppVisibility(mockDispatchers()), mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketGateway, tracker, mockDispatchers(dispatcher, Dispatchers.Main.immediate), mockCrashReporter()), Intent())
         var originalDestroyed = false
         var recreated: ServiceController<SessionService>? = null
         try {
@@ -138,13 +147,15 @@ class SessionServiceLifecycleTest {
             val firstWorker = workers.keys.first()
             coVerify(exactly = 1) { host.awaitClosed(firstWorker) }
             verify(exactly = 1) { host.release(retention) }
+            coVerify(exactly = 1) { socketGateway.release(socketRetention) }
             assertSame(context, registry.context(cwd).assertSuccess())
             assertEquals("Saved response", chatMessageText(chats.state.value.chat.data.messages.single()))
-            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers()), mockCrashReporter()), Intent())
+            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketGateway, tracker, mockDispatchers(dispatcher, Dispatchers.Main.immediate), mockCrashReporter()), Intent())
             recreated.create()
             runCurrent()
             chats.providerContext().assertSuccess()
             coVerify(exactly = 2) { host.retain() }
+            coVerify(exactly = 2) { socketGateway.retain() }
             assertEquals(1, workers.size)
             chats.select(null).assertSuccess()
             assertEquals(2, workers.size)
@@ -253,9 +264,13 @@ class SessionServiceLifecycleTest {
             every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
             coEvery { ensureLoaded() } returns Result.Success(Unit)
         }
-        val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
+        val socketGateway = mockk<DeviceSocketGateway> {
+            coEvery { retain() } returns Result.Success(DeviceSocketRetentionId("socket-1"))
+            coEvery { release(any()) } just Runs
+        }
+        val tracker = SessionNotificationTracker(chats, providers, device, AppVisibility(mockDispatchers()), mockDispatchers(dispatcher))
         val service = ServiceController.of(
-            SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers()), mockCrashReporter()),
+            SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketGateway, tracker, mockDispatchers(dispatcher, Dispatchers.Main.immediate), mockCrashReporter()),
             Intent(),
         )
         var destroyed = false

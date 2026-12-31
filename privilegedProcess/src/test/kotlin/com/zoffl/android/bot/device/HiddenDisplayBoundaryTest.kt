@@ -127,9 +127,9 @@ class HiddenDisplayBoundaryTest {
                 Result.Success("")
             }
         }
-        val tasks = HiddenTasks(app, dispatchers).also { it.initialize().assertSuccess() }
+        val tasks = HiddenTasks(app, shell, dispatchers).also { it.initialize().assertSuccess() }
         val gateway = HiddenVirtualDisplayGateway(app, shell, mockk<HiddenPreviewProviderGateway>(relaxed = true), dispatchers)
-        val session = HiddenDisplaySession(tasks, gateway, shell, dispatchers)
+        val session = HiddenDisplaySession(tasks, gateway, dispatchers)
         try {
             val launch = session.launchOnVirtualDisplay("owner", IntentLaunchSpec(action = Intent.ACTION_MAIN, component = component.flattenToString())).assertSuccess()
             block(session, launch)

@@ -35,6 +35,14 @@ private data class RunIdentity(val taskId: String, val generation: String, val r
 private fun runningIdentity(task: ScheduledTask): RunIdentity? =
     task.lastRun?.takeIf { it.status == "running" }?.let { RunIdentity(task.id, task.generation, it.id) }
 
+private fun findActiveRunningTask(current: Map<String, ScheduledTask>, task: ScheduledTask): ScheduledTask? {
+    val identity = runningIdentity(task) ?: return null
+    return current[identity.taskId]?.takeIf { runningIdentity(it) == identity }
+}
+
+fun isScheduledRunActive(state: ScheduleState, task: ScheduledTask): Boolean =
+    state is ScheduleState.Ready && findActiveRunningTask(state.tasks, task) != null
+
 private fun finishRun(task: ScheduledTask, run: TaskRun, status: String, now: Instant, output: String?, error: String?): ScheduledTask =
     task.copy(
         status = if (task.nextRunAt != null) "scheduled" else status,
@@ -68,6 +76,10 @@ class ScheduleTasks(
         ensureLoadedLocked().map { it.values.toList() }
     }
 
+    suspend fun findByRequestId(requestId: String): Result<ScheduledTask?, String> = operations.withLock {
+        ensureLoadedLocked().map { current -> current.values.firstOrNull { it.requestId == requestId } }
+    }
+
     suspend fun add(
         requestId: String,
         name: String?,
@@ -93,16 +105,16 @@ class ScheduleTasks(
             nextRunAt = nextRunAt.toString(),
         )
         saveLocked(current + (task.id to task)).getOrElse { return@withLock Result.Failure(it) }
-        arm(task).getOrElse { error ->
+        syncAlarm(task).getOrElse { error ->
             saveLocked(current).handleFailure { }
             return@withLock Result.Failure(error)
         }
         Result.Success(task)
     }
 
-    suspend fun cancel(id: String): Result<Unit, String> = operations.withLock { revokeLocked(id, delete = false) }
+    suspend fun cancel(id: String): Result<Unit, String> = operations.withLock { cancelLocked(id).map {} }
 
-    suspend fun delete(id: String): Result<Unit, String> = operations.withLock { revokeLocked(id, delete = true) }
+    suspend fun delete(id: String): Result<Unit, String> = operations.withLock { deleteLocked(id) }
 
     suspend fun resume(): Result<Unit, String> = operations.withLock {
         val current = ensureLoadedLocked().getOrElse { return@withLock Result.Failure(it) }
@@ -124,7 +136,7 @@ class ScheduleTasks(
     private suspend fun armActiveTasks(tasks: Collection<ScheduledTask>): Result<Unit, String> {
         for (task in tasks) {
             if (isTaskSchedulable(task)) {
-                arm(task).getOrElse { return Result.Failure(it) }
+                syncAlarm(task).getOrElse { return Result.Failure(it) }
             }
         }
         return Result.Success(Unit)
@@ -145,7 +157,7 @@ class ScheduleTasks(
             val path = canonicalScheduleDirectory(it.cwd)
             path == directory || path.startsWith("$directory/")
         }
-        for ((id) in matching) revokeLocked(id, delete = true).getOrElse { return@withLock Result.Failure(it) }
+        for ((id) in matching) deleteLocked(id).getOrElse { return@withLock Result.Failure(it) }
         Result.Success(Unit)
     }
 
@@ -153,20 +165,20 @@ class ScheduleTasks(
         val current = ensureLoadedLocked().getOrElse { return@withLock Result.Failure(it) }
         val task = current[id] ?: return@withLock Result.Success(null)
         if (!matchesClaimTarget(task, generation, due)) return@withLock Result.Success(null)
-        claimMatchingTask(current, task, due)
+        claimOrRearmMatchingTask(current, task, due)
     }
 
     private fun matchesClaimTarget(task: ScheduledTask, generation: String, due: String): Boolean =
         task.status != "cancelled" && task.generation == generation && task.nextRunAt == due
 
-    private suspend fun claimMatchingTask(
+    private suspend fun claimOrRearmMatchingTask(
         current: Map<String, ScheduledTask>,
         task: ScheduledTask,
         due: String,
     ): Result<ScheduledTask?, String> {
         val now = alarms.currentTime()
         val parsedDue = parseDueTime(due).getOrElse { return Result.Failure(it) }
-        if (parsedDue > now) return arm(task).map { null }
+        if (parsedDue > now) return syncAlarm(task).map { null }
         return claimDueTask(current, task, due, now)
     }
 
@@ -199,7 +211,7 @@ class ScheduleTasks(
     ): Result<ScheduledTask?, String> {
         val advanced = task.copy(nextRunAt = next)
         saveLocked(current + (task.id to advanced)).getOrElse { return Result.Failure(it) }
-        return arm(advanced).map { null }
+        return syncAlarm(advanced).map { null }
     }
 
     private suspend fun startClaimedRun(
@@ -217,7 +229,7 @@ class ScheduleTasks(
             lastRun = run,
         )
         saveLocked(current + (task.id to claimed)).getOrElse { return Result.Failure(it) }
-        arm(claimed).getOrElse { error ->
+        syncAlarm(claimed).getOrElse { error ->
             finishLocked(claimed, "failed", error = error).handleFailure { }
             return Result.Failure(error)
         }
@@ -229,9 +241,7 @@ class ScheduleTasks(
 
     suspend fun requireActive(task: ScheduledTask): Result<ScheduledTask, String> = operations.withLock {
         val current = ensureLoadedLocked().getOrElse { return@withLock Result.Failure(it) }
-        val identity = runningIdentity(task) ?: return@withLock Result.Failure("The task was cancelled.")
-        val active = current[identity.taskId]?.takeIf { runningIdentity(it) == identity }
-            ?: return@withLock Result.Failure("The task was cancelled.")
+        val active = findActiveRunningTask(current, task) ?: return@withLock Result.Failure("The task was cancelled.")
         Result.Success(active)
     }
 
@@ -240,19 +250,6 @@ class ScheduleTasks(
         val active = findActiveRunningTask(current, task) ?: return Result.Success(Unit)
         return finishActiveRunLocked(current, active, status, output, error)
     }
-
-    private fun findActiveRunningTask(current: Map<String, ScheduledTask>, task: ScheduledTask): ScheduledTask? {
-        val identity = runningIdentity(task) ?: return null
-        return matchingRunningTask(current[identity.taskId], identity)
-    }
-
-    private fun matchingRunningTask(candidate: ScheduledTask?, identity: RunIdentity): ScheduledTask? {
-        if (candidate == null) return null
-        return taskWithMatchingIdentity(candidate, identity)
-    }
-
-    private fun taskWithMatchingIdentity(candidate: ScheduledTask, identity: RunIdentity): ScheduledTask? =
-        if (runningIdentity(candidate) == identity) candidate else null
 
     private suspend fun finishActiveRunLocked(
         current: Map<String, ScheduledTask>,
@@ -267,15 +264,12 @@ class ScheduleTasks(
     }
 
     private suspend fun restoreLocked(current: Map<String, ScheduledTask>): Result<Unit, String> {
-        stateful.update { markAlarmsNotRestored(this) }
+        stateful.update { if (this is ScheduleState.Ready) copy(alarmsRestored = false) else this }
         val now = alarms.currentTime()
         val allowed = alarms.canSchedule().getOrElse { return Result.Failure(it) }
         val restored = restoreTasksMap(current, now, allowed).getOrElse { return Result.Failure(it) }
         return saveLocked(restored, alarmsRestored = true)
     }
-
-    private fun markAlarmsNotRestored(state: ScheduleState): ScheduleState =
-        if (state is ScheduleState.Ready) state.copy(alarmsRestored = false) else state
 
     private suspend fun restoreTasksMap(
         current: Map<String, ScheduledTask>,
@@ -305,7 +299,7 @@ class ScheduleTasks(
         allowed: Boolean,
     ): Result<ScheduledTask, String> {
         val task = refreshTaskSchedule(original, now).getOrElse { return Result.Failure(it) }
-        if (allowed) arm(task).getOrElse { return Result.Failure(it) }
+        if (allowed) syncAlarm(task).getOrElse { return Result.Failure(it) }
         return Result.Success(task)
     }
 
@@ -315,9 +309,15 @@ class ScheduleTasks(
         return nextOccurrence(schedule, now).map { original.copy(nextRunAt = it) }
     }
 
-    private suspend fun revokeLocked(id: String, delete: Boolean): Result<Unit, String> {
+    private suspend fun deleteLocked(id: String): Result<Unit, String> {
+        val updated = cancelLocked(id).getOrElse { return Result.Failure(it) }
+        if (id !in updated) return Result.Success(Unit)
+        return saveLocked(updated - id)
+    }
+
+    private suspend fun cancelLocked(id: String): Result<Map<String, ScheduledTask>, String> {
         val current = ensureLoadedLocked().getOrElse { return Result.Failure(it) }
-        val task = current[id] ?: return Result.Success(Unit)
+        val task = current[id] ?: return Result.Success(current)
         val cancelled = task.copy(
             status = "cancelled",
             nextRunAt = null,
@@ -329,8 +329,7 @@ class ScheduleTasks(
         val updated = current + (id to cancelled)
         saveLocked(updated).getOrElse { return Result.Failure(it) }
         alarms.cancel(task.id, task.generation, task.nextRunAt).getOrElse { return Result.Failure(it) }
-        if (delete) saveLocked(updated - id).getOrElse { return Result.Failure(it) }
-        return Result.Success(Unit)
+        return Result.Success(updated)
     }
 
     private suspend fun ensureLoadedLocked(): Result<Map<String, ScheduledTask>, String> {
@@ -352,7 +351,7 @@ class ScheduleTasks(
         }
 
     private suspend fun persistRecoveredTasks(original: Map<String, ScheduledTask>): Result<Map<String, ScheduledTask>, String> {
-        val recovered = recoverInterruptedTasks(original)
+        val recovered = original.mapValues { [_, task] -> recoverInterruptedTask(task) }
         if (recovered == original) {
             stateful.update { ScheduleState.Ready(tasks = recovered, alarmsRestored = false) }
             return Result.Success(recovered)
@@ -363,9 +362,6 @@ class ScheduleTasks(
         }
         return Result.Success(recovered)
     }
-
-    private fun recoverInterruptedTasks(tasks: Map<String, ScheduledTask>): Map<String, ScheduledTask> =
-        tasks.mapValues { [_, task] -> recoverInterruptedTask(task) }
 
     private fun recoverInterruptedTask(task: ScheduledTask): ScheduledTask {
         val run = task.lastRun
@@ -380,7 +376,7 @@ class ScheduleTasks(
         )
     }
 
-    private suspend fun arm(task: ScheduledTask): Result<Unit, String> =
+    private suspend fun syncAlarm(task: ScheduledTask): Result<Unit, String> =
         if (task.nextRunAt == null) alarms.cancel(task.id, task.generation, task.nextRunAt)
         else alarms.arm(task.id, task.generation, task.nextRunAt, alarms.currentTime())
 

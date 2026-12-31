@@ -11,8 +11,9 @@ import androidx.lifecycle.ViewModelProvider
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.runtime.LinuxProcesses
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
@@ -104,7 +105,8 @@ class ViewModelGraphTest {
                 information.state.value.version?.resolve(owner))
             assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
             assertSame(koin.get<ProjectChats>(), koin.get<ProjectChats>())
-            assertSame(koin.get<DeviceSocketServer>(), koin.get<DeviceSocketServer>())
+            assertSame(koin.get<DeviceSocketGateway>(), koin.get<DeviceSocketGateway>())
+            assertSame(koin.get<DeviceCommandHandler>(), koin.get<DeviceCommandHandler>())
             assertSame(koin.get<LinuxProcesses>(), koin.get<LinuxProcesses>())
         }
     }

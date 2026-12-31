@@ -6,13 +6,14 @@ import android.view.InputEvent
 import android.view.MotionEvent
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.DeviceError
+import com.zoffl.android.bot.gateway.device.HiddenDeviceInputGateway
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
 import com.zoffl.android.bot.gateway.device.HiddenGestureCanceller
 import com.zoffl.android.bot.gateway.device.HiddenOwnerDisplay
 import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.service.device.HiddenInputController
+import com.zoffl.android.bot.handler.device.HiddenInputHandler
 import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
@@ -21,6 +22,7 @@ import io.mockk.mockk
 import io.mockk.mockkClass
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -160,10 +162,23 @@ class HiddenInputBoundaryTest {
         assertEquals(1, app.commands.size)
     }
 
-    private fun withInput(block: suspend (HiddenInputController) -> Unit) = runTest {
+    @Test
+    fun aCancelledSwipeStillCancelsUncertainNativeTouchAndRethrows() = withInput { input ->
+        app.cancelCommand = true
+        var cancelled = false
+        try {
+            input.swipe("owner", null, false, defaultGeom, 5f, 10f, 20f, 30f, 40)
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertEquals(listOf(CancelledGesture(0, MotionEvent.ACTION_CANCEL, 20f, 30f, InputDevice.SOURCE_TOUCHSCREEN)), app.cancelled)
+    }
+
+    private fun withInput(block: suspend (HiddenInputHandler) -> Unit) = runTest {
         val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
         val displays = mockk<HiddenDisplaySession> {
-            coEvery { resolveDisplayForInput(any(), any(), any(), any(), any()) } answers {
+            coEvery { resolveDisplayForInput(any(), any(), any(), any()) } answers {
                 val geom = arg<HiddenDisplayGeometry?>(3) ?: defaultGeom
                 Result.Success(HiddenOwnerDisplay(geom.displayId, geom.displayId != 0, geom))
             }
@@ -173,7 +188,7 @@ class HiddenInputBoundaryTest {
             coEvery { run(*anyVararg()) } answers { app.command(firstArg()) }
         }
         val gestureCanceller = HiddenGestureCanceller(dispatchers)
-        block(HiddenInputController(displays, shell, gestureCanceller, dispatchers))
+        block(HiddenInputHandler(displays, HiddenDeviceInputGateway(shell, gestureCanceller)))
     }
 
     data class CancelledGesture(val displayId: Int, val action: Int, val x: Float, val y: Float, val source: Int)
@@ -181,11 +196,13 @@ class HiddenInputBoundaryTest {
     class NativeApplication : Application() {
         val commands = mutableListOf<List<String>>()
         var commandResult: Result<String, DeviceError> = Result.Success("")
+        var cancelCommand = false
         val cancelled = mutableListOf<CancelledGesture>()
         var cancelFailure: RuntimeException? = null
 
         fun command(arguments: Array<out String>): Result<String, DeviceError> {
             commands.add(arguments.toList())
+            if (cancelCommand) throw CancellationException("Swipe cancelled")
             return commandResult
         }
     }

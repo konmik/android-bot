@@ -7,7 +7,7 @@ import com.zoffl.android.bot.gateway.runtime.LinuxProcesses
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
-import com.zoffl.android.bot.testDeviceSocketServer
+import com.zoffl.android.bot.testDeviceSocketGateway
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -25,7 +25,7 @@ class AgentHostFilesystemRuntimeTest {
         val device = dependencies.get<AndroidDeviceControl>()
         val launcher = dependencies.get<LinuxProcesses>()
         val directory = File(storage.temporaryDirectory(), "debian-package-${UUID.randomUUID()}")
-        testDeviceSocketServer().state.value.status.assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         val owner = device.register(DisplayPolicy.VirtualOnly)
 
         try {
@@ -44,6 +44,7 @@ class AgentHostFilesystemRuntimeTest {
             """.trimIndent(), 30_000)
             assertEquals("install ok installed\npackage-ran", output)
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             device.unregister(owner)
             assertTrue(directory.deleteRecursively())
         }

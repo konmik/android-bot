@@ -7,6 +7,7 @@ import android.content.Intent
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.ControlStep
 import com.zoffl.android.bot.gateway.device.DeviceError
+import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
@@ -15,6 +16,7 @@ import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkClass
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
@@ -78,7 +80,7 @@ class HiddenIntentsTest {
             is Result.Failure -> Result.Failure(decoded.error.error)
             is Result.Success -> {
                 val step = (decoded.value.operation as IncomingDeviceOperation.Control).step as ControlStep.LaunchIntent
-                val tasks = HiddenTasks(context, mockDispatchers(Dispatchers.Unconfined))
+                val tasks = HiddenTasks(context, mockk<HiddenShell>(relaxed = true), mockDispatchers(Dispatchers.Unconfined))
                 capturedIntent = null
                 when (val started = tasks.startActivity(step.spec, 0)) {
                     is Result.Failure -> started

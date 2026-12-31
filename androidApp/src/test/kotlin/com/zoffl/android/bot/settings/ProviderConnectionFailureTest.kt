@@ -67,7 +67,7 @@ class ProviderConnectionFailureTest {
                 null
             } catch (error: CancellationException) { error }
             assertSame(cancellation, observed)
-            assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+            assertEquals("invalid_owner", deviceControl.ownerContext(owner).assertFailure().code)
             assertEquals(Readiness.Loading, client.state.value)
         } finally { client.close() }
     }
@@ -94,7 +94,7 @@ class ProviderConnectionFailureTest {
             assertEquals(2, owners.size)
             val failed = assertIs<ProviderSetupState.Failed>(assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state)
             assertEquals(UiText.Literal("unavailable"), failed.error)
-            owners.forEach { assertEquals("invalid_owner", deviceControl.displayPolicy(it).assertFailure().code) }
+            owners.forEach { assertEquals("invalid_owner", deviceControl.ownerContext(it).assertFailure().code) }
             assertFalse(failed.working)
         } finally { client.close() }
     }
@@ -135,7 +135,7 @@ class ProviderConnectionFailureTest {
         closing.await()
         assertEquals("Provider settings are closed.", waiting.await().assertFailure())
         assertEquals(1, closures)
-        assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+        assertEquals("invalid_owner", deviceControl.ownerContext(owner).assertFailure().code)
         client.close()
         assertEquals(1, closures)
     }
@@ -176,10 +176,10 @@ class ProviderConnectionFailureTest {
             runCurrent()
             assertTrue(waiting.isCancelled)
             assertEquals(1, closures)
-            assertEquals("invalid_owner", deviceControl.displayPolicy(firstOwner).assertFailure().code)
+            assertEquals("invalid_owner", deviceControl.ownerContext(firstOwner).assertFailure().code)
             assertEquals("retry", client.refresh().assertFailure())
             assertEquals(2, attempts)
-            assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+            assertEquals("invalid_owner", deviceControl.ownerContext(owner).assertFailure().code)
         } finally { client.close() }
     }
 

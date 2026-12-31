@@ -89,6 +89,7 @@ class ScreenUnlockIntegrationTest {
             }
         }
         app.registerReceiver(receiver, IntentFilter(reply), Context.RECEIVER_EXPORTED)
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         try {
             if (autoConfirm) {
                 shell(automation, "input -d 0 keyevent 224")
@@ -103,8 +104,6 @@ class ScreenUnlockIntegrationTest {
             }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(kind, if (wrong) "138592" else secret).assertSuccess()
-            testDeviceSocketServer().start().assertSuccess()
-            testDeviceSocketServer().state.value.status.assertSuccess()
             if (testAdbConnection().state.value !is AdbConnectionState.Connected) helperCoverage.connect(arguments.getString("adbPort", "5555").toInt(), automation).assertSuccess()
             withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
             val warmOwner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
@@ -146,6 +145,7 @@ class ScreenUnlockIntegrationTest {
                 assertEquals(Readiness.Ready(ScreenCredentialState(kind)), credentials.state.value)
             }
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             testDeviceControl().unregister(owner)
             app.unregisterReceiver(receiver)
             automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)

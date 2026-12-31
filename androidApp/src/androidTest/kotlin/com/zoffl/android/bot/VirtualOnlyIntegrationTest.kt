@@ -51,24 +51,28 @@ class VirtualOnlyIntegrationTest {
         assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
-        testDeviceSocketServer().state.value.status.assertSuccess()
-        if (testAdbConnection().state.value !is AdbConnectionState.Connected) helperCoverage.connect(port, automation).assertSuccess()
-        withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
-        val secret = "8274"
-        assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         try {
-            shell(automation, "input -d 0 keyevent 223")
-            withTimeout(5000) {
-                while (!keyguard.isDeviceLocked || !keyguard.isKeyguardLocked ||
-                    app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_OFF) delay(50)
+            if (testAdbConnection().state.value !is AdbConnectionState.Connected) helperCoverage.connect(port, automation).assertSuccess()
+            withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
+            val secret = "8274"
+            assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
+            try {
+                shell(automation, "input -d 0 keyevent 223")
+                withTimeout(5000) {
+                    while (!keyguard.isDeviceLocked || !keyguard.isKeyguardLocked ||
+                        app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_OFF) delay(50)
+                }
+                UiAutomation::class.java.getMethod("destroy").invoke(automation)
+                prove(keyguard, port)
+            } finally {
+                automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+                assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old $secret").contains("cleared"))
+                shell(automation, "input -d 0 keyevent 224")
+                shell(automation, "wm dismiss-keyguard")
             }
-            UiAutomation::class.java.getMethod("destroy").invoke(automation)
-            prove(keyguard, port)
         } finally {
-            automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-            assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old $secret").contains("cleared"))
-            shell(automation, "input -d 0 keyevent 224")
-            shell(automation, "wm dismiss-keyguard")
+            testDeviceSocketGateway().release(socketRetention)
         }
     }
 

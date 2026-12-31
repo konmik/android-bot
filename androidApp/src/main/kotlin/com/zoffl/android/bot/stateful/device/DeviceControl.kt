@@ -5,6 +5,7 @@ import com.zoffl.android.bot.gateway.device.AdbAuthorization
 import com.zoffl.android.bot.gateway.device.BatchStep
 import com.zoffl.android.bot.gateway.device.BatchStepResult
 import com.zoffl.android.bot.gateway.device.ControlStep
+import com.zoffl.android.bot.gateway.device.DeviceActions
 import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceResult
@@ -104,9 +105,6 @@ class AndroidDeviceControl(
     fun ownerContext(owner: String): Result<DeviceOwnerContext, DeviceError> =
         leases.ownerContext(owner)
 
-    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> =
-        ownerContext(owner).map { it.policy }
-
     fun resume(owner: String, policy: DisplayPolicy? = null) {
         leases.resume(owner, policy)
     }
@@ -159,7 +157,7 @@ class AndroidDeviceControl(
         try {
             leases.awaitExecutionEnd(invalidated.leaseId)
             if (leases.isPendingInvalidation(invalidated.leaseId)) {
-                runInvalidationCleanup(invalidated.owner)
+                revokeInputAndForgetBackend(invalidated.owner)
             }
         } finally {
             withContext(NonCancellable) {
@@ -168,7 +166,7 @@ class AndroidDeviceControl(
         }
     }
 
-    private fun runInvalidationCleanup(owner: String) {
+    private fun revokeInputAndForgetBackend(owner: String) {
         captureResult("Could not revoke input lease for $owner.") { inputSession.revokeLease(owner) }
             .handleFailure { }
         captureResult("Could not forget device backend state for $owner.") { backend.forget(owner) }
@@ -196,7 +194,7 @@ class AndroidDeviceControl(
         captureResult("Could not release hidden app for $owner.") { hiddenApps.release(owner) }
             .flatMap { it }
             .handleFailure { }
-        runInvalidationCleanup(owner)
+        revokeInputAndForgetBackend(owner)
     }
 }
 
@@ -216,6 +214,7 @@ private class DeviceControlExecution(
         currentCoroutineContext().ensureActive()
         val [held, policy] = acquireExecution(owner).getOrElse { return Result.Failure(it) }
         return try {
+            validateBatchSteps(policy, steps).handleFailure { return Result.Failure(it) }
             runBatchStepsCancellable(held, policy, steps, timeoutMs)
         } finally {
             withContext(NonCancellable) {
@@ -224,14 +223,28 @@ private class DeviceControlExecution(
         }
     }
 
+    private fun validateBatchSteps(policy: DisplayPolicy, steps: List<BatchStep>): Result<Unit, DeviceError> {
+        for ([step, hidden] in steps) {
+            validateControlPolicy(policy, step, hidden).handleFailure { return Result.Failure(it) }
+        }
+        return Result.Success(Unit)
+    }
+
+    private fun validateControlPolicy(policy: DisplayPolicy, step: ControlStep, hidden: Boolean?): Result<Unit, DeviceError> = when {
+        policy == DisplayPolicy.VirtualOnly && hidden == false ->
+            Result.Failure(DeviceError("policy_denied", "This conversation can only control an app on a virtual display."))
+        step is ControlStep.Press -> DeviceActions.validatePress(policy, step.action)
+        else -> Result.Success(Unit)
+    }
+
     private fun acquireExecution(owner: String): Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError> {
         val transport = connection.state.value
         val setupSnapshot = setup.state.value
         val result = leases.beginExecution(owner, transport, requiresDeviceSetup(transport, setupSnapshot))
-        return verifyAcquiredLease(result)
+        return verifyOrInvalidateAcquiredLease(result)
     }
 
-    private fun verifyAcquiredLease(
+    private fun verifyOrInvalidateAcquiredLease(
         result: Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError>,
     ): Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError> {
         val pair = result.getOrElse { return Result.Failure(it) }
@@ -273,7 +286,7 @@ private class DeviceControlExecution(
         policy: DisplayPolicy,
         steps: List<BatchStep>,
     ): Result<List<BatchStepResult>, DeviceError> {
-        checkLease(held).handleFailure { return Result.Failure(it) }
+        verifyLeaseOrInvalidate(held).handleFailure { return Result.Failure(it) }
         val results = ArrayList<BatchStepResult>(steps.size)
         for (item in steps) {
             val outcome = executeSingleBatchStep(held, policy, item).getOrElse { return Result.Failure(it) }
@@ -289,25 +302,25 @@ private class DeviceControlExecution(
     ): Result<DeviceResult, DeviceError> {
         val result = withTimeoutOrNull(item.timeoutMs.milliseconds) {
             val requestedDisplay = requestedIntentDisplay(item.hidden)
-            dispatch(held, policy, item.step, requestedDisplay)
+            executeLeaseCheckedStep(held, policy, item.step, requestedDisplay)
         }
         if (result != null) return result
         currentCoroutineContext().ensureActive()
         return timeoutError()
     }
 
-    private suspend fun dispatch(
+    private suspend fun executeLeaseCheckedStep(
         lease: DeviceLeaseState.Held,
         policy: DisplayPolicy,
         step: ControlStep,
         requestedDisplay: ActionDisplay,
     ): Result<DeviceResult, DeviceError> {
-        checkLease(lease).handleFailure { return Result.Failure(it) }
+        verifyLeaseOrInvalidate(lease).handleFailure { return Result.Failure(it) }
         val display = resolveAndUnlockDisplay(lease.owner, policy, step, requestedDisplay)
             .getOrElse { return Result.Failure(it) }
-        checkLease(lease).handleFailure { return Result.Failure(it) }
+        verifyLeaseOrInvalidate(lease).handleFailure { return Result.Failure(it) }
         val result = executeControlStep(lease.owner, policy, display, step)
-        checkLease(lease).handleFailure { return Result.Failure(it) }
+        verifyLeaseOrInvalidate(lease).handleFailure { return Result.Failure(it) }
         return result
     }
 
@@ -378,7 +391,7 @@ private class DeviceControlExecution(
         }
     }
 
-    private suspend fun checkLease(held: DeviceLeaseState.Held): Result<Unit, DeviceError> {
+    private suspend fun verifyLeaseOrInvalidate(held: DeviceLeaseState.Held): Result<Unit, DeviceError> {
         currentCoroutineContext().ensureActive()
         if (isLeaseStale(held)) {
             leases.invalidate(held)

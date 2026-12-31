@@ -9,7 +9,7 @@ import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.android.bot.service.device.HiddenAppServer
+import com.zoffl.android.bot.handler.device.HiddenAppServer
 import java.io.Closeable
 import java.io.File
 import java.io.IOException

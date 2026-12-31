@@ -134,6 +134,7 @@ private fun matchesTaskEntryComponent(resolved: ResolvedLaunchActivity, existing
 @SuppressLint("PrivateApi")
 class HiddenTasks(
     private val context: Context,
+    private val shell: HiddenShell,
     private val dispatchers: AppDispatchers,
 ) {
     private class TaskServiceBinding(
@@ -175,6 +176,9 @@ class HiddenTasks(
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivityBlocking(intent, displayId, taskId)
     }
+
+    suspend fun startActivityUri(displayId: Int, launchUri: String): Result<Unit, DeviceError> =
+        shell.run("am", "start", "-W", "--display", displayId.toString(), launchUri).map {}
 
     suspend fun moveTaskToFront(taskId: Int, displayId: Int): Result<Unit, DeviceError> = withContext(dispatchers.io) {
         val bound = resolveBinding().getOrElse { return@withContext Result.Failure(it) }

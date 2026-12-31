@@ -11,7 +11,7 @@ import com.zoffl.android.bot.gateway.runtime.LinuxProcesses
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
-import com.zoffl.android.bot.testDeviceSocketServer
+import com.zoffl.android.bot.testDeviceSocketGateway
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.async
@@ -34,7 +34,7 @@ class InstalledAppsLookupTest {
         val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         helperCoverage.connect(port, automation).assertSuccess()
-        testDeviceSocketServer().state.value.status.assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
         val user = AndroidProcess.myUid() / 100000
         val installed = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("pm list packages --user $user"))
             .bufferedReader().use { reader ->
@@ -156,6 +156,7 @@ class InstalledAppsLookupTest {
             assertTrue(stdout, "PASS returned component launches" in stdout)
             println(stdout.trim())
         } finally {
+            testDeviceSocketGateway().release(socketRetention)
             device.unregister(owner)
             device.unregister(lookupOwner)
             val directory = File(storage.sessionsDirectory(), session)

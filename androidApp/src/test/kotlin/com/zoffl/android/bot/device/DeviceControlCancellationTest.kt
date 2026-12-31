@@ -4,13 +4,14 @@ import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.ActionDisplay
 import com.zoffl.android.bot.gateway.device.ControlStep
 import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.ScreenshotResult
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.device.AdbConnection
 import com.zoffl.android.bot.stateful.device.AdbConnectionState
 import com.zoffl.android.bot.stateful.device.AdbInputLease
@@ -37,6 +38,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -100,7 +102,7 @@ class DeviceControlCancellationTest {
         val closed = launch { fixture.control.unregister(first) }
         runCurrent()
         fixture.control.resume(first)
-        assertEquals("invalid_owner", fixture.control.displayPolicy(first).assertFailure().code)
+        assertEquals("invalid_owner", fixture.control.ownerContext(first).assertFailure().code)
         assertFalse(closed.isCompleted)
         assertEquals("busy", fixture.execute(second).assertFailure().code)
         complete.complete(Unit)
@@ -304,7 +306,8 @@ class DeviceControlCancellationTest {
         }
         val leases = DeviceControlLeases()
         val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputSession, credentials, leases, dispatchers)
-        private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockk(relaxed = true))
+        private val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+        private val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockk(relaxed = true), socketGateway, dispatchers)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             when (val decoded = decodeDeviceRequest("""{"id":"request","owner":"$owner","command":"$command","args":$args,"timeoutMs":1000}""")) {

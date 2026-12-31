@@ -1,23 +1,42 @@
 package com.zoffl.android.bot.device
 
 import android.app.Application
+import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.ActionDisplay
+import com.zoffl.android.bot.gateway.device.DeviceAdbBackend
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceResult
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
+import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
+import com.zoffl.android.bot.gateway.device.LaunchResult
+import com.zoffl.android.bot.gateway.device.ScreenshotResult
 import com.zoffl.android.bot.gateway.device.controlStepCommand
 import com.zoffl.android.bot.gateway.device.decodeDeviceRequest
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.stateful.device.AdbConnection
+import com.zoffl.android.bot.stateful.device.AdbConnectionState
+import com.zoffl.android.bot.stateful.device.AdbInputLease
+import com.zoffl.android.bot.stateful.device.AdbInputSession
+import com.zoffl.android.bot.stateful.device.AdbSetupState
+import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
+import com.zoffl.android.bot.stateful.device.DeviceControlLeases
+import com.zoffl.android.bot.stateful.settings.ScreenCredentials
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,28 +126,30 @@ class DeviceActionBoundaryTest {
     }
 
     @Test
-    fun intentLaunchDefaultsToHiddenAndAllowsMainScreenOptInOnlyWhenPhysicalAllowed() {
-        val control = mockk<AndroidDeviceControl>()
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk(), mockk(relaxed = true))
-
-        every { control.displayPolicy("owner") } returns Result.Success(DisplayPolicy.PhysicalAllowed)
-        coEvery { control.executeStep("owner", any(), any(), any()) } returns Result.Success(DeviceResult.Completed)
+    fun intentLaunchDefaultsToHiddenAndAllowsMainScreenOptInOnlyWhenPhysicalAllowed() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val backend = mockBackend()
+        val control = createControl(dispatcher, backend)
+        val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+        val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, mockk(), mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
+        val owner = control.register(DisplayPolicy.PhysicalAllowed)
 
         val defaultRequest = decodeDeviceRequest(
-            """{"id":"req-1","owner":"owner","command":"intent","args":{"package":"com.example"}}""",
+            """{"id":"req-1","owner":"$owner","command":"intent","args":{"package":"com.example"}}""",
         ).assertSuccess()
-        runBlocking { router.execute(defaultRequest) }.assertSuccess()
-        coVerify(exactly = 1) { control.executeStep("owner", any(), ActionDisplay.Hidden, any()) }
+        router.execute(defaultRequest).assertSuccess()
+        coVerify(exactly = 1) { backend.launchIntent(owner, DisplayPolicy.PhysicalAllowed, ActionDisplay.Hidden, any()) }
 
         val mainScreenRequest = decodeDeviceRequest(
-            """{"id":"req-2","owner":"owner","command":"intent","args":{"package":"com.example","hidden":false}}""",
+            """{"id":"req-2","owner":"$owner","command":"intent","args":{"package":"com.example","hidden":false}}""",
         ).assertSuccess()
-        runBlocking { router.execute(mainScreenRequest) }.assertSuccess()
-        coVerify(exactly = 1) { control.executeStep("owner", any(), ActionDisplay.Physical, any()) }
+        router.execute(mainScreenRequest).assertSuccess()
+        coVerify(exactly = 1) { backend.launchIntent(owner, DisplayPolicy.PhysicalAllowed, ActionDisplay.Physical, any()) }
 
-        every { control.displayPolicy("owner") } returns Result.Success(DisplayPolicy.VirtualOnly)
-        assertEquals("policy_denied", runBlocking { router.execute(mainScreenRequest) }.assertFailure().code)
-        coVerify(exactly = 1) { control.executeStep("owner", any(), ActionDisplay.Physical, any()) }
+        control.resume(owner, DisplayPolicy.VirtualOnly)
+        assertEquals("policy_denied", router.execute(mainScreenRequest).assertFailure().code)
+        coVerify(exactly = 1) { backend.launchIntent(owner, any(), ActionDisplay.Physical, any()) }
+        control.unregister(owner)
     }
 
     @Test
@@ -150,19 +171,59 @@ class DeviceActionBoundaryTest {
     }
 
     private fun validate(policy: DisplayPolicy, command: String, source: String): Result<String, DeviceError> {
-        val decoded = decodeDeviceRequest("""{"id":"req","owner":"owner","command":"$command","args":$source}""")
-        val request = when (decoded) {
-            is Result.Failure -> return Result.Failure(decoded.error.error)
-            is Result.Success -> decoded.value
+        lateinit var outcome: Result<String, DeviceError>
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val control = createControl(dispatcher, mockBackend())
+            val owner = control.register(policy)
+            val decoded = decodeDeviceRequest("""{"id":"req","owner":"$owner","command":"$command","args":$source}""")
+            outcome = when (decoded) {
+                is Result.Failure -> Result.Failure(decoded.error.error)
+                is Result.Success -> {
+                    val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+                    val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, mockk(), mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
+                    when (val result = router.execute(decoded.value)) {
+                        is Result.Failure -> result
+                        is Result.Success -> Result.Success(controlStepCommand((decoded.value.operation as IncomingDeviceOperation.Control).step))
+                    }
+                }
+            }
+            control.unregister(owner)
         }
-        val control = mockk<AndroidDeviceControl> {
-            every { displayPolicy("owner") } returns Result.Success(policy)
-            coEvery { executeStep("owner", any(), any(), any()) } returns Result.Success(DeviceResult.Completed)
+        return outcome
+    }
+
+    private fun mockBackend(): DeviceAdbBackend = mockk {
+        every { forget(any()) } returns Unit
+        coEvery { launchIntent(any(), any(), any(), any()) } returns Result.Success(LaunchResult(true))
+        coEvery { screenshot(any(), any()) } returns Result.Success(ScreenshotResult("shot", 0, 0, "/p.png", 10, 10, 10, 10, 1.0, 1.0))
+        coEvery { tap(any(), any(), any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { longPress(any(), any(), any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { swipe(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { type(any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { editorAction(any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { press(any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { waitForIdle(any(), any(), any()) } returns Result.Success(Unit)
+    }
+
+    private fun createControl(dispatcher: CoroutineDispatcher, backend: DeviceAdbBackend): AndroidDeviceControl {
+        val dispatchers = mockDispatchers(dispatcher)
+        val connection = mockk<AdbConnection> {
+            every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 0)).asStateFlow()
         }
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk(), mockk(relaxed = true))
-        return when (val outcome = runBlocking { router.execute(request) }) {
-            is Result.Failure -> outcome
-            is Result.Success -> Result.Success(controlStepCommand((request.operation as IncomingDeviceOperation.Control).step))
+        val setup = mockk<AndroidAdbSetup> {
+            every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow()
         }
+        val hiddenApps = mockk<HiddenApps> {
+            every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Hidden)
+            coEvery { release(any()) } returns Result.Success(Unit)
+        }
+        val credentials = mockk<ScreenCredentials> {
+            coEvery { requireUnlocked(any()) } returns Result.Success(Unit)
+        }
+        val inputSession = mockk<AdbInputSession>(relaxUnitFun = true) {
+            every { beginLease(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
+        }
+        return AndroidDeviceControl(connection, setup, hiddenApps, backend, inputSession, credentials, DeviceControlLeases(), dispatchers)
     }
 }

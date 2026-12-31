@@ -201,7 +201,7 @@ class AdbSetupStateTest {
     }
 
     @Test
-    fun disconnectPersistsDisabledStateAndRejectsAnOldEnableRequest() = runTest {
+    fun disconnectPersistsDisabledStateAndAdvancesGeneration() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
         val [setup] = adbSetup(context, dispatcher)
@@ -216,8 +216,6 @@ class AdbSetupStateTest {
         assertFalse(setup.state.value.enabled)
         assertEquals(previousGeneration + 1, setup.state.value.setupGeneration)
         assertFalse(context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", true))
-        assertEquals("Android debugging setup was cancelled.", setup.enableAutoConnect(previousGeneration).assertFailure())
-        assertFalse(setup.state.value.enabled)
         setup.enableAutoConnect().assertSuccess()
         runCurrent()
         assertTrue(setup.state.value.enabled)

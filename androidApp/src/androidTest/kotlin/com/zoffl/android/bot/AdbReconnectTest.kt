@@ -31,7 +31,7 @@ class AdbReconnectTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext
-    private val helper = "com.zoffl.android.bot.service.device.HiddenAppServer"
+    private val helper = "com.zoffl.android.bot.handler.device.HiddenAppServer"
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         instrumentation.uiAutomation.executeShellCommand(command)

@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -210,6 +211,7 @@ class AdbSetupValidationTest {
             val notification = awaitPairingNotification()
             val pair = checkNotNull(notification.pairingCodeAction())
             val cancel = notification.actions.first { it.title.toString() == "Cancel" }
+            SystemClock.sleep(250)
             reply(pair, code)
             compose.waitUntil(5_000) {
                 pairingNotification()?.pairingCodeAction()?.let { it.actionIntent != pair.actionIntent } == true

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import com.zoffl.android.bot.fixtures.mockDispatchers
+import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.android.bot.gateway.device.HiddenTaskSelection
 import com.zoffl.android.bot.gateway.device.HiddenTasks
@@ -17,6 +18,7 @@ import com.zoffl.android.bot.gateway.device.selectHiddenLaunchTarget
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
+import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -190,14 +192,14 @@ class HiddenLaunchPlanTest {
 
         app.moveTaskFailure = null
         app.removeTaskFailure = SecurityException("Remove denied")
-        session.destroyVirtualDisplay()
+        session.close()
         assertTrue(app.removedTaskIds.isEmpty())
     }
 
     @Test
     fun hiddenTasksReportsStartActivityAndRemovesDisplayTasks() = runTest {
         val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
-        val tasks = HiddenTasks(app, dispatchers).also { it.initialize().assertSuccess() }
+        val tasks = HiddenTasks(app, mockk<HiddenShell>(relaxed = true), dispatchers).also { it.initialize().assertSuccess() }
         val spec = IntentLaunchSpec(action = Intent.ACTION_MAIN, component = component.flattenToString())
         app.startActivityResult = -91
         val rejected = tasks.startActivity(spec, 2, 41).assertFailure()

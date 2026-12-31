@@ -160,14 +160,14 @@ fun withHiddenDisplaySession(
             Result.Success("")
         }
     }
-    val tasks = HiddenTasks(app, dispatchers).also { it.initialize().assertSuccess() }
+    val tasks = HiddenTasks(app, shell, dispatchers).also { it.initialize().assertSuccess() }
     val previewProvider = provider ?: mockk(relaxed = true) {
         coEvery { open(any()) } returns Result.Success(Unit)
         coEvery { sendBuffer(any()) } returns Result.Success(true)
         coEvery { close() } just Runs
     }
     val gateway = HiddenVirtualDisplayGateway(app, shell, previewProvider, dispatchers)
-    val session = HiddenDisplaySession(tasks, gateway, shell, dispatchers)
+    val session = HiddenDisplaySession(tasks, gateway, dispatchers)
     val preview = HiddenPreviewSession(gateway, dispatchers)
     val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
         session.takeovers.collect { events += it }

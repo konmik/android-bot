@@ -37,7 +37,7 @@ fun linuxProcesses(app: Application): LinuxProcesses {
 suspend fun runGuestCommand(processes: LinuxProcesses, cwd: String, owner: String, command: String, timeout: Long): String =
     withContext(Dispatchers.IO) {
         withTimeout(timeout) {
-            val policy = GlobalContext.get().get<AndroidDeviceControl>().displayPolicy(owner).assertSuccess()
+            val policy = GlobalContext.get().get<AndroidDeviceControl>().ownerContext(owner).assertSuccess().policy
             val output = processes.runShell(cwd, command, owner, policy, 65536).assertSuccess()
             assertEquals(output.output + output.errors, 0, output.exitCode)
             output.output.trim()

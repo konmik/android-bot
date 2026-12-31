@@ -79,7 +79,7 @@ class ProviderProtocolFailureTest {
                 runCurrent()
                 assertFalse(transport.working())
                 assertEquals(1, transport.closures)
-                assertEquals("invalid_owner", transport.deviceControl.displayPolicy(transport.owner).assertFailure().code)
+                assertEquals("invalid_owner", transport.deviceControl.ownerContext(transport.owner).assertFailure().code)
             }
         }
     }

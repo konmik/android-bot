@@ -5,8 +5,10 @@ import android.content.Context
 import com.zoffl.android.bot.gateway.device.AndroidKeyguard
 import com.zoffl.android.bot.gateway.device.HiddenAppProcessLock
 import com.zoffl.android.bot.gateway.device.HiddenAppSocketTransport
+import com.zoffl.android.bot.gateway.device.HiddenDeviceInputGateway
 import com.zoffl.android.bot.gateway.device.HiddenGestureCanceller
 import com.zoffl.android.bot.gateway.device.HiddenInputFocus
+import com.zoffl.android.bot.gateway.device.HiddenInputMethodGateway
 import com.zoffl.android.bot.gateway.device.HiddenInputProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenPreviewProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenShell
@@ -14,11 +16,12 @@ import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.HiddenVirtualDisplayGateway
 import com.zoffl.android.bot.gateway.device.InstalledApps
 import com.zoffl.android.bot.gateway.device.ScreenUnlock
-import com.zoffl.android.bot.service.device.HiddenAppCommandExecutor
-import com.zoffl.android.bot.service.device.HiddenAppService
-import com.zoffl.android.bot.service.device.HiddenAppUnlockHandler
-import com.zoffl.android.bot.service.device.HiddenInputController
-import com.zoffl.android.bot.service.device.HiddenTextInputController
+import com.zoffl.android.bot.handler.device.HiddenAppCommandHandler
+import com.zoffl.android.bot.handler.device.HiddenAppHandler
+import com.zoffl.android.bot.handler.device.HiddenAppRecoveryHandler
+import com.zoffl.android.bot.handler.device.HiddenAppUnlockHandler
+import com.zoffl.android.bot.handler.device.HiddenInputHandler
+import com.zoffl.android.bot.handler.device.HiddenTextInputHandler
 import com.zoffl.android.bot.stateful.device.HiddenAppOwners
 import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
 import com.zoffl.android.bot.stateful.device.HiddenPreviewSession
@@ -52,19 +55,22 @@ class PrivilegedModuleGraphTest {
             assertSame(koin.get<HiddenTasks>(), koin.get<HiddenTasks>())
             assertSame(koin.get<HiddenInputFocus>(), koin.get<HiddenInputFocus>())
             assertSame(koin.get<HiddenGestureCanceller>(), koin.get<HiddenGestureCanceller>())
+            assertSame(koin.get<HiddenDeviceInputGateway>(), koin.get<HiddenDeviceInputGateway>())
+            assertSame(koin.get<HiddenInputMethodGateway>(), koin.get<HiddenInputMethodGateway>())
             assertSame(koin.get<HiddenPreviewProviderGateway>(), koin.get<HiddenPreviewProviderGateway>())
             assertSame(koin.get<HiddenVirtualDisplayGateway>(), koin.get<HiddenVirtualDisplayGateway>())
             assertSame(koin.get<HiddenInputProviderGateway>(), koin.get<HiddenInputProviderGateway>())
             assertSame(koin.get<InstalledApps>(), koin.get<InstalledApps>())
             assertSame(koin.get<HiddenDisplaySession>(), koin.get<HiddenDisplaySession>())
             assertSame(koin.get<HiddenPreviewSession>(), koin.get<HiddenPreviewSession>())
-            assertSame(koin.get<HiddenInputController>(), koin.get<HiddenInputController>())
-            assertSame(koin.get<HiddenTextInputController>(), koin.get<HiddenTextInputController>())
+            assertSame(koin.get<HiddenInputHandler>(), koin.get<HiddenInputHandler>())
+            assertSame(koin.get<HiddenTextInputHandler>(), koin.get<HiddenTextInputHandler>())
             assertSame(koin.get<AndroidKeyguard>(), koin.get<AndroidKeyguard>())
             assertSame(koin.get<ScreenUnlock>(), koin.get<ScreenUnlock>())
             assertSame(koin.get<HiddenAppUnlockHandler>(), koin.get<HiddenAppUnlockHandler>())
-            assertSame(koin.get<HiddenAppCommandExecutor>(), koin.get<HiddenAppCommandExecutor>())
-            assertSame(koin.get<HiddenAppService>(), koin.get<HiddenAppService>())
+            assertSame(koin.get<HiddenAppCommandHandler>(), koin.get<HiddenAppCommandHandler>())
+            assertSame(koin.get<HiddenAppRecoveryHandler>(), koin.get<HiddenAppRecoveryHandler>())
+            assertSame(koin.get<HiddenAppHandler>(), koin.get<HiddenAppHandler>())
         } finally {
             runBlocking {
                 container.koin.get<HiddenPreviewSession>().close()

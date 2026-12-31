@@ -7,13 +7,15 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
+import com.zoffl.android.bot.gateway.device.DeviceSocketRetentionId
 import com.zoffl.android.bot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.android.bot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.TaskSchedule
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceSocketServer
 import com.zoffl.android.bot.ScheduleService
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
@@ -22,8 +24,10 @@ import com.zoffl.android.bot.stateful.projects.ProjectLock
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.testDeviceControl
 import com.zoffl.android.bot.util.Result
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.spyk
 import java.time.Instant
@@ -31,6 +35,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -96,12 +101,15 @@ class ScheduleResumeTest {
             schedules,
             mockk<AndroidAdbSetup> { coEvery { start() } returns false },
             mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Result.Success(Unit) },
-            mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) },
+            mockk<DeviceSocketGateway> {
+                coEvery { retain() } returns Result.Success(DeviceSocketRetentionId("resume-socket"))
+                coEvery { release(any()) } just Runs
+            },
             projects,
             mockk(),
             deviceControl,
             ProjectLock(mockDispatchers()),
-            mockk(),
+            ScheduleWakeLock(app),
             mockDispatchers(dispatcher, Dispatchers.Main.immediate),
             mockk(relaxed = true),
             mockCrashReporter(),
@@ -110,20 +118,29 @@ class ScheduleResumeTest {
 
     @Test
     fun repeatedActivityResumeKeepsAnAlreadyDueOccurrenceAndExecutesItOnce() = runTest {
-        val fixture = Fixture(StandardTestDispatcher(testScheduler)).seed()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val fixture = Fixture(dispatcher).seed()
         val schedules = fixture.schedules()
-        schedules.resume().assertSuccess()
-        fixture.now = Instant.parse("2026-01-01T00:01:01Z")
+        val controller = ServiceController.of(fixture.service(schedules), Intent())
+        try {
+            controller.create()
+            schedules.resume().assertSuccess()
+            fixture.now = Instant.parse("2026-01-01T00:01:01Z")
 
-        repeat(2) { schedules.resume().assertSuccess() }
+            repeat(2) { schedules.resume().assertSuccess() }
 
-        assertEquals(fixture.task.nextRunAt, fixture.armed.getValue(fixture.task.id))
-        val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
-        val result = fixture.service(schedules).execute(claimed).assertSuccess()
-        schedules.finish(claimed, result.first, result.second).assertSuccess()
-        assertEquals(1, fixture.executions)
-        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id))
-        assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt).assertSuccess())
+            assertEquals(fixture.task.nextRunAt, fixture.armed.getValue(fixture.task.id))
+            controller.get().onStartCommand(dueScheduleIntent(fixture.task), 0, 1)
+            runCurrent()
+            assertEquals(1, fixture.executions)
+            assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id))
+            assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
+        } finally {
+            controller.destroy()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

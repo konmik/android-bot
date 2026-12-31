@@ -12,6 +12,7 @@ import android.net.Uri
 import com.zoffl.android.bot.DeviceTestOwners
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.device.DeviceResult
+import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
 import com.zoffl.android.bot.gateway.device.IncomingDeviceRequest
@@ -22,7 +23,7 @@ import com.zoffl.android.bot.gateway.projects.ProjectStore
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
-import com.zoffl.android.bot.stateful.device.DeviceCommandRouter
+import com.zoffl.android.bot.handler.device.DeviceCommandHandler
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats
@@ -63,22 +64,23 @@ class UserNotificationContractsTest {
         mockDispatchers(dispatcher),
     )
 
-    private fun router(device: AndroidDeviceControl, dispatcher: CoroutineDispatcher, service: NotificationManager = manager): DeviceCommandRouter {
+    private fun router(device: AndroidDeviceControl, dispatcher: CoroutineDispatcher, service: NotificationManager = manager): DeviceCommandHandler {
         val store = ProjectStore(app, AgentStorage(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         val registry = mockk<ProjectSessionRegistry> {
             every { state } returns MutableStateFlow(ProjectSessionRegistryState())
             every { rejectedPrompts } returns emptyFlow()
         }
-        return DeviceCommandRouter(
+        val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
+        return DeviceCommandHandler(
             mockk(),
             notifications(dispatcher, service),
             ProjectChats(store, ProjectLock(mockDispatchers()), registry, mockk(), mockDispatchers(dispatcher)),
             mockk(),
-            mockk(),
-            mockk(),
             device,
             mockk(),
             mockk(relaxed = true),
+            socketGateway,
+            mockDispatchers(dispatcher),
         )
     }
 

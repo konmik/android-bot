@@ -123,11 +123,11 @@ class ConversationProtocolFailureTest {
             assertTrue(owner.isNotEmpty())
             val retiring = async { session.retire() }
             runCurrent()
-            device.displayPolicy(owner).assertSuccess()
+            device.ownerContext(owner).assertSuccess()
             release.complete(Unit)
             runCurrent()
             retiring.await().assertSuccess()
-            assertEquals("invalid_owner", device.displayPolicy(owner).assertFailure().code)
+            assertEquals("invalid_owner", device.ownerContext(owner).assertFailure().code)
             verify(exactly = 1) { host.closeSession(worker) }
             verify(exactly = 0) { host.events(any()) }
             verify(exactly = 0) { host.send(any(), any()) }
@@ -160,7 +160,7 @@ class ConversationProtocolFailureTest {
         val session = conversationSession(deviceControl = device, host = host, ioDispatcher = dispatcher)
 
         fun assertReleased() {
-            assertEquals("invalid_owner", device.displayPolicy(owner).assertFailure().code)
+            assertEquals("invalid_owner", device.ownerContext(owner).assertFailure().code)
         }
     }
 }
