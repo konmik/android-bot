@@ -116,7 +116,6 @@ android {
     sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/kotlin")
     sourceSets.getByName("androidTest").kotlin.srcDir("../shared/src/testSupport/kotlin")
     namespace = "com.zoffl.android.bot"
-    assetPacks += listOf(":runtimeAssets")
     compileSdk {
         version = release(libs.versions.android.compileSdk.get().toInt()) {
             minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()

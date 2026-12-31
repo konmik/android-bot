@@ -34,7 +34,6 @@ dependencyResolutionManagement {
 include(":shared")
 include(":privilegedProcess")
 include(":androidApp")
-include(":runtimeAssets")
 include(":coverageCompatibility")
 project(":coverageCompatibility").projectDir = file("android-tooling/coverage-compatibility")
 include(":testTimeout")

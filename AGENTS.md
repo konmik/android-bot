@@ -12,11 +12,14 @@ The agent calls remote AI models, works with local project files and shell tools
 
 Run from the repository root:
 
-- `.\gradlew.bat :androidApp:assembleDebug` builds the APK and prepares runtime assets; preparation requires Python and Node.js.
+- `.\gradlew.bat :androidApp:assembleDebug` builds the development APK and prepares runtime assets; preparation requires Python and Node.js.
+- `python scripts/release/prepare_github_release.py` builds and verifies the two split signed APKs (`arm64-v8a` and `x86_64`) for GitHub Releases.
 - `.\gradlew.bat check` runs source checks, strategy/CRAP/runtime tests, debug lint, debug unit tests, and debug Android tests.
 - `.\gradlew.bat checkAll` builds debug and release APKs and runs every source check, inspection, lint, unit test, Android test, slow test, coverage verification, and CRAP check.
 - `.\gradlew.bat :androidApp:connectedDebugAndroidTest` tests the app UI.
 - `node --test "tests/runtime/*.test.mjs"` tests runtime scripts.
+
+The app is distributed only through GitHub Releases, not Google Play. Only build the debug APK for development and the two split signed APKs for GitHub Releases; do not add AAB, Play Asset Delivery, or other Google Play packaging.
 
 Run `.\gradlew.bat checkAll` before merging changes or when all checks, tests, coverage verification, and CRAP checks are required. Fix any failures before merging.
 
