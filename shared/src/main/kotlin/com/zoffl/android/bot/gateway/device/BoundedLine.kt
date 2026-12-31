@@ -1,7 +1,7 @@
 package com.zoffl.android.bot.gateway.device
 
 import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.util.closeQuietly
+import com.zoffl.android.bot.util.runQuietly
 import java.io.Closeable
 import java.io.Reader
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,7 +20,7 @@ suspend fun <T> withCancellationAbort(onCancel: () -> Unit, block: suspend () ->
     val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
         suspendCancellableCoroutine<Nothing> { cont ->
             cont.invokeOnCancellation {
-                if (!finished.get()) onCancel()
+                if (!finished.get()) runQuietly(onCancel)
             }
         }
     }
@@ -41,7 +41,7 @@ suspend fun readBoundedLine(
     abortTarget: Closeable? = null,
 ): Result<String?, DeviceError> = withContext(ioDispatcher) {
     if (abortTarget != null) {
-        withCancellationAbort(abortTarget::closeQuietly) {
+        withCancellationAbort(abortTarget::close) {
             readBoundedLineBlocking(currentCoroutineContext(), reader, maximumChars, overflowError)
         }
     } else {

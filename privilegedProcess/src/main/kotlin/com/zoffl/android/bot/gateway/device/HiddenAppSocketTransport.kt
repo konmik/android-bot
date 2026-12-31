@@ -4,7 +4,6 @@ import android.system.Os
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
-import com.zoffl.android.bot.util.closeQuietly
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.runQuietly
@@ -93,7 +92,7 @@ class HiddenAppSocketTransport(private val dispatchers: AppDispatchers) {
 
     private fun closePreviousReconnectEndpoint(previous: ReconnectEndpoint?) {
         val endpoint = previous ?: return
-        endpoint.listener.closeQuietly()
+        runQuietly(endpoint.listener::close)
     }
 
     private fun reconnectOpenErrorMessage(error: Exception): String =
@@ -139,7 +138,7 @@ class HiddenAppSocketTransport(private val dispatchers: AppDispatchers) {
 
     suspend fun closeReconnectListener() {
         val endpoint = lifecycleMutex.withLock { reconnectEndpoint.getAndSet(null) } ?: return
-        withContext(NonCancellable + dispatchers.io) { endpoint.listener.closeQuietly() }
+        withContext(NonCancellable + dispatchers.io) { runQuietly(endpoint.listener::close) }
     }
 
     private suspend fun enqueueFrame(frame: String) {
@@ -193,7 +192,7 @@ class HiddenAppSocketTransport(private val dispatchers: AppDispatchers) {
 
     private fun closeConnectionIo(connection: ActiveConnection) {
         val socket = connection.socket
-        if (socket != null) socket.closeQuietly() else runQuietly(connection.output::flush)
+        if (socket != null) runQuietly(socket::close) else runQuietly(connection.output::flush)
     }
 
     private suspend fun readNextLine(connection: ActiveConnection): Result<LineOutcome, DeviceError> = try {
@@ -218,13 +217,13 @@ class HiddenAppSocketTransport(private val dispatchers: AppDispatchers) {
         val socket = Socket()
         var connected = false
         return try {
-            withCancellationAbort(socket::closeQuietly) {
+            withCancellationAbort(socket::close) {
                 val result = connectAndAttachCallback(socket, port, secret)
                 connected = result is Result.Success
                 result
             }
         } finally {
-            if (!connected) socket.closeQuietly()
+            if (!connected) runQuietly(socket::close)
         }
     }
 
@@ -268,11 +267,11 @@ class HiddenAppSocketTransport(private val dispatchers: AppDispatchers) {
     }
 
     private suspend fun acceptReconnectClient(listener: ServerSocket): Socket? =
-        withCancellationAbort(listener::closeQuietly) {
+        withCancellationAbort(listener::close) {
             try {
                 val socket = runInterruptible(dispatchers.io) { listener.accept() }
                 if (!currentCoroutineContext().isActive) {
-                    socket.closeQuietly()
+                    runQuietly(socket::close)
                     currentCoroutineContext().ensureActive()
                 }
                 socket
@@ -287,12 +286,12 @@ class HiddenAppSocketTransport(private val dispatchers: AppDispatchers) {
     private suspend fun authenticateReconnectClient(client: Socket, secret: String): Boolean {
         var accepted = false
         return try {
-            withCancellationAbort(client::closeQuietly) {
+            withCancellationAbort(client::close) {
                 accepted = runReconnectAuthentication(client, secret)
                 accepted
             }
         } finally {
-            if (!accepted) client.closeQuietly()
+            if (!accepted) runQuietly(client::close)
         }
     }
 

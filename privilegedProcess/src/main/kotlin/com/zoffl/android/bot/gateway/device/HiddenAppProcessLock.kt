@@ -6,7 +6,6 @@ import android.system.OsConstants
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
-import com.zoffl.android.bot.util.closeQuietly
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.runQuietly
 import java.io.File
@@ -201,7 +200,7 @@ class HiddenAppProcessLock(private val dispatchers: AppDispatchers) {
 
     private fun releaseFileLock(lock: FileLock?, file: RandomAccessFile?) {
         lock?.let { runQuietly { if (it.isValid) it.release() } }
-        file?.closeQuietly()
+        file?.let { runQuietly(it::close) }
     }
 
     private fun removeOwnPidFile(pidFile: File) = runQuietly {

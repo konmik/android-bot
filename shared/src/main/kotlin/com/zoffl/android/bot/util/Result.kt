@@ -1,6 +1,5 @@
 package com.zoffl.android.bot.util
 
-import java.io.Closeable
 import kotlin.coroutines.cancellation.CancellationException
 
 sealed class Result<out T, out E> private constructor() {
@@ -43,9 +42,3 @@ inline fun <T, E> captureResult(mapError: (Exception) -> E, block: () -> T): Res
 
 inline fun <T> captureResult(message: String, block: () -> T): Result<T, String> =
     captureResult({ message }, block)
-
-fun runQuietly(block: () -> Unit) {
-    captureResult({}, block).handleFailure { }
-}
-
-fun Closeable.closeQuietly() = runQuietly { close() }

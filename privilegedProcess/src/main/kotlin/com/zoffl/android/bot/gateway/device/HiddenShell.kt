@@ -2,7 +2,6 @@ package com.zoffl.android.bot.gateway.device
 
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.util.closeQuietly
 import com.zoffl.android.bot.util.runQuietly
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -102,8 +101,8 @@ class HiddenShell(private val dispatchers: AppDispatchers) {
 
     private fun closeProcess(process: Process) {
         destroyProcessQuietly(process)
-        process.inputStream.closeQuietly()
-        process.outputStream.closeQuietly()
-        process.errorStream.closeQuietly()
+        runQuietly(process.inputStream::close)
+        runQuietly(process.outputStream::close)
+        runQuietly(process.errorStream::close)
     }
 }

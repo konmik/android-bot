@@ -2,7 +2,6 @@ package com.zoffl.android.bot.gateway.device
 
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
-import com.zoffl.android.bot.util.closeQuietly
 import com.zoffl.android.bot.util.getOrElse
 import java.net.Socket
 import java.security.MessageDigest
@@ -30,7 +29,7 @@ private suspend fun authenticatePeer(
     expectRole: String,
     failureMessage: String,
 ): Result<Unit, String> = withContext(ioDispatcher) {
-    withCancellationAbort(socket::closeQuietly) {
+    withCancellationAbort(socket::close) {
         exchangeHelperProofs(socket, secret, sendFirst, sendRole, expectRole, failureMessage)
     }
 }

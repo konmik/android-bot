@@ -10,7 +10,6 @@ import android.util.DisplayMetrics
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.util.closeQuietly
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.runQuietly
 import java.io.ByteArrayOutputStream
@@ -229,9 +228,9 @@ private fun screenshotFailure(): Result<Bitmap, DeviceError> =
 private fun cleanupScreencap(process: SystemProcess, decoded: Bitmap?, succeeded: Boolean) {
     if (!succeeded) recycleIfFailed(decoded)
     destroyLiveProcess(process)
-    process.inputStream.closeQuietly()
-    process.outputStream.closeQuietly()
-    process.errorStream.closeQuietly()
+    runQuietly(process.inputStream::close)
+    runQuietly(process.outputStream::close)
+    runQuietly(process.errorStream::close)
 }
 
 private fun recycleIfFailed(decoded: Bitmap?) {

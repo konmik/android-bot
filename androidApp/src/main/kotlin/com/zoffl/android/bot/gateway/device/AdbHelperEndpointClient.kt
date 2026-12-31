@@ -5,9 +5,9 @@ import android.util.AtomicFile
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.appJson
 import com.zoffl.android.bot.util.captureResult
-import com.zoffl.android.bot.util.closeQuietly
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.runQuietly
 import com.zoffl.android.bot.util.writeAtomically
 import io.github.muntashirakon.adb.AdbStream
 import java.io.BufferedReader
@@ -83,7 +83,7 @@ class AdbHelperEndpointClient(
     private suspend fun acceptHelperSocket(
         connecting: AdbConnectionAttempt,
         listener: ServerSocket,
-    ): Socket = withCancellationAbort(listener::closeQuietly) {
+    ): Socket = withCancellationAbort(listener::close) {
         runInterruptible(ioDispatcher) { listener.accept().also(connecting::own) }.also {
             it.soTimeout = 10_000
         }
@@ -110,7 +110,7 @@ class AdbHelperEndpointClient(
     }
 
     private suspend fun authenticateAndAwaitReady(socket: Socket, secret: String): Result<BufferedReader, String> =
-        withCancellationAbort(socket::closeQuietly) {
+        withCancellationAbort(socket::close) {
             authenticateHelper(socket, secret, ioDispatcher).getOrElse { return@withCancellationAbort Result.Failure(it) }
             val reader = runInterruptible(ioDispatcher) { socket.getInputStream().bufferedReader(Charsets.UTF_8) }
             val event = readHelperReadyEvent(reader, ioDispatcher).getOrElse { return@withCancellationAbort Result.Failure(it) }
@@ -120,7 +120,7 @@ class AdbHelperEndpointClient(
         }
 
     private suspend fun signalBootstrapReadyAndDrain(bootstrap: AdbStream): Result<Unit, String> =
-        withCancellationAbort(bootstrap::closeQuietly) {
+        withCancellationAbort(bootstrap::close) {
             runInterruptible(ioDispatcher) {
                 bootstrap.openOutputStream().write(10)
                 readBootstrapCompletion(bootstrap)
@@ -195,7 +195,7 @@ class AdbHelperEndpointClient(
     private fun releaseAndClose(owner: AdbConnectionAttempt?, resource: Closeable?) {
         if (resource == null) return
         owner?.release(resource)
-        resource.closeQuietly()
+        runQuietly(resource::close)
     }
 
     suspend fun shutdownSavedHelper(endpoint: HelperReconnectEndpoint) {
@@ -244,7 +244,7 @@ class AdbHelperEndpointClient(
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
         owner: AdbConnectionAttempt?,
-    ): Triple<Socket, BufferedReader, WireHelperReadyEvent>? = withCancellationAbort(socket::closeQuietly) {
+    ): Triple<Socket, BufferedReader, WireHelperReadyEvent>? = withCancellationAbort(socket::close) {
         owner?.own(socket)
         runInterruptible(ioDispatcher) { socket.connect(InetSocketAddress("127.0.0.1", endpoint.port), connectTimeoutMs) }
         socket.soTimeout = readTimeoutMs
@@ -262,7 +262,7 @@ class AdbHelperEndpointClient(
 
     private suspend fun requestHelperShutdown(socket: Socket, reader: BufferedReader) {
         try {
-            withCancellationAbort(socket::closeQuietly) {
+            withCancellationAbort(socket::close) {
                 sendShutdownFrame(socket)
                 readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher, socket)
             }
