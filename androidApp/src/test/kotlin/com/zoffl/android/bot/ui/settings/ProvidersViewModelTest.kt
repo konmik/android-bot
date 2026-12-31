@@ -7,10 +7,9 @@ import com.zoffl.android.bot.gateway.settings.ModelEffort
 import com.zoffl.android.bot.gateway.settings.ModelProvider
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.modelRefOf
-import com.zoffl.android.bot.result.assertFailure
-import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.settings.ProviderSetupState
+import com.zoffl.android.bot.ui.settings.providers.ModelEffortUi
 import com.zoffl.android.bot.ui.settings.providers.ProvidersUiState
 import com.zoffl.android.bot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.android.bot.util.Result
@@ -20,7 +19,6 @@ import io.mockk.coVerify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -49,6 +47,8 @@ class ProvidersViewModelTest {
         modelEffort = firstEffort,
     )
 
+    private fun ModelEffortUi?.selectedLevel(): String? = this?.options?.firstOrNull { it.selected }?.level
+
     @Test fun openingProvidersLoadsOnceAndAFreshEntryCanRecoverAfterFailure() = test { store ->
         var attempts = 0
         val catalog = ProviderCatalog()
@@ -71,6 +71,7 @@ class ProvidersViewModelTest {
         val loaded = assertIs<ProvidersUiState.Loaded>(secondEntry.state.value)
         assertEquals(UiText.Resource(R.string.providers_no_default_model), loaded.defaultModel.modelName)
         assertNull(loaded.defaultModel.providerName)
+        assertTrue(loaded.providers.showEmptyState)
     }
 
     @Test fun leavingProvidersCancelsItsWaitForTheCatalogue() = test { store ->
@@ -101,19 +102,19 @@ class ProvidersViewModelTest {
         store.put("providers", model)
         runCurrent()
 
-        val saving = async { model.selectEffort(modelRefOf(first), "high") }
+        model.selectEffort(modelRefOf(first), "high")
         runCurrent()
-        assertFalse(saving.isCompleted)
         val whileSaving = assertIs<ProvidersUiState.Loaded>(model.state.value)
         assertEquals(UiText.Literal("First"), whileSaving.defaultModel.modelName)
-        assertEquals("low", whileSaving.defaultModel.effort?.selectedLevel)
+        assertEquals("low", whileSaving.defaultModel.effort.selectedLevel())
+        assertFalse(whileSaving.defaultModel.effort!!.enabled)
 
         saved.complete(Unit)
-        saving.await().assertSuccess()
         runCurrent()
         val afterSave = assertIs<ProvidersUiState.Loaded>(model.state.value)
-        assertEquals("high", afterSave.defaultModel.effort?.selectedLevel)
-        assertNull(afterSave.defaultModel.effort?.error)
+        assertEquals("high", afterSave.defaultModel.effort.selectedLevel())
+        assertTrue(afterSave.defaultModel.effort!!.enabled)
+        assertNull(afterSave.defaultModel.effortError)
 
         coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(modelRefOf(first), "high")) }
         assertTrue(session.queries.isEmpty())
@@ -126,11 +127,12 @@ class ProvidersViewModelTest {
         store.put("providers", model)
         runCurrent()
 
-        assertEquals("Save failed", model.selectEffort(modelRefOf(first), "high").assertFailure())
+        model.selectEffort(modelRefOf(first), "high")
         runCurrent()
         val afterFailure = assertIs<ProvidersUiState.Loaded>(model.state.value)
-        assertEquals("low", afterFailure.defaultModel.effort?.selectedLevel)
-        assertEquals("Save failed", afterFailure.defaultModel.effort?.error)
+        assertEquals("low", afterFailure.defaultModel.effort.selectedLevel())
+        assertEquals("Save failed", afterFailure.defaultModel.effortError)
+        assertTrue(afterFailure.defaultModel.effort!!.enabled)
         assertTrue(session.queries.isEmpty())
     }
 
@@ -142,16 +144,16 @@ class ProvidersViewModelTest {
 
         session.state.value = providerFixtureState(initial.copy(defaultModel = modelRefOf(second), modelEffort = secondEffort))
         runCurrent()
-        assertEquals("medium", assertIs<ProvidersUiState.Loaded>(model.state.value).defaultModel.effort?.selectedLevel)
+        assertEquals("medium", assertIs<ProvidersUiState.Loaded>(model.state.value).defaultModel.effort.selectedLevel())
 
         val updated = secondEffort.copy(level = "high")
         coEvery { session.mock.setModelEffort(modelRefOf(second), "high") } coAnswers {
             session.state.value = providerFixtureState(initial.copy(defaultModel = modelRefOf(second), modelEffort = updated))
             Result.Success(Unit)
         }
-        model.selectEffort(modelRefOf(second), "high").assertSuccess()
+        model.selectEffort(modelRefOf(second), "high")
         runCurrent()
-        assertEquals("high", assertIs<ProvidersUiState.Loaded>(model.state.value).defaultModel.effort?.selectedLevel)
+        assertEquals("high", assertIs<ProvidersUiState.Loaded>(model.state.value).defaultModel.effort.selectedLevel())
         coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(modelRefOf(second), "high")) }
     }
 
@@ -171,9 +173,15 @@ class ProvidersViewModelTest {
 
         session.state.value = providerFixtureState(initial.copy(refreshing = true))
         runCurrent()
+        model.selectEffort(modelRefOf(first), "high")
+        runCurrent()
         val refreshing = assertIs<ProvidersUiState.Loaded>(model.state.value)
-        assertEquals("low", refreshing.defaultModel.effort?.selectedLevel)
-        assertTrue(refreshing.refreshing)
+        assertEquals("low", refreshing.defaultModel.effort.selectedLevel())
+        assertFalse(refreshing.defaultModel.enabled)
+        assertFalse(refreshing.defaultModel.effort!!.enabled)
+        assertTrue(refreshing.providers.refreshing)
+        assertFalse(refreshing.providers.addEnabled)
+        coVerify(exactly = 0) { session.mock.setModelEffort(any(), any()) }
     }
 
     private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {

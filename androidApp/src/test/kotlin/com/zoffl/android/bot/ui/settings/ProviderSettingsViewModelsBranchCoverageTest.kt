@@ -307,27 +307,30 @@ class ProviderSettingsViewModelsBranchCoverageTest {
         }
         val vm = ProvidersViewModel(scenario.mock).also { store.put("prov", it) }
         runCurrent()
-        assertIs<Result.Success<Unit>>(vm.selectEffort(refA, "low"))
-        assertIs<Result.Success<Unit>>(vm.selectEffort(refA, "extreme"))
-        assertIs<Result.Success<Unit>>(vm.selectEffort(refB, "high"))
+        vm.selectEffort(refA, "low")
+        vm.selectEffort(refA, "extreme")
+        vm.selectEffort(refB, "high")
+        runCurrent()
+        assertTrue(assertIs<ProvidersUiState.Loaded>(vm.state.value).defaultModel.effort!!.enabled)
 
-        val first = launch { vm.selectEffort(refA, "high") }
+        vm.selectEffort(refA, "high")
         runCurrent()
-        assertIs<Result.Failure<String>>(vm.selectEffort(refA, "high"))
+        assertFalse(assertIs<ProvidersUiState.Loaded>(vm.state.value).defaultModel.effort!!.enabled)
+        vm.selectEffort(refA, "high")
         gate.complete(Result.Failure("Server error"))
-        first.join()
         runCurrent()
-        assertEquals("Server error", assertIs<ProvidersUiState.Loaded>(vm.state.value).defaultModel.effort?.error)
+        assertEquals("Server error", assertIs<ProvidersUiState.Loaded>(vm.state.value).defaultModel.effortError)
+        assertTrue(assertIs<ProvidersUiState.Loaded>(vm.state.value).defaultModel.effort!!.enabled)
 
         val secondGate = CompletableDeferred<Result<Unit, String>>()
         coEvery { scenario.mock.setModelEffort(refA, "high") } coAnswers { secondGate.await() }
-        val second = launch { vm.selectEffort(refA, "high") }
+        vm.selectEffort(refA, "high")
         runCurrent()
         scenario.state.value = providerFixtureState(catalog.copy(defaultModel = refB, modelEffort = null))
         secondGate.complete(Result.Failure("Stale"))
-        second.join()
         runCurrent()
         assertNull(assertIs<ProvidersUiState.Loaded>(vm.state.value).defaultModel.effort)
+        assertNull(assertIs<ProvidersUiState.Loaded>(vm.state.value).defaultModel.effortError)
     }
 
     @Test

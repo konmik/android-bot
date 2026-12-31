@@ -19,7 +19,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +34,6 @@ import com.zoffl.android.bot.ui.settings.SettingsDestination
 import com.zoffl.android.bot.ui.settings.components.SettingsCategory
 import com.zoffl.android.bot.ui.settings.components.SettingsPage
 import com.zoffl.android.bot.ui.settings.components.SettingsRow
-import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -45,8 +43,6 @@ fun ProvidersScreen(
     model: ProvidersViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var savingEffort by remember { mutableStateOf(false) }
 
     SettingsPage(SettingsDestination.Providers(), loading = state is ProvidersUiState.Loading) {
         when (val current = state) {
@@ -54,20 +50,9 @@ fun ProvidersScreen(
             is ProvidersUiState.Failed -> Text(current.error.asString())
             is ProvidersUiState.Loaded -> ProvidersLoadedContent(
                 loaded = current,
-                savingEffort = savingEffort,
                 onDefaultModel = onDefaultModel,
                 onNavigate = onNavigate,
-                onSelectEffort = { targetModel, level ->
-                    if (savingEffort) return@ProvidersLoadedContent
-                    savingEffort = true
-                    scope.launch {
-                        try {
-                            model.selectEffort(targetModel, level)
-                        } finally {
-                            savingEffort = false
-                        }
-                    }
-                },
+                onSelectEffort = model::selectEffort,
             )
         }
     }
@@ -76,32 +61,50 @@ fun ProvidersScreen(
 @Composable
 private fun ProvidersLoadedContent(
     loaded: ProvidersUiState.Loaded,
-    savingEffort: Boolean,
     onDefaultModel: () -> Unit,
     onNavigate: (ProviderRoute) -> Unit,
     onSelectEffort: (ModelRef, String) -> Unit,
 ) {
-    val enabled = !loaded.refreshing
+    ProvidersSection(
+        section = loaded.providers,
+        onNavigate = onNavigate,
+    )
     DefaultModelSection(
         section = loaded.defaultModel,
-        enabled = enabled,
-        savingEffort = savingEffort,
         onDefaultModel = onDefaultModel,
         onSelectEffort = onSelectEffort,
     )
+    loaded.selectionError?.let { ProvidersErrorText(it) }
+}
+
+@Composable
+private fun ProvidersErrorText(message: String) {
+    Text(
+        message,
+        modifier = Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+    )
+}
+
+@Composable
+private fun ProvidersSection(
+    section: ProvidersSectionUi,
+    onNavigate: (ProviderRoute) -> Unit,
+) {
     SettingsCategory(
         stringResource(R.string.providers_category_providers),
-        loading = loaded.refreshing,
+        loading = section.refreshing,
         loadingLabel = stringResource(R.string.providers_refreshing),
     ) {
-        if (loaded.configuredProviders.isEmpty() && !loaded.refreshing) {
+        if (section.showEmptyState) {
             SettingsRow(stringResource(R.string.providers_none_configured))
         }
-        loaded.configuredProviders.forEach { provider ->
+        section.providers.forEach { provider ->
             SettingsRow(
                 provider.name,
                 provider.status.orEmpty(),
-                enabled = enabled && provider.configurable,
+                enabled = provider.enabled,
             ) {
                 onNavigate(provider.destination)
             }
@@ -109,26 +112,16 @@ private fun ProvidersLoadedContent(
         SettingsRow(
             stringResource(R.string.providers_add),
             stringResource(R.string.providers_add_summary),
-            enabled = enabled,
+            enabled = section.addEnabled,
         ) {
             onNavigate(ProviderRoute.Selection)
         }
-    }
-    loaded.selectionError?.let {
-        Text(
-            it,
-            modifier = Modifier.padding(horizontal = 16.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-        )
     }
 }
 
 @Composable
 private fun DefaultModelSection(
     section: DefaultModelSectionUi,
-    enabled: Boolean,
-    savingEffort: Boolean,
     onDefaultModel: () -> Unit,
     onSelectEffort: (ModelRef, String) -> Unit,
 ) {
@@ -137,54 +130,44 @@ private fun DefaultModelSection(
             SettingsRow(
                 section.modelName.asString(),
                 section.providerName.orEmpty(),
-                enabled = enabled,
+                enabled = section.enabled,
                 onClick = onDefaultModel,
             )
             section.effort?.let { effort ->
                 EffortSelector(
                     effort = effort,
-                    enabled = enabled && !savingEffort,
                     onSelect = { level -> onSelectEffort(effort.model, level) },
                 )
             }
         }
-        section.effort?.error?.let { error ->
-            Text(
-                error,
-                modifier = Modifier.padding(horizontal = 16.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+        section.effortError?.let { ProvidersErrorText(it) }
     }
 }
 
 @Composable
 private fun EffortSelector(
     effort: ModelEffortUi,
-    enabled: Boolean,
     onSelect: (String) -> Unit,
 ) {
-    var showDialog by remember(effort.model, enabled) { mutableStateOf(false) }
+    var showDialog by remember(effort.model, effort.enabled) { mutableStateOf(false) }
     val effortTitle = stringResource(R.string.providers_effort)
-    SettingsRow(effortTitle, effort.selectedLabel, enabled = enabled) { showDialog = true }
-    if (showDialog && enabled) AlertDialog(
+    SettingsRow(effortTitle, effort.selectedLabel, enabled = effort.enabled) { showDialog = true }
+    if (showDialog && effort.enabled) AlertDialog(
         onDismissRequest = { showDialog = false },
         title = { Text(effortTitle) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()) {
                 effort.options.forEach { option ->
-                    val selected = option.level == effort.selectedLevel
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                            .selectable(selected, role = Role.RadioButton, onClick = {
+                            .selectable(option.selected, role = Role.RadioButton, onClick = {
                                 showDialog = false
                                 onSelect(option.level)
                             }),
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = selected, onClick = null)
+                        RadioButton(selected = option.selected, onClick = null)
                         Text(
                             option.label,
                             style = MaterialTheme.typography.bodyLarge,

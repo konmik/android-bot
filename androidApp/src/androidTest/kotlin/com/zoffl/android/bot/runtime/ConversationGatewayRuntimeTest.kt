@@ -7,6 +7,7 @@ import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.chat.ChatState
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
+import com.zoffl.android.bot.testDeviceSocketGateway
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +29,13 @@ class ConversationGatewayRuntimeTest {
         val host = dependencies.get<AgentHostGateway>()
         val storage = dependencies.get<AgentStorage>()
         val id = UUID.randomUUID().toString()
-        val retention = host.retain().assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
+        val retention = try {
+            host.retain().assertSuccess()
+        } catch (error: Throwable) {
+            testDeviceSocketGateway().release(socketRetention)
+            throw error
+        }
         val session = conversationSession(
             deviceControl = dependencies.get<AndroidDeviceControl>(),
             host = host,
@@ -52,6 +59,7 @@ class ConversationGatewayRuntimeTest {
                     session.retire().assertSuccess()
                 } finally {
                     host.release(retention)
+                    testDeviceSocketGateway().release(socketRetention)
                     File(storage.sessionsDirectory(), id).deleteRecursively()
                 }
             }

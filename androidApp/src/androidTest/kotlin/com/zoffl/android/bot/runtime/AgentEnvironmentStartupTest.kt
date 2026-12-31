@@ -2,6 +2,7 @@ package com.zoffl.android.bot.runtime
 
 import androidx.test.filters.LargeTest
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
+import com.zoffl.android.bot.testDeviceSocketGateway
 import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
 import com.zoffl.android.bot.gateway.runtime.AgentStorage
 import com.zoffl.android.bot.gateway.runtime.DecodedWireEvent
@@ -36,7 +37,13 @@ class AgentEnvironmentStartupTest {
         val device = dependencies.get<AndroidDeviceControl>()
         val conversations = List(2) { UUID.randomUUID().toString() }
         val live = mutableListOf<Pair<HostSessionKey, String>>()
-        val retention = host.retain().assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
+        val retention = try {
+            host.retain().assertSuccess()
+        } catch (error: Throwable) {
+            testDeviceSocketGateway().release(socketRetention)
+            throw error
+        }
         suspend fun open(session: String): Pair<HostSessionKey, String> {
             val owner = device.register(DisplayPolicy.VirtualOnly)
             var admitted = false
@@ -87,6 +94,7 @@ class AgentEnvironmentStartupTest {
                     }
                 } finally {
                     host.release(retention)
+                    testDeviceSocketGateway().release(socketRetention)
                     for (id in conversations) File(storage.sessionsDirectory(), id).deleteRecursively()
                 }
             }
@@ -104,7 +112,13 @@ class AgentEnvironmentStartupTest {
         val projectCwd = "/projects/$projectFolder"
         val project = File(storage.projectsDirectory(), projectFolder)
         val session = File(storage.sessionsDirectory(), id)
-        val retention = host.retain().assertSuccess()
+        val socketRetention = testDeviceSocketGateway().retain().assertSuccess()
+        val retention = try {
+            host.retain().assertSuccess()
+        } catch (error: Throwable) {
+            testDeviceSocketGateway().release(socketRetention)
+            throw error
+        }
         suspend fun expectOpenFailure(message: String, cwd: String) {
             val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
             try {
@@ -142,6 +156,7 @@ class AgentEnvironmentStartupTest {
             }
         } finally {
             host.release(retention)
+            testDeviceSocketGateway().release(socketRetention)
             project.deleteRecursively()
             check(session.parentFile!!.canonicalFile == storage.sessionsDirectory().canonicalFile)
             session.deleteRecursively()

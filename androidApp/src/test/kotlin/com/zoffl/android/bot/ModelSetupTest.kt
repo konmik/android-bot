@@ -34,6 +34,7 @@ import com.zoffl.android.bot.TestApp as App
 import kotlinx.coroutines.CompletableDeferred
 import androidx.test.espresso.Espresso.pressBack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -55,6 +56,13 @@ class ModelSetupTest {
         }
         compose.onNodeWithText("Set up model").performClick()
         compose.onNodeWithText("Providers and models").assertIsDisplayed()
+        val providersBounds = compose.onNodeWithText("Providers").fetchSemanticsNode().boundsInRoot
+        val addProviderBounds = compose.onNodeWithText("Add provider").fetchSemanticsNode().boundsInRoot
+        val defaultModelBounds = compose.onNodeWithText("Default model").fetchSemanticsNode().boundsInRoot
+        val noDefaultBounds = compose.onNodeWithText("No default model").fetchSemanticsNode().boundsInRoot
+        assertTrue(providersBounds.bottom <= defaultModelBounds.top)
+        assertTrue(addProviderBounds.bottom <= defaultModelBounds.top)
+        assertTrue(defaultModelBounds.bottom <= noDefaultBounds.top)
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Choose a model").assertIsDisplayed()
         compose.onNodeWithText("Set up model").performClick()
