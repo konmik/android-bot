@@ -2,11 +2,9 @@
 
 ## Project Overview
 
-The app is an Android automation bot built with Kotlin Multiplatform and Compose. Its chat UI connects to a Pi coding agent running through Node.js in a bundled Linux environment under PRoot.
+The app is an Android automation bot built with Kotlin and Compose. Its chat UI connects to a Pi coding agent running through Node.js in a bundled Linux environment under PRoot.
 
-The agent calls remote AI models, works with local project files and shell tools, and can control the phone through an Android accessibility service. A foreground service keeps project chat sessions running when the UI is closed.
-
-The Android rewrite lives in `:rewrite`, a Compose app that builds and installs independently.
+The agent calls remote AI models, works with local project files and shell tools, and can control the phone through local Android debugging and a privileged helper process. A foreground service keeps project chat sessions running when the UI is closed.
 
 `agent/.agents/skills/` contains the skills and their supporting scripts supplied to Pi. Skill paths are relative to `agent/`. Edit these files there; the runtime build packages them into the bundled Linux environment.
 
@@ -41,7 +39,6 @@ Release signing keys are stored in `C:/g/_p/MyPrivateBot/`.
 - Side effects in `update` lambdas are strictly forbidden.
 - Never represent the absence of data with empty data. Use `null` instead.
 - Keep properties free of IO and heavy computations. Use explicit functions for that work.
-- Register every rewrite timeout in `constants.gradle`.
 - Never edit instructions unless the user explicitly asks you to.
 - Run formatters and add comments only when explicitly requested.
 - Never control UI visibility from non-Compose functions.
@@ -56,7 +53,6 @@ Follow `${env:SHARED_SKILLS}/android-architecture/spec`.
 ## Spec
 
 - `spec` - folder containing feature requirements and spec, check if when refactoring to not delete necessary code by mistake
-- `diagrams` - folder containing a visual representation of component connections (only check it when the user is explicitly asking to)
 
 ## Tests
 
