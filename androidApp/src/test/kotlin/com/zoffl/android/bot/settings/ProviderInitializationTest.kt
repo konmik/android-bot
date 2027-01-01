@@ -224,7 +224,7 @@ class ProviderInitializationTest {
         ProviderInitializationTransport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val pending = backgroundScope.async { client.load().assertFailure() }
+                val pending = backgroundScope.async { client.load().assertSuccess() }
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = modelRefOf(second))
                 transport.catalog(latest)
@@ -236,7 +236,7 @@ class ProviderInitializationTest {
                     }
                 }
                 transport.respond(command, configured)
-                assertEquals("Provider catalog changed.", pending.await())
+                assertEquals(Unit, pending.await())
                 runCurrent()
                 assertEquals(latest, assertProviderPartialCatalog(client))
                 assertEquals(Unit, client.load().assertSuccess())
@@ -252,7 +252,7 @@ class ProviderInitializationTest {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 initial.await()
-                val saving = backgroundScope.async { client.setDefault(modelRefOf(first)).assertFailure() }
+                val saving = backgroundScope.async { client.setDefault(modelRefOf(first)).assertSuccess() }
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = modelRefOf(second))
                 transport.catalog(latest)
@@ -264,8 +264,32 @@ class ProviderInitializationTest {
                     }
                 }
                 transport.respond(command, configured)
-                assertEquals("Provider catalog changed.", saving.await())
+                assertEquals(Unit, saving.await())
                 assertEquals(latest, assertProviderPartialCatalog(client))
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun draftLoginSucceedsWithoutCancellingWhenCatalogEventPrecedesResponse() = runTest {
+        ProviderInitializationTransport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                val connected = configured.copy(connectedDraftId = "draft-1")
+                val loggingIn = backgroundScope.async {
+                    client.coordinator.login("native", "api_key", "draft-1").assertSuccess()
+                }
+                val command = transport.command()
+                transport.catalog(connected)
+                client.state.first { (it as? Readiness.Partial)?.state.let { s -> (s as? ProviderSetupState.NeedsDefault)?.catalog == connected } }
+                transport.respond(command, connected)
+                assertEquals(connected, loggingIn.await())
+                runCurrent()
+                assertEquals(connected, assertProviderPartialCatalog(client))
+                assertTrue(transport.commands.tryReceive().isFailure)
             } finally { client.close() }
         }
     }

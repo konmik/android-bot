@@ -64,7 +64,6 @@ private data class RequestSpec(
     val command: HostCommand<*>,
     val login: Boolean = false,
     val queryEntry: Pair<ProviderContext, ProviderQuery>? = null,
-    val allowRefreshSupersede: Boolean = false,
 )
 
 private fun catalogStructureChanged(previous: ProviderCatalog?, next: ProviderCatalog?): Boolean =
@@ -261,7 +260,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
 
     suspend fun refreshCatalog(context: ProviderContext): Result<ProviderCatalog, ProviderRequestFailure> = requests.withLock {
         val id = Uuid.random().toString()
-        executeRequestLocked(RequestSpec(id, encodeProviderCommand(id, "refresh_catalog", context), allowRefreshSupersede = true))
+        executeRequestLocked(RequestSpec(id, encodeProviderCommand(id, "refresh_catalog", context)))
     }
 
     suspend fun setDefault(context: ProviderContext, model: ModelRef): Result<ProviderCatalog, String> =
@@ -374,7 +373,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         if (active !== attempt.session) return Result.Failure(disconnectedFailure(response))
         if (response is Result.Failure) return Result.Failure(ProviderRequestFailure.Failed(response.error))
         val catalog = (response as Result.Success).value
-        if (catalogVersion != attempt.startVersion) return supersededResponseLocked(attempt.spec.allowRefreshSupersede)
+        if (catalogVersion != attempt.startVersion) return supersededResponseLocked(attempt)
         attempt.succeeded = true
         recordSucceededResponseLocked(attempt.spec.queryEntry, catalog)
         Result.Success(catalog)
@@ -385,10 +384,11 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
             if (response is Result.Failure) response.error else "Provider settings stopped.",
         )
 
-    private fun supersededResponseLocked(allowRefreshSupersede: Boolean): Result<ProviderCatalog, ProviderRequestFailure> {
-        if (!allowRefreshSupersede) return Result.Failure(ProviderRequestFailure.Failed("Provider catalog changed."))
-        return lastCanonicalCatalog?.let { Result.Success(it) }
-            ?: Result.Failure(ProviderRequestFailure.Failed("Provider catalog changed."))
+    private fun supersededResponseLocked(attempt: RequestAttempt): Result<ProviderCatalog, ProviderRequestFailure> {
+        if (attempt.spec.queryEntry != null) return Result.Failure(ProviderRequestFailure.Failed("Provider catalog changed."))
+        val latest = lastCanonicalCatalog ?: return Result.Failure(ProviderRequestFailure.Failed("Provider catalog changed."))
+        attempt.succeeded = true
+        return Result.Success(latest)
     }
 
     private fun recordSucceededResponseLocked(queryEntry: Pair<ProviderContext, ProviderQuery>?, catalog: ProviderCatalog) {

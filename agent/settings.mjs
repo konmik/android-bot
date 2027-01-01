@@ -121,7 +121,7 @@ export async function createSettingsSession(send, { cwd, ModelRuntime, readStore
     await refreshing?.work;
   }
   function refresh(provider, selectedSettings = settings, selectedContext = context) {
-    if (refreshing) return;
+    if (refreshing) return Promise.resolve();
     const controller = new AbortController();
     const state = { controller };
     refreshing = state;
@@ -141,7 +141,7 @@ export async function createSettingsSession(send, { cwd, ModelRuntime, readStore
         await publish(selectedSettings, selectedContext);
       }
     });
-    void publish(selectedSettings, selectedContext);
+    return publish(selectedSettings, selectedContext);
   }
   async function handleCommand(command) {
     if (closed) return;
@@ -202,7 +202,7 @@ export async function createSettingsSession(send, { cwd, ModelRuntime, readStore
             await publish(selectedSettings, selectedContext);
           }
         });
-        if (!command.draftId) refresh(command.provider, selectedSettings, selectedContext);
+        if (!command.draftId) await refresh(command.provider, selectedSettings, selectedContext);
         response(command, await snapshot(selectedSettings, selectedContext));
       } else if (command.type === "save_provider") {
         await stopRefresh();
@@ -215,7 +215,7 @@ export async function createSettingsSession(send, { cwd, ModelRuntime, readStore
         });
         context = selectedContext;
         settings = selectedSettings;
-        refresh(providerId, selectedSettings, selectedContext);
+        await refresh(providerId, selectedSettings, selectedContext);
         response(command, await snapshot(selectedSettings, selectedContext));
       } else if (command.type === "discard_provider") {
         await operate(async () => {
