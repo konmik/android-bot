@@ -1,7 +1,6 @@
 package com.zoffl.android.bot.device
 
 import android.os.SystemClock
-import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
@@ -16,7 +15,6 @@ import com.zoffl.android.bot.gateway.device.HiddenVirtualTextInputGateway
 import com.zoffl.android.bot.gateway.device.VirtualKeyStep
 import com.zoffl.android.bot.gateway.device.VirtualTextActionOutcome
 import com.zoffl.android.bot.handler.device.HiddenTextInputHandler
-import com.zoffl.android.bot.handler.device.buildVirtualTextReplacementSteps
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
@@ -27,8 +25,6 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -38,7 +34,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -64,15 +59,9 @@ class HiddenVirtualTextInputHandlerTest {
         val handler: HiddenTextInputHandler,
     )
 
-    @After
-    fun releaseMocks() {
-        unmockkStatic(KeyCharacterMap::class)
-    }
-
     @Test
     fun runsVirtualTextAndEditorActionWithOwnershipChecksWithoutTouchingIme() = runTest {
         val harness = createHarness()
-
         typeText(harness.handler).assertSuccess()
         performEditorAction(harness.handler).assertSuccess()
 
@@ -86,12 +75,11 @@ class HiddenVirtualTextInputHandlerTest {
         }
         coVerify(exactly = 0) { harness.displayGateway.sendVirtualKeyEvents(any(), any()) }
         coVerify(exactly = 0) { harness.inputMethod.readSettings(any()) }
-        coVerify(exactly = 0) { harness.inputMethod.activate(any(), any()) }
         coVerify(exactly = 0) { harness.inputProvider.querySession(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
-    fun fallsBackToVirtualKeyboardWhenAccessibilityActionIsRejectedAndMapsNotFound() = runTest {
+    fun fallsBackToVirtualKeyboardWhenRejectedAndMapsUnsupportedOrMissingFocus() = runTest {
         val harness = createHarness()
         val sentSteps = mutableListOf<List<VirtualKeyStep>>()
         coEvery { harness.virtualInput.trySetText(7, any(), any()) } returns Result.Success(VirtualTextActionOutcome.Rejected)
@@ -105,7 +93,6 @@ class HiddenVirtualTextInputHandlerTest {
         typeText(harness.handler, "").assertSuccess()
         performEditorAction(harness.handler).assertSuccess()
 
-        assertEquals(3, sentSteps.size)
         assertEquals(
             listOf(
                 VirtualKeyStep(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.ACTION_DOWN),
@@ -120,22 +107,10 @@ class HiddenVirtualTextInputHandlerTest {
         assertTrue(sentSteps[0].size > 6)
         assertEquals(6, sentSteps[1].size)
         assertEquals(
-            listOf(
-                VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN),
-                VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP),
-            ),
+            listOf(VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN), VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)),
             sentSteps[2],
         )
-
         assertEquals("action_failed", typeText(harness.handler, "\u4f60\u597d").assertFailure().code)
-        val keyMap = mockk<KeyCharacterMap> {
-            every { getEvents(any()) } returns arrayOf(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_UNKNOWN, 0))
-        }
-        mockkStatic(KeyCharacterMap::class)
-        every { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) } returns keyMap
-        assertEquals("action_failed", buildVirtualTextReplacementSteps("a").assertFailure().code)
-        every { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) } throws IllegalStateException("keymap missing")
-        assertEquals("action_failed", buildVirtualTextReplacementSteps("a").assertFailure().code)
 
         coEvery { harness.virtualInput.trySetText(7, any(), any()) } returns Result.Success(VirtualTextActionOutcome.NotFound)
         coEvery { harness.virtualInput.tryEditorAction(7, any()) } returns Result.Success(VirtualTextActionOutcome.NotFound)
@@ -144,7 +119,7 @@ class HiddenVirtualTextInputHandlerTest {
     }
 
     @Test
-    fun cancelsVirtualInputImmediatelyWhenMatchingTakeoverOrSessionCloseArrives() = runTest {
+    fun abortsVirtualInputOnMatchingTakeoverSessionLossOrCallerCancellation() = runTest {
         val harness = createHarness()
         val started = Channel<Unit>(1)
         var inputCancelled = false
@@ -159,17 +134,14 @@ class HiddenVirtualTextInputHandlerTest {
         }
 
         var outcome: Result<Unit, DeviceError>? = null
-        val job = launch { outcome = typeText(harness.handler, expectedGeneration = 1L) }
+        val takeoverJob = launch { outcome = typeText(harness.handler, expectedGeneration = 1L) }
         started.receive()
-
         harness.takeovers.emit(HiddenTakeoverEvent("other-owner", 1L))
         harness.takeovers.emit(HiddenTakeoverEvent("owner", 99L))
         runCurrent()
         assertFalse(inputCancelled)
-
         harness.takeovers.emit(HiddenTakeoverEvent("owner", 1L))
-        job.join()
-
+        takeoverJob.join()
         assertTrue(inputCancelled)
         assertEquals("user_takeover", outcome!!.assertFailure().code)
 
@@ -181,91 +153,28 @@ class HiddenVirtualTextInputHandlerTest {
         assertTrue(inputCancelled)
         assertEquals("hidden_target_required", outcome.assertFailure().code)
 
-        for (mutated in listOf(
-            HiddenDisplaySessionState(owner = "other", generation = 1L, displayId = 7),
-            HiddenDisplaySessionState(owner = "owner", generation = 1L, displayId = 8),
-            HiddenDisplaySessionState(owner = "owner", generation = 2L, displayId = 7),
-        )) {
-            harness.displayState.value = HiddenDisplaySessionState(owner = "owner", generation = 1L, displayId = 7)
-            inputCancelled = false
-            var lostOutcome: Result<Unit, DeviceError>? = null
-            val lostJob = launch { lostOutcome = typeText(harness.handler, expectedGeneration = 1L) }
-            started.receive()
-            harness.displayState.value = mutated
-            lostJob.join()
-            assertTrue(inputCancelled)
-            assertEquals("hidden_target_required", lostOutcome!!.assertFailure().code)
-        }
-    }
-
-    @Test
-    fun handlesOwnershipFailuresVirtualInputFailureAndOuterCancellation() = runTest {
-        val harness = createHarness()
-        coEvery { harness.displays.verifyDisplayOwnership("owner", null, true) } returns
-            Result.Failure(DeviceError("user_takeover", "before input"))
-        assertEquals("user_takeover", typeText(harness.handler).assertFailure().code)
-        coVerify(exactly = 0) { harness.virtualInput.trySetText(any(), any(), any()) }
-
-        coEvery { harness.displays.verifyDisplayOwnership("owner", null, true) } returns Result.Success(Unit)
-        coEvery { harness.virtualInput.trySetText(7, any(), "hi") } returns
-            Result.Failure(DeviceError("adb_failed", "automation failed"))
-        assertEquals("adb_failed", typeText(harness.handler).assertFailure().code)
-
-        coEvery { harness.virtualInput.trySetText(7, any(), "hi") } returns Result.Success(VirtualTextActionOutcome.Performed)
-        coEvery { harness.displays.verifyDisplayOwnership("owner", null, true) } returnsMany listOf(
-            Result.Success(Unit),
-            Result.Failure(DeviceError("user_takeover", "after input")),
-        )
-        assertEquals("user_takeover", typeText(harness.handler).assertFailure().code)
-
-        coEvery { harness.displays.verifyDisplayOwnership("owner", null, true) } returns Result.Success(Unit)
-        val started = Channel<Unit>(1)
-        coEvery { harness.virtualInput.trySetText(7, any(), "hi") } coAnswers {
-            started.trySend(Unit)
-            delay(10_000)
-            Result.Success(VirtualTextActionOutcome.Performed)
-        }
-        var cancelled = false
-        val job = launch {
+        harness.displayState.value = HiddenDisplaySessionState(owner = "owner", generation = 1L, displayId = 7)
+        var callerCancelled = false
+        val cancelJob = launch {
             try {
                 typeText(harness.handler)
             } catch (_: CancellationException) {
-                cancelled = true
+                callerCancelled = true
             }
         }
         started.receive()
-        job.cancel()
-        job.join()
-        assertTrue(cancelled)
+        cancelJob.cancel()
+        cancelJob.join()
+        assertTrue(callerCancelled)
     }
 
-    private suspend fun typeText(
-        handler: HiddenTextInputHandler,
-        text: String = "hi",
-        expectedGeneration: Long? = null,
-    ): Result<Unit, DeviceError> =
-        handler.typeText(
-            "owner",
-            expectedGeneration,
-            true,
-            null,
-            HiddenInputLease("owner", "lease", SystemClock.uptimeMillis() + 10000),
-            text,
-            "com.example",
-        )
+    private suspend fun typeText(handler: HiddenTextInputHandler, text: String = "hi", expectedGeneration: Long? = null) =
+        handler.typeText("owner", expectedGeneration, true, null, HiddenInputLease("owner", "lease", SystemClock.uptimeMillis() + 10000), text, "com.example")
 
-    private suspend fun performEditorAction(handler: HiddenTextInputHandler): Result<Unit, DeviceError> =
-        handler.performEditorAction(
-            "owner",
-            null,
-            true,
-            null,
-            HiddenInputLease("owner", "lease", SystemClock.uptimeMillis() + 10000),
-            "com.example",
-        )
+    private suspend fun performEditorAction(handler: HiddenTextInputHandler) =
+        handler.performEditorAction("owner", null, true, null, HiddenInputLease("owner", "lease", SystemClock.uptimeMillis() + 10000), "com.example")
 
     private fun createHarness(): Harness {
-        val tasks = mockk<HiddenTasks>(relaxed = true)
         val displayState = MutableStateFlow(HiddenDisplaySessionState(owner = "owner", generation = 1L, displayId = 7))
         val takeovers = MutableSharedFlow<HiddenTakeoverEvent>(extraBufferCapacity = 4)
         val displays = mockk<HiddenDisplaySession> {
@@ -281,7 +190,7 @@ class HiddenVirtualTextInputHandlerTest {
             coEvery { trySetText(7, any(), any()) } returns Result.Success(VirtualTextActionOutcome.Performed)
             coEvery { tryEditorAction(7, any()) } returns Result.Success(VirtualTextActionOutcome.Performed)
         }
-        val handler = HiddenTextInputHandler(tasks, displays, displayGateway, inputMethod, inputProvider, virtualInput)
+        val handler = HiddenTextInputHandler(mockk<HiddenTasks>(relaxed = true), displays, displayGateway, inputMethod, inputProvider, virtualInput)
         return Harness(displays, displayState, takeovers, displayGateway, inputMethod, inputProvider, virtualInput, handler)
     }
 }

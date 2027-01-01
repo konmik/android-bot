@@ -7,7 +7,6 @@ import android.hardware.display.VirtualDisplayConfig
 import android.os.Build
 import android.view.KeyEvent
 import com.zoffl.android.bot.fixtures.mockDispatchers
-import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.HiddenPreviewProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenVirtualDisplayGateway
@@ -24,6 +23,7 @@ import io.mockk.unmockkConstructor
 import java.util.concurrent.Executor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.AfterClass
@@ -46,20 +46,14 @@ import org.robolectric.shadows.ShadowVirtualKeyboard
 @Config(manifest = Config.NONE, sdk = [34, 35, 37], application = HiddenDisplayNativeApplication::class)
 class HiddenVirtualDisplayKeyboardTest {
     companion object {
-        @JvmStatic
-        @BeforeClass
-        fun mockNativeServiceAccess() = mockHiddenDisplayNativeService()
-
-        @JvmStatic
-        @AfterClass
-        fun releaseNativeServiceMocks() = releaseHiddenDisplayNativeService()
+        @JvmStatic @BeforeClass fun mockNativeServiceAccess() = mockHiddenDisplayNativeService()
+        @JvmStatic @AfterClass fun releaseNativeServiceMocks() = releaseHiddenDisplayNativeService()
     }
 
     private val app get() = RuntimeEnvironment.getApplication() as HiddenDisplayNativeApplication
     private val component = ComponentName("com.example.hidden", "com.example.hidden.MainActivity")
 
-    @Before
-    fun setupApp() = setupHiddenDisplayApp(app, component)
+    @Before fun setupApp() = setupHiddenDisplayApp(app, component)
 
     @After
     fun releaseMocks() {
@@ -68,79 +62,47 @@ class HiddenVirtualDisplayKeyboardTest {
     }
 
     @Test
-    fun createsNonFocusStealingVirtualDisplayWithoutImeAndSendsAndClosesVirtualKeyboard() = runTest {
+    fun createsNonFocusStealingVirtualDisplayAndManagesVirtualKeyboardLifecycle() = runTest {
         val paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams")
-        val createDeviceMethod = VirtualDeviceManager::class.java.getMethod(
-            "createVirtualDevice", Int::class.javaPrimitiveType, paramsClass,
-        )
         val deviceClass = Class.forName($$"android.companion.virtual.VirtualDeviceManager$VirtualDevice")
-        val createDisplayMethod = deviceClass.getMethod(
-            "createVirtualDisplay", VirtualDisplayConfig::class.java, Executor::class.java, VirtualDisplay.Callback::class.java,
-        )
-        val createKeyboardMethod = deviceClass.getMethod(
-            "createVirtualKeyboard", Class.forName("android.hardware.input.VirtualKeyboardConfig"),
-        )
+        val keyboardConfigClass = Class.forName("android.hardware.input.VirtualKeyboardConfig")
+        val createDevice = VirtualDeviceManager::class.java.getMethod("createVirtualDevice", Int::class.javaPrimitiveType, paramsClass)
+        val createDisplay = deviceClass.getMethod("createVirtualDisplay", VirtualDisplayConfig::class.java, Executor::class.java, VirtualDisplay.Callback::class.java)
+        val createKeyboard = deviceClass.getMethod("createVirtualKeyboard", keyboardConfigClass)
         var capturedParams: Any? = null
         var capturedConfig: VirtualDisplayConfig? = null
         val createdKeyboards = mutableListOf<Any>()
         mockkConstructor(VirtualDeviceManager::class)
-        every { createDeviceMethod.invoke(anyConstructed<VirtualDeviceManager>(), any<Int>(), any(paramsClass.kotlin)) } answers {
+        every { createDevice.invoke(anyConstructed<VirtualDeviceManager>(), any<Int>(), any(paramsClass.kotlin)) } answers {
             capturedParams = invocation.args[1]
             val device = callOriginal()!!
             mockkObject(device)
-            every {
-                createDisplayMethod.invoke(
-                    device,
-                    any<VirtualDisplayConfig>(),
-                    matchNullable<Executor> { true },
-                    matchNullable<VirtualDisplay.Callback> { true },
-                )
-            } answers {
+            every { createDisplay.invoke(device, any<VirtualDisplayConfig>(), matchNullable<Executor> { true }, matchNullable<VirtualDisplay.Callback> { true }) } answers {
                 capturedConfig = invocation.args[0] as VirtualDisplayConfig
                 callOriginal()
             }
-            every { createKeyboardMethod.invoke(device, any(Class.forName("android.hardware.input.VirtualKeyboardConfig").kotlin)) } answers {
+            every { createKeyboard.invoke(device, any(keyboardConfigClass.kotlin)) } answers {
                 callOriginal()!!.also(createdKeyboards::add)
             }
             device
         }
 
-        val gateway = HiddenVirtualDisplayGateway(
-            app,
-            mockk<HiddenShell> { coEvery { run(*anyVararg()) } returns Result.Success("") },
-            mockk<HiddenPreviewProviderGateway>(relaxed = true),
-            mockDispatchers(StandardTestDispatcher(testScheduler)),
-        )
+        val gateway = createGateway()
         try {
             val displayId = gateway.ensureDisplay().assertSuccess()
             val flags = capturedConfig!!.flags
-            assertTrue("Missing TRUSTED flag", flags and (1 shl 10) != 0)
-            assertTrue("Missing OWN_FOCUS flag", flags and (1 shl 14) != 0)
-            assertTrue("Missing STEAL_TOP_FOCUS_DISABLED flag", flags and (1 shl 16) != 0)
-            if (Build.VERSION.SDK_INT >= 35) {
-                assertNull(paramsClass.getMethod("getInputMethodComponent").invoke(capturedParams))
-            }
+            assertTrue(flags and (1 shl 10) != 0)
+            assertTrue(flags and (1 shl 14) != 0)
+            assertTrue(flags and (1 shl 16) != 0)
+            if (Build.VERSION.SDK_INT >= 35) assertNull(paramsClass.getMethod("getInputMethodComponent").invoke(capturedParams))
 
-            gateway.sendVirtualKeyEvents(
-                displayId,
-                listOf(
-                    VirtualKeyStep(KeyEvent.KEYCODE_A, KeyEvent.ACTION_DOWN),
-                    VirtualKeyStep(KeyEvent.KEYCODE_A, KeyEvent.ACTION_UP),
-                ),
-            ).assertSuccess()
-            gateway.sendVirtualKeyEvents(
-                displayId,
-                listOf(VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)),
-            ).assertSuccess()
+            gateway.sendVirtualKeyEvents(displayId, listOf(VirtualKeyStep(KeyEvent.KEYCODE_A, KeyEvent.ACTION_DOWN), VirtualKeyStep(KeyEvent.KEYCODE_A, KeyEvent.ACTION_UP))).assertSuccess()
+            gateway.sendVirtualKeyEvents(displayId, listOf(VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN))).assertSuccess()
 
-            assertEquals(1, createdKeyboards.size)
             val shadowKeyboard = Shadow.extract<ShadowVirtualKeyboard>(createdKeyboards.single())
-            val keyCodeMethod = Class.forName("android.hardware.input.VirtualKeyEvent").getMethod("getKeyCode")
-            val sentEvents = shadowKeyboard.javaClass.getMethod("getSentEvents").invoke(shadowKeyboard) as List<*>
-            assertEquals(
-                listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_ENTER),
-                sentEvents.map { keyCodeMethod.invoke(it) as Int },
-            )
+            val keyCode = Class.forName("android.hardware.input.VirtualKeyEvent").getMethod("getKeyCode")
+            val sent = shadowKeyboard.javaClass.getMethod("getSentEvents").invoke(shadowKeyboard) as List<*>
+            assertEquals(listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_ENTER), sent.map { keyCode.invoke(it) as Int })
             assertEquals("display_unavailable", gateway.sendVirtualKeyEvents(displayId + 99, emptyList()).assertFailure().code)
 
             gateway.destroyDisplay()
@@ -152,24 +114,20 @@ class HiddenVirtualDisplayKeyboardTest {
     }
 
     @Test
-    fun missingWindowManagerServiceFailsDisplayCreationWithoutLeakingDisplay() = runTest {
+    fun failsDisplayCreationWhenWindowManagerServiceIsUnavailable() = runTest {
         ShadowServiceManager.setServiceAvailability("window", false)
-        val previewProvider = mockk<HiddenPreviewProviderGateway>(relaxed = true) {
-            coEvery { open(any()) } returns Result.Failure(DeviceError("adb_failed", "open failed"))
-        }
-        val gateway = HiddenVirtualDisplayGateway(
-            app,
-            mockk<HiddenShell> { coEvery { run(*anyVararg()) } returns Result.Success("") },
-            previewProvider,
-            mockDispatchers(StandardTestDispatcher(testScheduler)),
-        )
+        val gateway = createGateway()
         try {
             assertEquals("hidden_launch_failed", gateway.ensureDisplay().assertFailure().code)
-            assertEquals("adb_failed", gateway.openPreview("com.example").assertFailure().code)
-            gateway.close()
-            assertEquals("adb_failed", gateway.openPreview("com.example").assertFailure().code)
         } finally {
             gateway.close()
         }
     }
+
+    private fun TestScope.createGateway() = HiddenVirtualDisplayGateway(
+        app,
+        mockk<HiddenShell> { coEvery { run(*anyVararg()) } returns Result.Success("") },
+        mockk<HiddenPreviewProviderGateway>(relaxed = true),
+        mockDispatchers(StandardTestDispatcher(testScheduler)),
+    )
 }

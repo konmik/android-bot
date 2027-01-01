@@ -11,6 +11,7 @@ import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Surface
+import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
 import com.zoffl.android.bot.gateway.device.HiddenPreviewProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenTakeoverEvent
@@ -163,6 +164,16 @@ class HiddenDisplayGeometryAndPreviewTest {
         preview.setEnabled(true, "com.example").assertSuccess()
         runCurrent()
         assertEquals(HiddenPreviewStatus.Inactive, preview.state.value)
+    }
+
+    @Test
+    fun previewOpenFailurePropagatesError() {
+        val provider = mockk<HiddenPreviewProviderGateway>(relaxed = true) {
+            coEvery { open(any()) } returns Result.Failure(DeviceError("adb_failed", "open failed"))
+        }
+        withSession(provider) { _, preview, _, _ ->
+            assertEquals("adb_failed", preview.setEnabled(true, "com.example").assertFailure().code)
+        }
     }
 
     @Test

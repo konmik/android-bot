@@ -5,9 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import android.text.Editable
 import android.text.InputType
-import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -15,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import androidx.core.widget.doAfterTextChanged
 
 class VirtualKeyboardFixtureActivity : Activity() {
     private lateinit var standardInput: EditText
@@ -24,39 +23,34 @@ class VirtualKeyboardFixtureActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val layout = LinearLayout(this)
-        layout.orientation = LinearLayout.VERTICAL
-        layout.setPadding(40, 160, 40, 40)
-        layout.isFocusableInTouchMode = true
-        layout.requestFocus()
-        standardInput = EditText(this)
-        standardInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        standardInput.imeOptions = EditorInfo.IME_ACTION_SEARCH
-        standardInput.hint = "Standard virtual input"
-        standardInput.setOnEditorActionListener { _, _, _ -> standardEdits++; report(); true }
-        standardInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(text: Editable?) { report() }
-        })
-        customInput = CustomEditableView(this, onChanged = ::report, onSubmit = { customEdits++; report() })
-        customInput.minimumHeight = 140
-        customInput.setBackgroundColor(Color.LTGRAY)
-        layout.addView(standardInput)
-        layout.addView(customInput)
+        standardInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, _, _ -> standardEdits++; report(); true }
+            doAfterTextChanged { report() }
+        }
+        customInput = CustomEditableView(this, ::report) { customEdits++; report() }.apply {
+            minimumHeight = 140
+            setBackgroundColor(Color.LTGRAY)
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 160, 40, 40)
+            isFocusableInTouchMode = true
+            requestFocus()
+            addView(standardInput)
+            addView(customInput)
+        }
         setContentView(layout)
         layout.viewTreeObserver.addOnGlobalLayoutListener(::report)
     }
 
     private fun report() {
-        val standardPos = IntArray(2)
-        val customPos = IntArray(2)
-        standardInput.getLocationOnScreen(standardPos)
-        customInput.getLocationOnScreen(customPos)
+        val standardPos = IntArray(2).also(standardInput::getLocationOnScreen)
+        val customPos = IntArray(2).also(customInput::getLocationOnScreen)
         sendBroadcast(
             Intent(intent.getStringExtra("replyAction"))
                 .setPackage(intent.getStringExtra("replyPackage"))
-                .putExtra("displayId", display!!.displayId)
                 .putExtra("inputX", standardPos[0] + standardInput.width / 2)
                 .putExtra("inputY", standardPos[1] + standardInput.height / 2)
                 .putExtra("customX", customPos[0] + customInput.width / 2)
@@ -75,9 +69,7 @@ class VirtualKeyboardFixtureActivity : Activity() {
     ) : View(context) {
         private val buffer = StringBuilder()
         private var allSelected = false
-
-        val currentText: String
-            get() = buffer.toString()
+        val currentText: String get() = buffer.toString()
 
         init {
             isFocusable = true
@@ -86,10 +78,7 @@ class VirtualKeyboardFixtureActivity : Activity() {
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (event.action == MotionEvent.ACTION_UP) {
-                requestFocus()
-                onChanged()
-            }
+            if (event.action == MotionEvent.ACTION_UP) { requestFocus(); onChanged() }
             return true
         }
 
@@ -101,45 +90,26 @@ class VirtualKeyboardFixtureActivity : Activity() {
             info.text = buffer.toString()
         }
 
-        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-            if (action == AccessibilityNodeInfo.ACTION_SET_TEXT ||
-                action == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
-            ) {
-                return false
-            }
-            return super.performAccessibilityAction(action, arguments)
-        }
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =
+            if (action == AccessibilityNodeInfo.ACTION_SET_TEXT || action == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) false
+            else super.performAccessibilityAction(action, arguments)
 
         override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-            if (event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_A) {
-                allSelected = true
-                return true
-            }
-            if (keyCode == KeyEvent.KEYCODE_DEL) {
-                if (allSelected) {
-                    buffer.clear()
-                    allSelected = false
-                } else if (buffer.isNotEmpty()) {
-                    buffer.deleteCharAt(buffer.length - 1)
+            when {
+                event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_A -> allSelected = true
+                keyCode == KeyEvent.KEYCODE_DEL -> {
+                    if (allSelected) { buffer.clear(); allSelected = false } else if (buffer.isNotEmpty()) buffer.deleteCharAt(buffer.lastIndex)
+                    onChanged()
                 }
-                onChanged()
-                return true
-            }
-            if (keyCode == KeyEvent.KEYCODE_ENTER) {
-                onSubmit()
-                return true
-            }
-            val codePoint = event.unicodeChar
-            if (codePoint != 0) {
-                if (allSelected) {
-                    buffer.clear()
-                    allSelected = false
+                keyCode == KeyEvent.KEYCODE_ENTER -> onSubmit()
+                event.unicodeChar != 0 -> {
+                    if (allSelected) { buffer.clear(); allSelected = false }
+                    buffer.appendCodePoint(event.unicodeChar)
+                    onChanged()
                 }
-                buffer.appendCodePoint(codePoint)
-                onChanged()
-                return true
+                else -> return super.onKeyDown(keyCode, event)
             }
-            return super.onKeyDown(keyCode, event)
+            return true
         }
     }
 }
