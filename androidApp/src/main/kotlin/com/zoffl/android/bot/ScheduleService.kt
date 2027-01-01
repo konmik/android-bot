@@ -207,7 +207,9 @@ class ScheduleService(
             schedules.finish(task, status, output, error)
         }
         when (finished) {
-            is Result.Success -> if (currentCoroutineContext().isActive) analytics.log(ScheduleAppEvent.ScheduledTaskFinished(task.action, status))
+            is Result.Success -> if (currentCoroutineContext().isActive) {
+                analytics.log(ScheduleAppEvent.ScheduledTaskFinished(task.action, status)).handleFailure { log { it } }
+            }
             is Result.Failure -> log { finished.error }
         }
     }

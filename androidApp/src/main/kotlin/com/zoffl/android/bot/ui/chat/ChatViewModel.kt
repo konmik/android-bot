@@ -194,7 +194,7 @@ class ChatViewModel(
     suspend fun loadOlder(): Result<Unit, String> = projectChats.loadOlder(cwd)
 
     suspend fun send(prompt: ChatPrompt): Result<Unit, UiText> = submitPrompt(prompt, projectChats::send).also {
-        if (it is Result.Success) analytics.log(CoreAppEvent.ChatMessageSent(cwd, prompt.images.isNotEmpty()))
+        if (it is Result.Success) analytics.log(CoreAppEvent.ChatMessageSent(cwd, prompt.images.isNotEmpty())).handleFailure { error -> log { error } }
     }
 
     suspend fun steer(prompt: ChatPrompt): Result<Unit, UiText> = submitPrompt(prompt, projectChats::steer)
@@ -229,7 +229,7 @@ class ChatViewModel(
     }
 
     fun consumeDictation(id: String): Boolean = dictation.consumeTranscript(id, ownerId).also { consumed ->
-        if (consumed) analytics.log(CoreAppEvent.VoiceDictationCompleted)
+        if (consumed) viewModelScope.launch { analytics.log(CoreAppEvent.VoiceDictationCompleted).handleFailure { log { it } } }
     }
 
     fun cancelDictation() {
@@ -259,7 +259,7 @@ class ChatViewModel(
     }
 
     fun reportAiContent(reason: AiReportReason) {
-        analytics.log(CoreAppEvent.AiContentReported(reason))
+        viewModelScope.launch { analytics.log(CoreAppEvent.AiContentReported(reason)).handleFailure { log { it } } }
     }
 
     override fun onCleared() {

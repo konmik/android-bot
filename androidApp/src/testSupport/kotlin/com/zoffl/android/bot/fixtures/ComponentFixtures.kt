@@ -2,6 +2,7 @@ package com.zoffl.android.bot.fixtures
 
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.crashlytics.CrashReporter
 import com.zoffl.android.bot.gateway.backup.BackupArchive
 import com.zoffl.android.bot.gateway.backup.BackupArtifact
@@ -61,6 +62,8 @@ import com.zoffl.android.bot.stateful.settings.ProviderAuthentication
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
 import com.zoffl.android.bot.stateful.settings.ProviderState
 import com.zoffl.android.bot.stateful.settings.ScreenCredentials
+import com.zoffl.android.bot.stateful.settings.TelemetrySettings
+import com.zoffl.android.bot.stateful.settings.TelemetrySettingsState
 import com.zoffl.android.bot.stateful.speech.Dictation
 import com.zoffl.android.bot.ui.chat.ChatViewModel
 import com.zoffl.android.bot.ui.main.MainViewModel
@@ -90,8 +93,15 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
+fun mockAppAnalytics(): AppAnalytics = mockk {
+    coEvery { log(any()) } returns Result.Success(Unit)
+    coEvery { logOnce(any()) } returns Result.Success(Unit)
+    coEvery { setCollectionEnabled(any()) } returns Result.Success(Unit)
+}
+
 fun mockCrashReporter(): CrashReporter = mockk {
-    every { record(any(), any()) } returns Result.Success(Unit)
+    coEvery { record(any(), any()) } returns Result.Success(Unit)
+    coEvery { setCollectionEnabled(any()) } returns Result.Success(Unit)
 }
 
 fun mockDeviceControl(state: StateFlow<DeviceState>): AndroidDeviceControl = mockk {
@@ -141,11 +151,20 @@ fun mockSchedules(
     coEvery { delete(any()) } returns Result.Success(Unit)
 }
 
+fun mockTelemetrySettings(
+    state: StateFlow<TelemetrySettingsState> = MutableStateFlow(TelemetrySettingsState.Loaded(enabled = true)),
+): TelemetrySettings = mockk {
+    every { this@mockk.state } returns state
+    coEvery { load() } returns Result.Success(Unit)
+    coEvery { setEnabled(any()) } returns Result.Success(Unit)
+}
+
 fun fixtureHome(
     providers: ProviderModelsClient,
     device: StateFlow<DeviceState>,
     settings: BackupSettings,
     schedules: ScheduleTasks = mockSchedules(),
+    telemetry: TelemetrySettings = mockTelemetrySettings(),
     lock: ProjectLock = mockk {
         every { reserveBackup() } returns Result.Success(BackupReservation(1L))
         every { releaseBackup(any()) } just Runs
@@ -167,7 +186,8 @@ fun fixtureHome(
     settings,
     ProjectBackup(settings, lock, sessions, archive, sftp, mockDispatchers(), mockCrashReporter()),
     schedules,
-    mockk(relaxed = true),
+    telemetry,
+    mockAppAnalytics(),
 )
 
 fun fixtureDevice(
@@ -240,7 +260,7 @@ fun fixtureProviderAuth(
 
 fun fixtureProviderSelection(session: ProviderModelsClient) = ProviderSelectionViewModel(session)
 
-fun fixtureSearchEngine(settings: StoredWebSearch, engineId: String, adding: Boolean) = SearchEngineViewModel(settings, SavedStateHandle(mapOf("engine-id" to engineId, "adding" to adding)), mockk(relaxed = true))
+fun fixtureSearchEngine(settings: StoredWebSearch, engineId: String, adding: Boolean) = SearchEngineViewModel(settings, SavedStateHandle(mapOf("engine-id" to engineId, "adding" to adding)), mockAppAnalytics())
 
 fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue = mockk {
     coEvery { load() } returns Result.Success(providers)
@@ -291,7 +311,7 @@ fun fixtureChat(
     val store = mockk<ProjectStore> { coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture") }
     val attachmentStore = ChatAttachmentStore(registry, ProjectLock(mockDispatchers()), store, images, cameraCaptures)
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, linkLauncher, mockk(relaxed = true), mockCrashReporter())
+    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview, linkLauncher, mockAppAnalytics(), mockCrashReporter())
 }
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {

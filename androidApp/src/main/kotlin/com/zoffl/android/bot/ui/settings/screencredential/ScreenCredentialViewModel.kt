@@ -14,6 +14,8 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
+import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -76,7 +78,7 @@ class ScreenCredentialViewModel(
         captureResult({ R.string.screen_credential_error_save }) {
             when (credentials.save(kind, secret)) {
                 is Result.Success -> {
-                    analytics.log(SetupAppEvent.ScreenCredentialSetupCompleted(kind))
+                    analytics.log(SetupAppEvent.ScreenCredentialSetupCompleted(kind)).handleFailure { log { it } }
                     Result.Success(R.string.screen_credential_saved)
                 }
                 is Result.Failure -> Result.Failure(R.string.screen_credential_error_save)

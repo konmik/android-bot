@@ -23,6 +23,7 @@ import com.zoffl.android.bot.util.UiText
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -161,7 +162,7 @@ class ProjectDetailsViewModel(
     suspend fun delete(): Result<Unit, String> {
         val result = projects.delete(folder)
         if (result is Result.Success) {
-            analytics.log(CoreAppEvent.BotDeleted)
+            analytics.log(CoreAppEvent.BotDeleted).handleFailure { log { it } }
             mutableState.update { ProjectDetailsUiState.Deleted }
         }
         return result

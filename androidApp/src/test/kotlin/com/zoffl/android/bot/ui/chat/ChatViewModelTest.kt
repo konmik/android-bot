@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.fixtures.fixtureChat
 import com.zoffl.android.bot.fixtures.mockProjects
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockVirtualScreenPreview
 import com.zoffl.android.bot.gateway.chat.ChatImage
@@ -144,7 +145,7 @@ class ChatViewModelTest {
             mockk(relaxed = true),
             mockVirtualScreenPreview(),
             mockk(relaxed = true),
-            mockk(relaxed = true),
+            mockAppAnalytics(),
             mockCrashReporter(),
         )
         val store = ViewModelStore().apply { put("chat", model) }

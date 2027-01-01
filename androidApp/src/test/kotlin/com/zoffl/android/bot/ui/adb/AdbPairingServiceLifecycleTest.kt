@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.ui.adb
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.fixtures.mockDispatchers
@@ -135,7 +137,7 @@ class AdbPairingServiceLifecycleTest {
             mockk(relaxed = true),
             mockDispatchers(dispatcher),
         )
-        val controller = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockk(relaxed = true)), Intent())
+        val controller = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockAppAnalytics()), Intent())
         try {
             controller.create()
             start(controller.get())
@@ -263,7 +265,7 @@ class AdbPairingServiceLifecycleTest {
     @Test
     fun recreatedServiceExpiresItsNewAttemptAndRejectsThePreviousReply() = runTest {
         withPairing { pairing, setup ->
-            val first = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockk(relaxed = true)), Intent())
+            val first = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockAppAnalytics()), Intent())
             val previous = try {
                 first.create()
                 start(first.get())
@@ -273,7 +275,7 @@ class AdbPairingServiceLifecycleTest {
                 first.destroy()
                 runCurrent()
             }
-            val second = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockk(relaxed = true)), Intent())
+            val second = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockAppAnalytics()), Intent())
             try {
                 second.create()
                 start(second.get())
@@ -336,7 +338,7 @@ class AdbPairingServiceLifecycleTest {
 
     private suspend fun <T> TestScope.withService(action: suspend (AdbPairingService, AndroidAdbSetup, AdbPairing) -> T): T =
         withPairing { pairing, setup ->
-            val controller = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockk(relaxed = true)), Intent())
+            val controller = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers(), mockAppAnalytics()), Intent())
             try {
                 controller.create()
                 runCurrent()

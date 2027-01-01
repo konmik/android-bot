@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.device
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.ActionDisplay
 import com.zoffl.android.bot.gateway.device.ControlStep
@@ -307,7 +309,7 @@ class DeviceControlCancellationTest {
         val leases = DeviceControlLeases()
         val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputSession, credentials, leases, dispatchers)
         private val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
-        private val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockk(relaxed = true), socketGateway, dispatchers)
+        private val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, hiddenApps, mockAppAnalytics(), socketGateway, dispatchers)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             when (val decoded = decodeDeviceRequest("""{"id":"request","owner":"$owner","command":"$command","args":$args,"timeoutMs":1000}""")) {

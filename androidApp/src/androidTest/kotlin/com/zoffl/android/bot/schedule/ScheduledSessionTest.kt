@@ -5,6 +5,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.android.bot.ScheduleService
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.fixtures.mockScheduledConversations
@@ -114,7 +115,7 @@ class ScheduledSessionTest {
             setup: AndroidAdbSetup = defaultSetup(),
             virtualScreenSettings: VirtualScreenSettings = defaultVirtualScreen(),
             socketGateway: DeviceSocketGateway = defaultSocketGateway(),
-        ) = ScheduleService(schedules, setup, virtualScreenSettings, socketGateway, projects, mockk(), device, lock, wakeLock, dispatchers, mockk(relaxed = true), mockCrashReporter())
+        ) = ScheduleService(schedules, setup, virtualScreenSettings, socketGateway, projects, mockk(), device, lock, wakeLock, dispatchers, mockAppAnalytics(), mockCrashReporter())
 
         suspend fun runTask(task: ScheduledTask, wakeLock: TrackingWakeLock, createService: () -> ScheduleService) {
             withRunningScheduleService(context, createService) {
@@ -369,7 +370,7 @@ class ScheduledSessionTest {
             val gateway = DeviceSocketGateway(storage, dispatchers)
             DeviceCommandHandler(
                 mockk(), mockk(), mockk(), mockk(),
-                deviceControl, mockk(), mockk(relaxed = true), gateway, dispatchers,
+                deviceControl, mockk(), mockAppAnalytics(), gateway, dispatchers,
             )
             val projects = mockk<ProjectChats> {
                 coEvery { runScheduledTurn(fixture.task.cwd, "Check calendar") } coAnswers {

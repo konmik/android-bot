@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.ui.settings
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.CredentialKind
 import com.zoffl.android.bot.result.assertFailure
@@ -53,7 +55,7 @@ class ScreenCredentialViewModelTest {
     @Test
     fun exposesCredentialStatusDirectlyFromComponent() = runTest(dispatcher) {
         val credentials = CredentialScenario().apply { state.value = Readiness.Loading }
-        val model = ScreenCredentialViewModel(credentials.mock, mockk(relaxed = true))
+        val model = ScreenCredentialViewModel(credentials.mock, mockAppAnalytics())
         assertEquals(ScreenCredentialUiState.Loading, model.state.value)
         credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
@@ -80,7 +82,7 @@ class ScreenCredentialViewModelTest {
     @Test
     fun saveCompletesOnlyAfterStorageCompletes() = runTest(dispatcher) {
         val credentials = CredentialScenario()
-        val model = ScreenCredentialViewModel(credentials.mock, mockk(relaxed = true))
+        val model = ScreenCredentialViewModel(credentials.mock, mockAppAnalytics())
         val completion = CompletableDeferred<Unit>()
         credentials.saveAction = { _, _ -> completion.await(); Result.Success(Unit) }
         val saving = async { model.save(CredentialKind.Pin, "1234") }
@@ -96,7 +98,7 @@ class ScreenCredentialViewModelTest {
             val credentials = CredentialScenario().apply {
                 saveAction = { _, _ -> if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
             }
-            val model = ScreenCredentialViewModel(credentials.mock, mockk(relaxed = true))
+            val model = ScreenCredentialViewModel(credentials.mock, mockAppAnalytics())
             assertEquals(R.string.screen_credential_error_save, model.save(CredentialKind.Password, "secret").assertFailure())
 
             credentials.saveAction = { _, _ -> Result.Success(Unit) }
@@ -112,7 +114,7 @@ class ScreenCredentialViewModelTest {
                 state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.Password))
                 removeAction = { removals++; if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
             }
-            val model = ScreenCredentialViewModel(credentials.mock, mockk(relaxed = true))
+            val model = ScreenCredentialViewModel(credentials.mock, mockAppAnalytics())
             assertEquals(R.string.screen_credential_error_remove, model.remove().assertFailure())
 
             credentials.removeAction = { removals++; Result.Success(Unit) }

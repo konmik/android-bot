@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.projects
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.android.bot.DeviceTestOwners
@@ -307,7 +309,7 @@ class ProjectCommandsBehaviorTest {
         init {
             owner = device.register(DisplayPolicy.VirtualOnly)
             val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
-            router = DeviceCommandHandler(mockk(), mockk(), projects, mockk(), device, mockk(), mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
+            router = DeviceCommandHandler(mockk(), mockk(), projects, mockk(), device, mockk(), mockAppAnalytics(), socketGateway, mockDispatchers(dispatcher))
         }
 
         suspend fun projectCommand(arguments: JsonObject): Result<JsonElement, DeviceError> {

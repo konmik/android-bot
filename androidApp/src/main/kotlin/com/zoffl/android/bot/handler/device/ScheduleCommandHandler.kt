@@ -21,6 +21,7 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -60,14 +61,14 @@ class ScheduleCommandHandler(
     suspend fun cancel(reference: String): Result<DeviceResult, DeviceError> {
         val id = decodeTaskId(reference).getOrElse { return Result.Failure(it) }
         schedules.cancel(id).getOrElse { return invalidArguments(it) }
-        analytics.log(ScheduleAppEvent.ScheduledTaskCancelled)
+        analytics.log(ScheduleAppEvent.ScheduledTaskCancelled).handleFailure { log { it } }
         return Result.Success(DeviceResult.ScheduleRemoved(reference, deleted = false))
     }
 
     suspend fun delete(reference: String): Result<DeviceResult, DeviceError> {
         val id = decodeTaskId(reference).getOrElse { return Result.Failure(it) }
         schedules.delete(id).getOrElse { return invalidArguments(it) }
-        analytics.log(ScheduleAppEvent.ScheduledTaskDeleted)
+        analytics.log(ScheduleAppEvent.ScheduledTaskDeleted).handleFailure { log { it } }
         return Result.Success(DeviceResult.ScheduleRemoved(reference, deleted = true))
     }
 
@@ -173,7 +174,7 @@ class ScheduleCommandHandler(
     ): Result<DeviceResult, DeviceError> =
         when (val result = schedules.add(requestId, validated.args.name, validated.schedule, validated.args.action, validated.cwd, validated.args.timeoutSeconds, validated.next)) {
             is Result.Success -> Result.Success(DeviceResult.ScheduleAdded(toTaskItem(result.value)))
-                .also { analytics.log(ScheduleAppEvent.ScheduledTaskCreated(validated.schedule, validated.args.action)) }
+                .also { analytics.log(ScheduleAppEvent.ScheduledTaskCreated(validated.schedule, validated.args.action)).handleFailure { log { it } } }
             is Result.Failure -> scheduleAddFailure(result.error)
         }
 

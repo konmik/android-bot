@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.ui.settings
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
@@ -197,7 +199,7 @@ class ProviderSettingsViewModelsBranchCoverageTest {
                 else Result.Success(if (query.scope == "all") unscopedCatalog else scopedCatalog)
             }
         }
-        val vm = DefaultModelViewModel(scenario.mock, mockk(relaxed = true)).also { store.put("dm", it) }
+        val vm = DefaultModelViewModel(scenario.mock, mockAppAnalytics()).also { store.put("dm", it) }
         runCurrent()
         assertEquals(UiText.Literal("Query failed"), assertIs<DefaultModelUiState.Failed>(vm.state.value).error)
 
@@ -364,9 +366,9 @@ class ProviderSettingsViewModelsBranchCoverageTest {
             coEvery { loadEngine("brave") } throws IllegalArgumentException("Bad engine")
             coEvery { loadEngine("other") } throws IllegalStateException("Boom")
         }
-        val badVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockk(relaxed = true))
+        val badVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockAppAnalytics())
             .also { store.put("se-bad", it) }
-        val otherVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "other", "adding" to false)), mockk(relaxed = true))
+        val otherVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "other", "adding" to false)), mockAppAnalytics())
             .also { store.put("se-other", it) }
         runCurrent()
         assertEquals(UiText.Literal("Bad engine"), assertIs<SearchEngineUiState.Failed>(badVm.state.value).error)
@@ -376,7 +378,7 @@ class ProviderSettingsViewModelsBranchCoverageTest {
         coEvery { searchStore.loadEngine("brave") } returns Result.Success(
             LoadedSearchEngine(engine, "key"),
         )
-        val okVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockk(relaxed = true))
+        val okVm = SearchEngineViewModel(searchStore, SavedStateHandle(mapOf("engine-id" to "brave", "adding" to false)), mockAppAnalytics())
             .also { store.put("se-ok", it) }
         runCurrent()
         assertEquals(DefaultEngineState.Unavailable, assertIs<SearchEngineUiState.Loaded>(okVm.state.value).defaultState)

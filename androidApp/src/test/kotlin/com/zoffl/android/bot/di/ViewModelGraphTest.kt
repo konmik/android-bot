@@ -21,6 +21,7 @@ import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.gateway.settings.BackupConnection
 import com.zoffl.android.bot.stateful.settings.BackupSettings
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
+import com.zoffl.android.bot.stateful.settings.TelemetrySettings
 import com.zoffl.android.bot.ui.chat.ChatUiState
 import com.zoffl.android.bot.ui.chat.ChatViewModel
 import com.zoffl.android.bot.ui.main.MainViewModel
@@ -30,6 +31,7 @@ import com.zoffl.android.bot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.android.bot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.android.bot.ui.settings.home.BackupSectionState
 import com.zoffl.android.bot.ui.settings.home.SettingsHomeViewModel
+import com.zoffl.android.bot.ui.settings.home.TelemetrySectionState
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionContent
 import com.zoffl.android.bot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.android.bot.ui.settings.providerauth.ProviderAuthStage
@@ -99,6 +101,8 @@ class ViewModelGraphTest {
                 ),
                 home.state.value.backup,
             )
+            assertEquals(TelemetrySectionState.Loaded(enabled = true), home.state.value.telemetry)
+            assertSame(koin.get<TelemetrySettings>(), koin.get<TelemetrySettings>())
             assertEquals(null, home.state.value.connections.defaultModelSummary)
             assertEquals(false, home.state.value.connections.deviceConnected)
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,

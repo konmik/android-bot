@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.device
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import io.mockk.every
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -75,7 +77,7 @@ class DisplayPolicyTest {
         val owners = DeviceTestOwners(dispatcher, backend = backend, connectionState = MutableStateFlow(AdbConnectionState.Connected(generation = 0)))
         val deviceControl = owners.deviceControl
         val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
-        val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), deviceControl, owners.hiddenApps, mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
+        val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), deviceControl, owners.hiddenApps, mockAppAnalytics(), socketGateway, mockDispatchers(dispatcher))
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         suspend fun dispatch(command: String, args: String): Result<DeviceResult, DeviceError> =
             when (val decoded = decodeDeviceRequest("""{"id":"req","owner":"$owner","command":"$command","args":$args}""")) {

@@ -3,6 +3,7 @@ package com.zoffl.android.bot.schedule
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.android.bot.ScheduleService
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.DeviceSocketGateway
@@ -101,7 +102,7 @@ class ScheduledRunAcceptanceTest {
                     mockk(),
                     wakeLock.mock,
                     mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
-                    mockk(relaxed = true),
+                    mockAppAnalytics(),
                     mockCrashReporter(),
                 )
             }) {

@@ -21,6 +21,7 @@ import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -401,9 +402,9 @@ class ProviderEditorViewModel(
         return result
     }
 
-    private fun logSelectedProviderModel(completingSetup: Boolean) {
-        analytics.log(selectedModelEvent(session.state.value.catalog()?.defaultModel))
-        if (completingSetup) analytics.log(SetupAppEvent.ModelSetupCompleted)
+    private suspend fun logSelectedProviderModel(completingSetup: Boolean) {
+        analytics.log(selectedModelEvent(session.state.value.catalog()?.defaultModel)).handleFailure { log { it } }
+        if (completingSetup) analytics.log(SetupAppEvent.ModelSetupCompleted).handleFailure { log { it } }
     }
 
     private fun selectedModelEvent(selected: ModelRef?): ModelSelected =

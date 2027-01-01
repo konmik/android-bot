@@ -33,7 +33,7 @@ class SystemEventReceiver(
                 )
             } catch (error: ForegroundServiceStartNotAllowedException) {
                 log(throwable = error) { "Could not start schedule service." }
-                crashReporter.record(CrashSource.ScheduleServiceStart, error).handleFailure { log { it } }
+                recordBroadcastCrash(CrashSource.ScheduleServiceStart, error)
             }
             return
         }
@@ -61,6 +61,19 @@ class SystemEventReceiver(
                         }
                     }
                 }.handleFailure { log { it } }
+            } finally {
+                pending?.finish()
+                scope.cancel()
+            }
+        }
+    }
+
+    private fun recordBroadcastCrash(source: CrashSource, error: Throwable) {
+        val pending = goAsync()
+        val scope = CoroutineScope(Job() + dispatchers.io)
+        scope.launch {
+            try {
+                crashReporter.record(source, error).handleFailure { log { it } }
             } finally {
                 pending?.finish()
                 scope.cancel()

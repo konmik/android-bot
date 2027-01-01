@@ -199,7 +199,7 @@ class SessionService(
                 foreground = true
             } catch (error: ForegroundServiceStartNotAllowedException) {
                 log(throwable = error) { "Could not start foreground notification." }
-                crashReporter.record(CrashSource.SessionForegroundStart, error).handleFailure { log { it } }
+                scope.launch { crashReporter.record(CrashSource.SessionForegroundStart, error).handleFailure { log { it } } }
             }
         }
     }

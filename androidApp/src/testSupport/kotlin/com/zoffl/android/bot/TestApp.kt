@@ -11,11 +11,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.di.deviceModule
 import com.zoffl.android.bot.di.sharedModule
 import com.zoffl.android.bot.di.viewModelModule
 import com.zoffl.android.bot.fixtures.fixtureReadiness
 import com.zoffl.android.bot.fixtures.fixtureSearchCatalogue
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
 import com.zoffl.android.bot.fixtures.mockDeviceControl
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.backup.BackupArchive
@@ -323,8 +325,10 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
     private fun appPermissions() = service.permissions
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate, service.permissions)
     private fun deviceControl(): AndroidDeviceControl = mockDeviceControl(service.device)
+    private fun appAnalytics(): AppAnalytics = mockAppAnalytics()
     private fun appVersion() = mockk<AndroidAppVersion> { coEvery { read() } coAnswers { service.state.value.appVersion?.let { Result.Success(it) } ?: Result.Failure("Unavailable") } }
     val module = module {
+        singleOf(::appAnalytics)
         singleOf(::deviceControl)
         singleOf(::appVersion)
         singleOf(::webSearch)

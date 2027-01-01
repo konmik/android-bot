@@ -23,6 +23,7 @@ import com.zoffl.android.bot.gateway.settings.LicenseCatalogue
 import com.zoffl.android.bot.gateway.settings.ProviderHostGateway
 import com.zoffl.android.bot.gateway.settings.ScreenCredentialStore
 import com.zoffl.android.bot.gateway.settings.ScreenStatus
+import com.zoffl.android.bot.gateway.settings.TelemetrySettingsStore
 import com.zoffl.android.bot.stateful.AppVisibility
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.permissions.AppPermissions
@@ -38,6 +39,7 @@ import com.zoffl.android.bot.stateful.settings.ProviderAuthentication
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
 import com.zoffl.android.bot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.android.bot.stateful.settings.ScreenCredentials
+import com.zoffl.android.bot.stateful.settings.TelemetrySettings
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 
@@ -46,6 +48,8 @@ fun sharedModule() = module {
     singleOf(::AppVisibility)
     singleOf(::AppAnalytics)
     singleOf(::CrashReporter)
+    singleOf(::TelemetrySettingsStore)
+    singleOf(::TelemetrySettings)
     singleOf(::AgentStorage)
     singleOf(::AgentInstaller)
     singleOf(::AndroidProcessGroups)

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.provider.Settings
 import com.zoffl.android.bot.DeviceTestOwners
 import com.zoffl.android.bot.analytics.AppAnalytics
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
 import com.zoffl.android.bot.fixtures.mockCrashReporter
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.fixtures.mockScheduledConversations
@@ -128,7 +129,7 @@ class ScheduleTestFixture(
             is Result.Failure -> return Result.Failure(decoded.error.error)
             is Result.Success -> decoded.value
         }
-        val analytics = mockk<AppAnalytics>(relaxed = true)
+        val analytics = mockAppAnalytics()
         val scheduleCommands = ScheduleCommandHandler(schedules, alarms, mockScheduledConversations(location, session), analytics)
         val result = DeviceCommandHandler(
             mockk(), mockk(), projects, scheduleCommands,
@@ -193,7 +194,7 @@ suspend fun TestScope.withScheduleService(
         ScheduleService(
             schedules, setup, virtualScreenSettings, socketGateway, fixture.projects, fixture.launcher, fixture.control,
             ProjectLock(mockDispatchers()), ScheduleWakeLock(fixture.app), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
-            mockk(relaxed = true),
+            mockAppAnalytics(),
             mockCrashReporter(),
         ),
         Intent(),

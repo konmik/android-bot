@@ -14,6 +14,8 @@ import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.UiText
 import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
+import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
@@ -58,7 +60,7 @@ class NewProjectViewModel(
         }) {
             projects.create(name, folder).fold(
                 onSuccess = {
-                    analytics.log(CoreAppEvent.BotCreated)
+                    analytics.log(CoreAppEvent.BotCreated).handleFailure { error -> log { error } }
                     Result.Success(it.folder)
                 },
                 onFailure = { Result.Failure(UiText.Literal(it)) },

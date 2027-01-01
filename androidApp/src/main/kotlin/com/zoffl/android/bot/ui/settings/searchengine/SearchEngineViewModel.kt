@@ -17,6 +17,8 @@ import com.zoffl.android.bot.stateful.search.replacementSearchEngine
 import com.zoffl.android.bot.stateful.search.searchEngineIds
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
+import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -181,7 +183,7 @@ class SearchEngineViewModel(
     suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> {
         val result = settings.saveEngine(engineId, apiKey, useAsDefault)
         if (result is Result.Success) {
-            analytics.log(SetupAppEvent.WebSearchSetupCompleted(engineId))
+            analytics.log(SetupAppEvent.WebSearchSetupCompleted(engineId)).handleFailure { log { it } }
             clearSavedKey()
         }
         return result

@@ -21,12 +21,15 @@ import com.zoffl.android.bot.stateful.settings.BackupSettings
 import com.zoffl.android.bot.stateful.settings.BackupSettingsState
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
 import com.zoffl.android.bot.stateful.settings.ProviderState
+import com.zoffl.android.bot.stateful.settings.TelemetrySettings
+import com.zoffl.android.bot.stateful.settings.TelemetrySettingsState
 import com.zoffl.android.bot.stateful.settings.backupConnectionOf
 import com.zoffl.android.bot.stateful.settings.catalog
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.UiText
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -46,6 +49,16 @@ sealed interface ScheduleSummaryState {
     data class Ready(val activeCount: Int) : ScheduleSummaryState
 }
 
+sealed interface TelemetrySectionState {
+    data object Loading : TelemetrySectionState
+    data class Failed(val message: String) : TelemetrySectionState
+    data class Loaded(
+        val enabled: Boolean,
+        val saving: Boolean = false,
+        val error: String? = null,
+    ) : TelemetrySectionState
+}
+
 data class ConnectionsSectionState(
     val defaultModelSummary: UiText? = null,
     val deviceConnected: Boolean = false,
@@ -55,6 +68,7 @@ data class SettingsHomeUiState(
     val connections: ConnectionsSectionState = ConnectionsSectionState(),
     val schedule: ScheduleSummaryState = ScheduleSummaryState.Loading,
     val backup: BackupSectionState = BackupSectionState.Loading,
+    val telemetry: TelemetrySectionState = TelemetrySectionState.Loading,
     val backingUp: Boolean = false,
 )
 
@@ -135,19 +149,35 @@ private fun scheduleSummaryOf(schedule: ScheduleState): ScheduleSummaryState = w
     is ScheduleState.Ready -> ScheduleSummaryState.Ready(schedule.tasks.values.count(::isActiveScheduledTask))
 }
 
-private fun settingsHomeState(
+private fun connectionsSectionOf(
     provider: ProviderState,
     device: DeviceState,
+): ConnectionsSectionState = ConnectionsSectionState(
+    defaultModelSummary = defaultModelSummaryOf(provider),
+    deviceConnected = isDeviceConnected(device),
+)
+
+private fun telemetrySectionOf(telemetry: TelemetrySettingsState): TelemetrySectionState = when (telemetry) {
+    TelemetrySettingsState.Unloaded -> TelemetrySectionState.Loading
+    is TelemetrySettingsState.Failed -> TelemetrySectionState.Failed(telemetry.error)
+    is TelemetrySettingsState.Loaded -> TelemetrySectionState.Loaded(
+        enabled = telemetry.enabled,
+        saving = telemetry.saving,
+        error = telemetry.error,
+    )
+}
+
+private fun settingsHomeState(
+    connections: ConnectionsSectionState,
     settings: BackupSettingsState,
     backup: ProjectBackupState,
     schedule: ScheduleState,
+    telemetry: TelemetrySettingsState,
 ): SettingsHomeUiState = SettingsHomeUiState(
-    connections = ConnectionsSectionState(
-        defaultModelSummary = defaultModelSummaryOf(provider),
-        deviceConnected = isDeviceConnected(device),
-    ),
+    connections = connections,
     schedule = scheduleSummaryOf(schedule),
     backup = backupSectionOf(settings, backup),
+    telemetry = telemetrySectionOf(telemetry),
     backingUp = backup is ProjectBackupState.Running,
 )
 
@@ -157,24 +187,25 @@ class SettingsHomeViewModel(
     private val settings: BackupSettings,
     private val backup: ProjectBackup,
     private val schedules: ScheduleTasks,
+    private val telemetry: TelemetrySettings,
     private val analytics: AppAnalytics,
 ) : ViewModel() {
     private val stateful: Stateful<SettingsHomeUiState> = stateful(
         scope = viewModelScope,
         initial = settingsHomeState(
-            providers.state.value,
-            device.state.value,
+            connectionsSectionOf(providers.state.value, device.state.value),
             settings.state.value,
             backup.state.value,
             schedules.state.value,
+            telemetry.state.value,
         ),
         reduce = { it },
         combined = combine(
-            providers.state,
-            device.state,
+            combine(providers.state, device.state, ::connectionsSectionOf),
             settings.state,
             backup.state,
             schedules.state,
+            telemetry.state,
             ::settingsHomeState,
         ),
     )
@@ -187,13 +218,19 @@ class SettingsHomeViewModel(
         if (schedules.state.value is ScheduleState.Loading) {
             viewModelScope.launch { schedules.tasks().handleFailure { } }
         }
+        if (telemetry.state.value !is TelemetrySettingsState.Loaded) {
+            viewModelScope.launch { telemetry.load().handleFailure { log { it } } }
+        }
     }
+
+    suspend fun setTelemetryEnabled(enabled: Boolean): Result<Unit, String> =
+        telemetry.setEnabled(enabled)
 
     suspend fun runBackup(): Result<String, String> = backup.run().also { result ->
         when (result) {
-            is Result.Success -> analytics.log(CoreAppEvent.BackupFinished(true))
+            is Result.Success -> analytics.log(CoreAppEvent.BackupFinished(true)).handleFailure { log { it } }
             is Result.Failure -> if (result.error != "A backup is already running.") {
-                analytics.log(CoreAppEvent.BackupFinished(false))
+                analytics.log(CoreAppEvent.BackupFinished(false)).handleFailure { log { it } }
             }
         }
     }

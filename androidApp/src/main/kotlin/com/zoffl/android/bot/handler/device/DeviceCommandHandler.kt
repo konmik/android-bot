@@ -26,6 +26,7 @@ import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.map
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
@@ -215,13 +216,15 @@ class DeviceCommandHandler(
     private suspend fun createProject(op: IncomingDeviceOperation.CreateProject): Result<DeviceResult, DeviceError> =
         when (val result = projects.create(op.name, op.folder)) {
             is Result.Failure -> invalidArguments(result.error)
-            is Result.Success -> Result.Success(DeviceResult.ProjectCreated(toProjectItem(result.value))).also { analytics.log(CoreAppEvent.BotCreated) }
+            is Result.Success -> Result.Success(DeviceResult.ProjectCreated(toProjectItem(result.value)))
+                .also { analytics.log(CoreAppEvent.BotCreated).handleFailure { log { it } } }
         }
 
     private suspend fun deleteProject(op: IncomingDeviceOperation.DeleteProject): Result<DeviceResult, DeviceError> =
         when (val result = projects.delete(op.folder)) {
             is Result.Failure -> invalidArguments(result.error)
-            is Result.Success -> Result.Success(DeviceResult.ProjectDeleted(op.folder)).also { analytics.log(CoreAppEvent.BotDeleted) }
+            is Result.Success -> Result.Success(DeviceResult.ProjectDeleted(op.folder))
+                .also { analytics.log(CoreAppEvent.BotDeleted).handleFailure { log { it } } }
         }
 
     private suspend fun releaseOwner(owner: String): Result<DeviceResult, DeviceError> {

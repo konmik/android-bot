@@ -24,6 +24,7 @@ import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
@@ -338,7 +339,7 @@ class DefaultModelViewModel(
         clearSaving(claim.token)
     }
 
-    private fun applySelectResult(
+    private suspend fun applySelectResult(
         claim: DefaultModelSaveClaim,
         model: ModelRef,
         completingSetup: Boolean,
@@ -348,7 +349,7 @@ class DefaultModelViewModel(
         is Result.Failure -> applySelectFailure(claim, result.error)
     }
 
-    private fun applySelectSuccess(
+    private suspend fun applySelectSuccess(
         claim: DefaultModelSaveClaim,
         model: ModelRef,
         completingSetup: Boolean,
@@ -360,10 +361,10 @@ class DefaultModelViewModel(
         return Result.Success(Unit)
     }
 
-    private fun logSelectSuccess(model: ModelRef, completingSetup: Boolean) {
+    private suspend fun logSelectSuccess(model: ModelRef, completingSetup: Boolean) {
         if (session.state.value is Readiness.NotSetUp) return
-        analytics.log(ModelSelected(model.provider, model.modelId))
-        if (completingSetup) analytics.log(SetupAppEvent.ModelSetupCompleted)
+        analytics.log(ModelSelected(model.provider, model.modelId)).handleFailure { log { it } }
+        if (completingSetup) analytics.log(SetupAppEvent.ModelSetupCompleted).handleFailure { log { it } }
     }
 
     private fun applySelectFailure(

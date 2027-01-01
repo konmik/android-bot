@@ -86,11 +86,7 @@ fun SettingsRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (icon != null) {
-                Box(Modifier.size(40.dp).background(iconContainerColor, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(24.dp))
-                }
-            }
+            if (icon != null) SettingsRowIcon(icon, iconContainerColor, iconColor)
             SettingsRowLabels(title, summary, home, Modifier.weight(1f))
         }
     }
@@ -109,6 +105,10 @@ fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     summary: String = "",
     enabled: Boolean = true,
+    icon: ImageVector? = null,
+    iconContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    iconColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    home: Boolean = false,
     shape: Shape = RoundedCornerShape(4.dp),
 ) {
     Surface(
@@ -122,14 +122,22 @@ fun SettingsSwitchRow(
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp)
+            Modifier.fillMaxWidth().heightIn(min = if (home) 88.dp else 72.dp).padding(16.dp)
                 .alpha(if (enabled) 1f else 0.38f),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SettingsRowLabels(title, summary, home = false, Modifier.weight(1f))
+            if (icon != null) SettingsRowIcon(icon, iconContainerColor, iconColor)
+            SettingsRowLabels(title, summary, home, Modifier.weight(1f))
             Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
+    }
+}
+
+@Composable
+private fun SettingsRowIcon(icon: ImageVector, containerColor: Color, iconColor: Color) {
+    Box(Modifier.size(40.dp).background(containerColor, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(24.dp))
     }
 }
 

@@ -7,8 +7,10 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import com.zoffl.android.bot.fixtures.fixtureSearchCatalogue
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
 import com.zoffl.android.bot.fixtures.mockPermissions
 import com.zoffl.android.bot.fixtures.mockProjects
+import com.zoffl.android.bot.fixtures.mockTelemetrySettings
 import android.app.Application
 import io.mockk.mockk
 import com.zoffl.android.bot.fixtures.fixtureMain
@@ -83,7 +85,7 @@ class MainViewModelTest {
         val projects = mockProjects(MutableStateFlow(ProjectChatsState())).apply { coEvery { initialize() } returns Result.Success(Unit) }
         val readiness = fixtureReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())),
             MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), settings.state, dispatcher, permissions)
-        store.put("app", AppViewModel(readiness, settings, permissions, projects, mockk(relaxed = true)))
+        store.put("app", AppViewModel(readiness, settings, permissions, projects, mockTelemetrySettings(), mockAppAnalytics()))
         return fixtureMain(MutableStateFlow(ProjectsState()), readiness, permissions).also { store.put("main", it) }
     }
 

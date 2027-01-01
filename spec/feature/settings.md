@@ -66,9 +66,10 @@ Settings home does not wait for a full catalog. Provider screens receive the cur
 
 Backup rules exclude Pi auth files and their temporary and backup files. Backup connection settings use private storage excluded from both mechanisms.
 
-### Settings provides backup configuration and Android debugging setup.
+### Settings provides backup configuration, telemetry control, and Android debugging setup.
 
 - Keep backup connection settings independent of provider authentication.
 - Allow opening Android debugging setup.
+- Provide a toggle in System settings to disable Firebase Analytics and Crashlytics collection.
 
-The backup section is described in [Backup](backup.md). The Android debugging connection serves both visible and [hidden apps](hidden-launch.md). Device control settings also provide the always-on option described in [Virtual screen](virtual-screen.md).
+The backup section is described in [Backup](backup.md). Analytics and crash reporting control is described in [Analytics](analytics.md). The Android debugging connection serves both visible and [hidden apps](hidden-launch.md). Device control settings also provide the always-on option described in [Virtual screen](virtual-screen.md).

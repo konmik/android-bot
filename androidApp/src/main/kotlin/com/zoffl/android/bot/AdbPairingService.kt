@@ -13,6 +13,8 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import com.zoffl.android.bot.analytics.AppAnalytics
 import com.zoffl.android.bot.analytics.SetupAppEvent
+import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.stateful.device.AdbPairing
 import com.zoffl.android.bot.stateful.device.AdbSetupStatusKind
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
@@ -53,9 +55,11 @@ class AdbPairingService(
         }
     }
 
-    private fun handlePairingStatus(status: PairingStatus, notifications: NotificationManager) {
+    private suspend fun handlePairingStatus(status: PairingStatus, notifications: NotificationManager) {
         if (status is PairingStatus.Finished) {
-            if (status.kind == AdbSetupStatusKind.Success) analytics.log(SetupAppEvent.DeviceControlSetupCompleted)
+            if (status.kind == AdbSetupStatusKind.Success) {
+                analytics.log(SetupAppEvent.DeviceControlSetupCompleted).handleFailure { log { it } }
+            }
             stopSelf()
         } else {
             notifications.notify(NOTIFICATION, notification(status))

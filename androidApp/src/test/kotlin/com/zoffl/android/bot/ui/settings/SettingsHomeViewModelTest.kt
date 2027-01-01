@@ -21,8 +21,11 @@ import com.zoffl.android.bot.stateful.schedule.ScheduleState
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.stateful.settings.BackupSettings
 import com.zoffl.android.bot.stateful.settings.BackupSettingsState
+import com.zoffl.android.bot.stateful.settings.TelemetrySettings
+import com.zoffl.android.bot.stateful.settings.TelemetrySettingsState
 import com.zoffl.android.bot.ui.settings.home.BackupSectionState
 import com.zoffl.android.bot.ui.settings.home.ScheduleSummaryState
+import com.zoffl.android.bot.ui.settings.home.TelemetrySectionState
 import com.zoffl.android.bot.util.Result
 import com.zoffl.android.bot.util.UiText
 import io.mockk.coEvery
@@ -348,5 +351,41 @@ class SettingsHomeViewModelTest {
         scheduleState.value = ScheduleState.Failed("Store error")
         runCurrent()
         assertEquals(ScheduleSummaryState.Unavailable, model.state.value.schedule)
+    }
+
+    @Test
+    fun homeLoadsAndUpdatesTelemetrySetting() = test { models ->
+        val telemetryState = MutableStateFlow<TelemetrySettingsState>(TelemetrySettingsState.Unloaded)
+        val telemetry = mockk<TelemetrySettings> {
+            every { state } returns telemetryState
+            coEvery { load() } coAnswers {
+                telemetryState.value = TelemetrySettingsState.Loaded(enabled = true)
+                Result.Success(Unit)
+            }
+            coEvery { setEnabled(any()) } coAnswers {
+                telemetryState.value = TelemetrySettingsState.Loaded(enabled = firstArg())
+                Result.Success(Unit)
+            }
+        }
+        val model = fixtureHome(
+            ProviderScenario().mock,
+            MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            ConnectionScenario().mock,
+            telemetry = telemetry,
+        )
+        models.put("home", model)
+        assertEquals(TelemetrySectionState.Loading, model.state.value.telemetry)
+        runCurrent()
+        coVerify(exactly = 1) { telemetry.load() }
+        assertEquals(TelemetrySectionState.Loaded(enabled = true), model.state.value.telemetry)
+
+        assertEquals(Result.Success(Unit), model.setTelemetryEnabled(false))
+        runCurrent()
+        assertEquals(TelemetrySectionState.Loaded(enabled = false), model.state.value.telemetry)
+        coVerify(exactly = 1) { telemetry.setEnabled(false) }
+
+        telemetryState.value = TelemetrySettingsState.Failed("Load failed")
+        runCurrent()
+        assertEquals(TelemetrySectionState.Failed("Load failed"), model.state.value.telemetry)
     }
 }

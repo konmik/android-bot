@@ -33,12 +33,14 @@
 - `CancellationException` is never recorded as a non-fatal exception.
 - Advertising ID collection, ad personalization signals, and ad user data are disabled.
 - Analytics and Crashlytics collection are disabled on debug and slow builds by default and enabled on release builds when Firebase configuration is present.
+- A Settings toggle lets the user disable Firebase Analytics and Crashlytics collection. It is enabled by default, persisted across restarts, and stops further analytics events and crash reports when turned off.
 - Crashlytics mapping file upload is enabled on release builds only when Firebase configuration is present.
 
 *Spec*
 
 - External analytics and crash reporting live in separate packages outside main app logic.
 - A pure function transforms typed app event data into Firebase event names and parameters.
-- `AppAnalytics` runs the pure transform and dispatches events to Firebase Analytics, persisting once-only events in preferences.
-- `CrashReporter` encapsulates throwable sanitization and source label mapping, returns `Result<Unit, String>`, and skips dispatch when Firebase is not initialized.
+- `AppAnalytics` runs the pure transform and dispatches events to Firebase Analytics on an IO dispatcher, persisting once-only events synchronously in preferences, checking the persisted collection preference, returning `Result<Unit, String>`, and updating Firebase Analytics collection state when toggled.
+- `CrashReporter` encapsulates throwable sanitization and source label mapping on an IO dispatcher, checks the persisted collection preference, returns `Result<Unit, String>`, updates Firebase Crashlytics collection state when toggled, and skips dispatch when disabled or when Firebase is not initialized.
+- `TelemetrySettingsStore` persists the collection toggle in private preferences and `TelemetrySettings` owns the loaded, saving, and failure state while serializing store persistence and Firebase SDK synchronization.
 - Firebase configuration is read directly from an external `google-services.json` path without copying or committing the file to the repository.

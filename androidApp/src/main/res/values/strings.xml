@@ -238,8 +238,12 @@
     <string name="settings_home_backup_saved">Backup saved as %1$s.</string>
     <string name="settings_home_category_system">System</string>
     <string name="settings_home_app_info_summary">Version, RAM, and disk usage</string>
+    <string name="settings_home_analytics_title">Analytics and crash reports</string>
+    <string name="settings_home_analytics_summary">Send usage analytics and crash reports to Firebase</string>
     <string name="settings_home_data_policy_summary">What stays on your phone and what leaves it</string>
     <string name="settings_home_licenses_summary">Third-party software notices</string>
+    <string name="telemetry_error_load">Could not load analytics and crash reporting settings.</string>
+    <string name="telemetry_error_save">Could not save analytics and crash reporting settings.</string>
 
     <string name="app_info_category_app">App</string>
     <string name="app_info_version">Version</string>

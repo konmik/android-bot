@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.ui.settings
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.ModelEffort
@@ -46,7 +48,7 @@ class DefaultModelViewModelTest {
                 state.value = providerFixtureState(catalog)
                 queryAction = { query -> Result.Success(if (query.modelSearch.isEmpty()) catalog else found.await()) }
             }
-            val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
+            val model = DefaultModelViewModel(session.mock, mockAppAnalytics())
             store.put("models", model)
             runCurrent()
 
@@ -84,7 +86,7 @@ class DefaultModelViewModelTest {
                 queryAction = { Result.Success(emptyCatalog) }
                 refreshAction = { Result.Success(refreshed.await()) }
             }
-            val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
+            val model = DefaultModelViewModel(session.mock, mockAppAnalytics())
             store.put("models", model)
             runCurrent()
 
@@ -111,7 +113,7 @@ class DefaultModelViewModelTest {
                 queryAction = { Result.Success(emptyCatalog) }
                 refreshAction = { Result.Success(refreshed.await()) }
             }
-            val model = DefaultModelViewModel(session.mock, mockk(relaxed = true))
+            val model = DefaultModelViewModel(session.mock, mockAppAnalytics())
             store.put("models", model)
             runCurrent()
 

@@ -11,8 +11,10 @@ import com.zoffl.android.bot.stateful.readiness.SetupReady
 import com.zoffl.android.bot.stateful.readiness.SetupStatus
 import com.zoffl.android.bot.stateful.readiness.hasIncompleteSetup
 import com.zoffl.android.bot.stateful.search.StoredWebSearch
+import com.zoffl.android.bot.stateful.settings.TelemetrySettings
 import com.zoffl.android.bot.util.Stateful
 import com.zoffl.android.bot.util.handleFailure
+import com.zoffl.android.bot.util.log
 import com.zoffl.android.bot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -31,6 +33,7 @@ class AppViewModel(
     settings: StoredWebSearch,
     permissions: AppPermissions,
     projects: ProjectChats,
+    telemetry: TelemetrySettings,
     analytics: AppAnalytics,
 ) : ViewModel() {
     private val stateful: Stateful<AppUiState> = stateful(
@@ -43,11 +46,12 @@ class AppViewModel(
 
     init {
         permissions.initialize()
+        viewModelScope.launch { telemetry.load().handleFailure { log { it } } }
         viewModelScope.launch { settings.load().handleFailure { } }
         viewModelScope.launch { projects.initialize().handleFailure { } }
         viewModelScope.launch {
             readiness.state.first { it is SetupReady }
-            analytics.logOnce(SetupAppEvent.SetupCompleted)
+            analytics.logOnce(SetupAppEvent.SetupCompleted).handleFailure { log { it } }
         }
     }
 }

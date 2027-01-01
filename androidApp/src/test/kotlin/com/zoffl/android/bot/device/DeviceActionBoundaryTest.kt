@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.device
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import android.app.Application
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.ActionDisplay
@@ -131,7 +133,7 @@ class DeviceActionBoundaryTest {
         val backend = mockBackend()
         val control = createControl(dispatcher, backend)
         val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
-        val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, mockk(), mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
+        val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, mockk(), mockAppAnalytics(), socketGateway, mockDispatchers(dispatcher))
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
 
         val defaultRequest = decodeDeviceRequest(
@@ -181,7 +183,7 @@ class DeviceActionBoundaryTest {
                 is Result.Failure -> Result.Failure(decoded.error.error)
                 is Result.Success -> {
                     val socketGateway = mockk<DeviceSocketGateway> { every { events } returns emptyFlow() }
-                    val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, mockk(), mockk(relaxed = true), socketGateway, mockDispatchers(dispatcher))
+                    val router = DeviceCommandHandler(mockk(), mockk(), mockk(), mockk(), control, mockk(), mockAppAnalytics(), socketGateway, mockDispatchers(dispatcher))
                     when (val result = router.execute(decoded.value)) {
                         is Result.Failure -> result
                         is Result.Success -> Result.Success(controlStepCommand((decoded.value.operation as IncomingDeviceOperation.Control).step))

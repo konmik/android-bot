@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.search
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.test.filters.LargeTest
@@ -77,7 +79,7 @@ class DirectSearchRuntimeTest {
 
             val dispatchers = mockDispatchers(Dispatchers.IO)
             val socket = DeviceSocketGateway(storage, dispatchers)
-            DeviceCommandHandler(settings, mockk(), mockk(), mockk(), device, mockk(), mockk(relaxed = true), socket, dispatchers)
+            DeviceCommandHandler(settings, mockk(), mockk(), mockk(), device, mockk(), mockAppAnalytics(), socket, dispatchers)
             val socketRetention = socket.retain().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
                 AgentInstaller(app, storage, dispatchers), AndroidProcessGroups(dispatchers), dispatchers)

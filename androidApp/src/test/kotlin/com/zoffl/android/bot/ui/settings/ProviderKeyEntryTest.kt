@@ -1,5 +1,7 @@
 package com.zoffl.android.bot.ui.settings
 
+import com.zoffl.android.bot.fixtures.mockAppAnalytics
+
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
@@ -168,7 +170,7 @@ class ProviderKeyEntryTest {
     private fun editor(scenario: ProviderScenario, store: ViewModelStore) =
         ProviderEditorViewModel(scenario.mock, scenario.authentication, SavedStateHandle(
             mapOf("provider" to "added", "draft-id" to "draft"),
-        ), mockk(relaxed = true)).also { store.put("editor", it) }
+        ), mockAppAnalytics()).also { store.put("editor", it) }
 
     private fun scenario(configured: Boolean = false) = ProviderScenario().apply {
         state.value = providerFixtureState(catalog(configured))
