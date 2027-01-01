@@ -1,25 +1,31 @@
 package com.zoffl.android.bot.handler.device
 
-import android.os.Build
 import android.os.SystemClock
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
-import com.zoffl.android.bot.gateway.device.HiddenInputFocus
 import com.zoffl.android.bot.gateway.device.HiddenInputLease
 import com.zoffl.android.bot.gateway.device.HiddenInputMethodGateway
 import com.zoffl.android.bot.gateway.device.HiddenInputProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenOwnerDisplay
+import com.zoffl.android.bot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.android.bot.gateway.device.HiddenTasks
+import com.zoffl.android.bot.gateway.device.HiddenVirtualDisplayGateway
+import com.zoffl.android.bot.gateway.device.HiddenVirtualTextInputGateway
 import com.zoffl.android.bot.gateway.device.InputMethodSettings
 import com.zoffl.android.bot.gateway.device.InputSubmitResult
 import com.zoffl.android.bot.gateway.device.RunningTaskSummary
+import com.zoffl.android.bot.gateway.device.VirtualKeyStep
+import com.zoffl.android.bot.gateway.device.VirtualTextActionOutcome
 import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
+import com.zoffl.android.bot.stateful.device.HiddenDisplaySessionState
 import com.zoffl.android.bot.util.Result
+import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.log
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
@@ -31,14 +37,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class HiddenTextInputHandler(
     private val tasks: HiddenTasks,
     private val displays: HiddenDisplaySession,
+    private val displayGateway: HiddenVirtualDisplayGateway,
     private val inputMethod: HiddenInputMethodGateway,
     private val inputProvider: HiddenInputProviderGateway,
-    private val focus: HiddenInputFocus,
+    private val virtualInput: HiddenVirtualTextInputGateway,
 ) {
     private data class OwnershipTarget(
         val owner: String,
@@ -58,6 +67,13 @@ class HiddenTextInputHandler(
         val afterSession: Long?,
     )
 
+    private enum class AbortReason {
+        Takeover,
+        SessionLost,
+    }
+
+    private val imeMutex = Mutex()
+
     suspend fun typeText(
         owner: String,
         expectedGeneration: Long?,
@@ -68,12 +84,17 @@ class HiddenTextInputHandler(
         appPackage: String,
     ): Result<Unit, DeviceError> {
         val request = TextInputRequest(OwnershipTarget(owner, expectedGeneration, virtualOnly), lease, appPackage)
-        return executeGuardedTextInput(request, expectedGeometry) { session, sessionId ->
-            inputProvider.typeText(
-                request.appPackage, session.displayId, session.focusedPackage,
-                request.lease.inputOwner, request.lease.inputLease, session.afterSession, sessionId, text,
-            )
-        }
+        return executeGuardedTextInput(
+            request = request,
+            expectedGeometry = expectedGeometry,
+            virtualAction = { displayId -> performVirtualTypeText(displayId, lease.inputDeadline, text) },
+            physicalSubmit = { session, sessionId ->
+                inputProvider.typeText(
+                    request.appPackage, session.displayId, session.focusedPackage,
+                    request.lease.inputOwner, request.lease.inputLease, session.afterSession, sessionId, text,
+                )
+            },
+        )
     }
 
     suspend fun performEditorAction(
@@ -85,63 +106,160 @@ class HiddenTextInputHandler(
         appPackage: String,
     ): Result<Unit, DeviceError> {
         val request = TextInputRequest(OwnershipTarget(owner, expectedGeneration, virtualOnly), lease, appPackage)
-        return executeGuardedTextInput(request, expectedGeometry) { session, sessionId ->
-            inputProvider.performEditorAction(
-                request.appPackage, session.displayId, session.focusedPackage,
-                request.lease.inputOwner, request.lease.inputLease, session.afterSession, sessionId,
-            )
-        }
+        return executeGuardedTextInput(
+            request = request,
+            expectedGeometry = expectedGeometry,
+            virtualAction = { displayId -> performVirtualEditorAction(displayId, lease.inputDeadline) },
+            physicalSubmit = { session, sessionId ->
+                inputProvider.performEditorAction(
+                    request.appPackage, session.displayId, session.focusedPackage,
+                    request.lease.inputOwner, request.lease.inputLease, session.afterSession, sessionId,
+                )
+            },
+        )
     }
 
-    suspend fun recoverInputMethod(appPackage: String): Result<Unit, DeviceError> {
-        val saved = inputProvider.readRecovery(appPackage).getOrElse { return Result.Failure(it) }
-            ?: return Result.Success(Unit)
+    suspend fun recoverInputMethod(appPackage: String): Result<Unit, DeviceError> = imeMutex.withLock {
+        val saved = inputProvider.readRecovery(appPackage).getOrElse { return@withLock Result.Failure(it) }
+            ?: return@withLock Result.Success(Unit)
         if (saved.previousInputMethod.isNotEmpty()) {
             inputMethod.restore(appPackage, saved.previousInputMethod, saved.enabledInputMethods)
-                .handleFailure { return Result.Failure(it) }
+                .handleFailure { return@withLock Result.Failure(it) }
         }
-        return inputProvider.clearRecovery(appPackage)
+        inputProvider.clearRecovery(appPackage)
     }
 
     private suspend fun executeGuardedTextInput(
         request: TextInputRequest,
         expectedGeometry: HiddenDisplayGeometry?,
-        submit: suspend (ActiveInputSession, Long) -> Result<InputSubmitResult, DeviceError>,
+        virtualAction: suspend (Int) -> Result<Unit, DeviceError>,
+        physicalSubmit: suspend (ActiveInputSession, Long) -> Result<InputSubmitResult, DeviceError>,
     ): Result<Unit, DeviceError> {
         val target = request.target
         val display = displays.resolveDisplayForInput(
             target.owner, target.expectedGeneration, target.virtualOnly, expectedGeometry,
         ).getOrElse { return Result.Failure(it) }
-        dispatchTextSubmission(request, display, submit).handleFailure { return Result.Failure(it) }
-        return if (!display.isVirtual) Result.Success(Unit) else verifyOwnership(target)
+        if (display.isVirtual) return executeVirtualTextInput(target, display.displayId, virtualAction)
+        return runWithImeSwitchAndRecovery(request, display, physicalSubmit)
     }
 
-    private suspend fun dispatchTextSubmission(
-        request: TextInputRequest,
-        display: HiddenOwnerDisplay,
-        submit: suspend (ActiveInputSession, Long) -> Result<InputSubmitResult, DeviceError>,
-    ): Result<Unit, DeviceError> =
-        if (display.isVirtual && Build.VERSION.SDK_INT >= 35) {
-            submitDirectVirtualInput(request, display, submit)
-        } else {
-            runWithImeSwitchAndRecovery(request, display, submit)
+    private suspend fun performVirtualTypeText(displayId: Int, deadlineMs: Long, text: String): Result<Unit, DeviceError> {
+        val outcome = virtualInput.trySetText(displayId, deadlineMs, text).getOrElse { return Result.Failure(it) }
+        return finishVirtualTextOutcome(displayId, outcome, text)
+    }
+
+    private suspend fun finishVirtualTextOutcome(
+        displayId: Int,
+        outcome: VirtualTextActionOutcome,
+        text: String,
+    ): Result<Unit, DeviceError> = when (outcome) {
+        VirtualTextActionOutcome.Performed -> Result.Success(Unit)
+        VirtualTextActionOutcome.NotFound -> missingEditableFieldError()
+        VirtualTextActionOutcome.Rejected -> sendFallbackTextKeys(displayId, text)
+    }
+
+    private suspend fun sendFallbackTextKeys(displayId: Int, text: String): Result<Unit, DeviceError> {
+        val steps = buildVirtualTextReplacementSteps(text).getOrElse { return Result.Failure(it) }
+        return displayGateway.sendVirtualKeyEvents(displayId, steps)
+    }
+
+    private suspend fun performVirtualEditorAction(displayId: Int, deadlineMs: Long): Result<Unit, DeviceError> {
+        val outcome = virtualInput.tryEditorAction(displayId, deadlineMs).getOrElse { return Result.Failure(it) }
+        return when (outcome) {
+            VirtualTextActionOutcome.Performed -> Result.Success(Unit)
+            VirtualTextActionOutcome.NotFound -> missingEditableFieldError()
+            VirtualTextActionOutcome.Rejected -> displayGateway.sendVirtualKeyEvents(displayId, enterKeySteps())
         }
-
-    private suspend fun submitDirectVirtualInput(
-        request: TextInputRequest,
-        display: HiddenOwnerDisplay,
-        submit: suspend (ActiveInputSession, Long) -> Result<InputSubmitResult, DeviceError>,
-    ): Result<Unit, DeviceError> {
-        val focusedPackage = findTopPackageOnDisplay(display.displayId).getOrElse { return Result.Failure(it) }
-        return submitToFocusedPackage(request, display, focusedPackage, afterSession = null, submit = submit)
     }
+
+    private suspend fun executeVirtualTextInput(
+        target: OwnershipTarget,
+        displayId: Int,
+        virtualAction: suspend (Int) -> Result<Unit, DeviceError>,
+    ): Result<Unit, DeviceError> {
+        raceVirtualInputWithLifecycle(target, displayId) {
+            verifyOwnership(target).handleFailure { return@raceVirtualInputWithLifecycle Result.Failure(it) }
+            virtualAction(displayId)
+        }.handleFailure { return Result.Failure(it) }
+        return verifyOwnership(target)
+    }
+
+    private suspend fun raceVirtualInputWithLifecycle(
+        target: OwnershipTarget,
+        displayId: Int,
+        block: suspend () -> Result<Unit, DeviceError>,
+    ): Result<Unit, DeviceError> = coroutineScope {
+        val result = AtomicReference<Result<Unit, DeviceError>?>(null)
+        val abortReason = AtomicReference<AbortReason?>(null)
+        val inputJob = launch(start = CoroutineStart.LAZY) {
+            result.set(block())
+        }
+        val takeoverJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            displays.takeovers.first { matchesTakeover(it, target) }
+            if (abortReason.compareAndSet(null, AbortReason.Takeover)) inputJob.cancel()
+        }
+        val closeJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            displays.state.first { isDisplaySessionLost(it, target, displayId) }
+            if (abortReason.compareAndSet(null, AbortReason.SessionLost)) inputJob.cancel()
+        }
+        inputJob.start()
+        inputJob.join()
+        takeoverJob.cancel()
+        closeJob.cancel()
+        resolveVirtualRaceOutcome(abortReason.get(), result.get(), inputJob.isCancelled)
+    }
+
+    private suspend fun resolveVirtualRaceOutcome(
+        abortReason: AbortReason?,
+        result: Result<Unit, DeviceError>?,
+        inputCancelled: Boolean,
+    ): Result<Unit, DeviceError> {
+        abortErrorFor(abortReason)?.let { return Result.Failure(it) }
+        return result ?: resolveMissingVirtualResult(inputCancelled)
+    }
+
+    private fun abortErrorFor(reason: AbortReason?): DeviceError? = when (reason) {
+        AbortReason.Takeover -> DeviceError("user_takeover", "user_takeover")
+        AbortReason.SessionLost -> DeviceError("hidden_target_required", "The hidden target changed. Launch the app again.")
+        null -> null
+    }
+
+    private suspend fun resolveMissingVirtualResult(inputCancelled: Boolean): Result<Unit, DeviceError> {
+        if (!inputCancelled) return Result.Failure(DeviceError("adb_failed", "Virtual text input did not complete."))
+        currentCoroutineContext().ensureActive()
+        throw CancellationException("Virtual text input cancelled.")
+    }
+
+    private fun matchesTakeover(event: HiddenTakeoverEvent, target: OwnershipTarget): Boolean =
+        (event.owner == target.owner) and matchesGeneration(event.generation, target.expectedGeneration)
+
+    private fun isDisplaySessionLost(
+        state: HiddenDisplaySessionState,
+        target: OwnershipTarget,
+        displayId: Int,
+    ): Boolean = state.closed or isOwnershipMismatch(state, target, displayId)
+
+    private fun isOwnershipMismatch(
+        state: HiddenDisplaySessionState,
+        target: OwnershipTarget,
+        displayId: Int,
+    ): Boolean = !matchesOwnerAndDisplay(state, target, displayId) || !matchesGeneration(state.generation, target.expectedGeneration)
+
+    private fun matchesOwnerAndDisplay(
+        state: HiddenDisplaySessionState,
+        target: OwnershipTarget,
+        displayId: Int,
+    ): Boolean = state.owner == target.owner && state.displayId == displayId
+
+    private fun matchesGeneration(actual: Long, expected: Long?): Boolean =
+        expected == null || actual == expected
 
     private suspend fun runWithImeSwitchAndRecovery(
         request: TextInputRequest,
         display: HiddenOwnerDisplay,
         submit: suspend (ActiveInputSession, Long) -> Result<InputSubmitResult, DeviceError>,
-    ): Result<Unit, DeviceError> {
-        val settings = inputMethod.readSettings(request.appPackage).getOrElse { return Result.Failure(it) }
+    ): Result<Unit, DeviceError> = imeMutex.withLock {
+        val settings = inputMethod.readSettings(request.appPackage).getOrElse { return@withLock Result.Failure(it) }
         var recoveryPrepared = true
         var restored: Result<Unit, DeviceError> = Result.Success(Unit)
         val result = try {
@@ -151,7 +269,8 @@ class HiddenTextInputHandler(
         } finally {
             if (recoveryPrepared) restored = restoreImeAndClearRecovery(request.appPackage, settings)
         }
-        return result.flatMap { restored }
+        currentCoroutineContext().ensureActive()
+        result.flatMap { restored }.flatMap { verifyOwnership(request.target) }
     }
 
     private suspend fun switchImeAndSubmit(
@@ -164,19 +283,7 @@ class HiddenTextInputHandler(
         val previousSession = readInputGenerationBeforeSwitch(request.appPackage, currentInputMethod)
             .getOrElse { return Result.Failure(it) }
         inputMethod.activate(request.appPackage, currentInputMethod).handleFailure { return Result.Failure(it) }
-        return submitToFocusedPackage(request, display, focusedPackage, previousSession, submit)
-    }
-
-    private suspend fun submitToFocusedPackage(
-        request: TextInputRequest,
-        display: HiddenOwnerDisplay,
-        focusedPackage: String,
-        afterSession: Long?,
-        submit: suspend (ActiveInputSession, Long) -> Result<InputSubmitResult, DeviceError>,
-    ): Result<Unit, DeviceError> {
-        val session = ActiveInputSession(display.displayId, focusedPackage, afterSession)
-        ensureVirtualInputFocus(request, display, session).handleFailure { return Result.Failure(it) }
-        return pollAndSubmitInput(request, session, submit)
+        return pollAndSubmitInput(request, ActiveInputSession(display.displayId, focusedPackage, previousSession), submit)
     }
 
     private suspend fun restoreImeAndClearRecovery(
@@ -191,6 +298,7 @@ class HiddenTextInputHandler(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
         log { error.message ?: "Failed to restore input method." }
         Result.Failure(DeviceError("adb_failed", error.message ?: "Failed to restore input method."))
     }
@@ -219,56 +327,8 @@ class HiddenTextInputHandler(
         if (inputMethod.isBotInputMethod(appPackage, currentInputMethod)) Result.Success(null)
         else inputProvider.readInputSessionGeneration(appPackage)
 
-    private suspend fun ensureVirtualInputFocus(
-        request: TextInputRequest,
-        display: HiddenOwnerDisplay,
-        session: ActiveInputSession,
-    ): Result<Unit, DeviceError> {
-        if (!display.isVirtual) return Result.Success(Unit)
-        verifyOwnership(request.target).handleFailure { return Result.Failure(it) }
-        if (!needsFocusRenewal(queryRawInputSession(request, session), session.afterSession)) return Result.Success(Unit)
-        return renewVirtualFocus(request.target, session)
-    }
-
-    private suspend fun renewVirtualFocus(
-        target: OwnershipTarget,
-        session: ActiveInputSession,
-    ): Result<Unit, DeviceError> {
-        verifyOwnership(target).handleFailure { return Result.Failure(it) }
-        raceFocusRenewalWithTakeover(target, session).handleFailure { return Result.Failure(it) }
-        return verifyOwnership(target)
-    }
-
-    private suspend fun raceFocusRenewalWithTakeover(
-        target: OwnershipTarget,
-        session: ActiveInputSession,
-    ): Result<Unit, DeviceError> = coroutineScope {
-        val result = AtomicReference<Result<Unit, DeviceError>?>(null)
-        val takenOver = AtomicBoolean(false)
-        val focusJob = launch(start = CoroutineStart.LAZY) {
-            result.set(focus.renewDisplayFocus(session.displayId, session.focusedPackage))
-        }
-        val takeoverJob = launch(start = CoroutineStart.UNDISPATCHED) {
-            displays.takeovers.first { it.owner == target.owner }
-            takenOver.set(true)
-            focusJob.cancel()
-        }
-        focusJob.start()
-        focusJob.join()
-        takeoverJob.cancel()
-        when {
-            takenOver.get() -> Result.Failure(DeviceError("user_takeover", "user_takeover"))
-            else -> result.get() ?: Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
-        }
-    }
-
     private suspend fun verifyOwnership(target: OwnershipTarget): Result<Unit, DeviceError> =
         displays.verifyDisplayOwnership(target.owner, target.expectedGeneration, target.virtualOnly)
-
-    private fun needsFocusRenewal(before: Result<Long?, DeviceError>, previousSession: Long?): Boolean {
-        val sessionId = (before as? Result.Success)?.value ?: return true
-        return !isSessionAfter(sessionId, previousSession)
-    }
 
     private fun isSessionAfter(sessionId: Long, afterSession: Long?): Boolean =
         if (afterSession != null) sessionId > afterSession else sessionId >= 0L
@@ -280,6 +340,7 @@ class HiddenTextInputHandler(
     ): Result<Unit, DeviceError> {
         while (SystemClock.uptimeMillis() < request.lease.inputDeadline) {
             currentCoroutineContext().ensureActive()
+            verifyOwnership(request.target).handleFailure { return Result.Failure(it) }
             val outcome = attemptSubmitOnce(request, session, submit)
             if (outcome != null) return outcome
             delay(50.milliseconds)
@@ -320,14 +381,67 @@ class HiddenTextInputHandler(
 
     private fun mapSessionPollError(failure: Result.Failure<DeviceError>): Result<Long?, DeviceError> {
         if (failure.error.code in PENDING_INPUT_CODES) return Result.Success(null)
-        return if (failure.error.code == "not_found") {
-            Result.Failure(DeviceError("not_found", "Tap an editable input field before entering text"))
-        } else {
-            failure
-        }
+        return if (failure.error.code == "not_found") missingEditableFieldError() else failure
     }
+
+    private fun <T> missingEditableFieldError(): Result<T, DeviceError> =
+        Result.Failure(DeviceError("not_found", "Tap an editable input field before entering text"))
 
     private companion object {
         val PENDING_INPUT_CODES = setOf("input_pending", "stale_input")
     }
 }
+
+fun buildVirtualTextReplacementSteps(text: String): Result<List<VirtualKeyStep>, DeviceError> {
+    val steps = clearSelectionKeySteps()
+    if (text.isEmpty()) return Result.Success(steps)
+    val typed = encodeTextKeySteps(text).getOrElse { return Result.Failure(it) }
+    return Result.Success(steps + typed)
+}
+
+private fun clearSelectionKeySteps(): List<VirtualKeyStep> = listOf(
+    VirtualKeyStep(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.ACTION_DOWN),
+    VirtualKeyStep(KeyEvent.KEYCODE_A, KeyEvent.ACTION_DOWN),
+    VirtualKeyStep(KeyEvent.KEYCODE_A, KeyEvent.ACTION_UP),
+    VirtualKeyStep(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.ACTION_UP),
+    VirtualKeyStep(KeyEvent.KEYCODE_DEL, KeyEvent.ACTION_DOWN),
+    VirtualKeyStep(KeyEvent.KEYCODE_DEL, KeyEvent.ACTION_UP),
+)
+
+private fun enterKeySteps(): List<VirtualKeyStep> = listOf(
+    VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN),
+    VirtualKeyStep(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP),
+)
+
+private fun encodeTextKeySteps(text: String): Result<List<VirtualKeyStep>, DeviceError> {
+    val events = loadVirtualKeyEvents(text).getOrElse { return Result.Failure(it) }
+    return mapKeyEventsToSteps(events)
+}
+
+private fun loadVirtualKeyEvents(text: String): Result<Array<KeyEvent>, DeviceError> {
+    val loaded = captureResult({ keyMapUnavailableError(it) }) {
+        KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+    }.getOrElse { return Result.Failure(it) }
+    return if (loaded != null) Result.Success(loaded) else unsupportedFallbackCharactersError()
+}
+
+private fun keyMapUnavailableError(error: Throwable): DeviceError =
+    DeviceError("action_failed", error.message ?: "Virtual keyboard character map is unavailable.")
+
+private fun mapKeyEventsToSteps(events: Array<KeyEvent>): Result<List<VirtualKeyStep>, DeviceError> {
+    val steps = ArrayList<VirtualKeyStep>(events.size)
+    for (event in events) {
+        val step = toVirtualKeyStep(event) ?: return unsupportedFallbackCharactersError()
+        steps.add(step)
+    }
+    return Result.Success(steps)
+}
+
+private fun toVirtualKeyStep(event: KeyEvent): VirtualKeyStep? {
+    val validAction = (event.action == KeyEvent.ACTION_DOWN) or (event.action == KeyEvent.ACTION_UP)
+    if (!(validAction and (event.keyCode != KeyEvent.KEYCODE_UNKNOWN))) return null
+    return VirtualKeyStep(event.keyCode, event.action)
+}
+
+private fun <T> unsupportedFallbackCharactersError(): Result<T, DeviceError> =
+    Result.Failure(DeviceError("action_failed", "The focused field rejected text replacement and cannot accept these characters via hardware keyboard."))

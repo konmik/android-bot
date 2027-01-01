@@ -9,11 +9,12 @@ import org.junit.runners.model.Statement
 fun withoutStylusHandwriting(): TestRule = TestRule { base, _ ->
     object : Statement() {
         override fun evaluate() {
-            val automation = InstrumentationRegistry.getInstrumentation()
-                .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-            fun shell(command: String): String =
-                ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            fun shell(command: String): String {
+                val automation = InstrumentationRegistry.getInstrumentation()
+                    .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+                return ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
                     .bufferedReader().use { it.readText() }
+            }
             val previous = shell("settings get secure stylus_handwriting_enabled").trim()
             try {
                 shell("settings put secure stylus_handwriting_enabled 0")

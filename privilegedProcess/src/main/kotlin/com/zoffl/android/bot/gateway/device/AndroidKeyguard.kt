@@ -328,15 +328,8 @@ class AndroidKeyguard(
     private fun findUniqueInSystemWindows(
         windows: List<AccessibilityWindowInfo>,
         select: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?,
-    ): AccessibilityNodeInfo? {
-        var match: AccessibilityNodeInfo? = null
-        for (window in windows) {
-            val found = selectIfDefaultSystemWindow(window, select) ?: continue
-            if (match != null) return null
-            match = found
-        }
-        return match
-    }
+    ): AccessibilityNodeInfo? =
+        windows.mapNotNull { selectIfDefaultSystemWindow(it, select) }.singleOrNull()
 
     private fun selectIfDefaultSystemWindow(
         window: AccessibilityWindowInfo,

@@ -9,7 +9,6 @@ import android.os.SystemClock
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.HiddenDisplayGeometry
-import com.zoffl.android.bot.gateway.device.HiddenInputFocus
 import com.zoffl.android.bot.gateway.device.HiddenInputLease
 import com.zoffl.android.bot.gateway.device.HiddenInputMethodGateway
 import com.zoffl.android.bot.gateway.device.HiddenInputProviderGateway
@@ -17,10 +16,14 @@ import com.zoffl.android.bot.gateway.device.HiddenOwnerDisplay
 import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.android.bot.gateway.device.HiddenTasks
+import com.zoffl.android.bot.gateway.device.HiddenVirtualDisplayGateway
+import com.zoffl.android.bot.gateway.device.HiddenVirtualTextInputGateway
+import com.zoffl.android.bot.gateway.device.VirtualTextActionOutcome
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
 import com.zoffl.android.bot.handler.device.HiddenTextInputHandler
 import com.zoffl.android.bot.stateful.device.HiddenDisplaySession
+import com.zoffl.android.bot.stateful.device.HiddenDisplaySessionState
 import com.zoffl.android.bot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
@@ -28,6 +31,7 @@ import io.mockk.mockk
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.AfterClass
@@ -163,9 +167,12 @@ class InputMethodTransactionTest {
     }
 
     @Test
-    fun typingOnAVirtualDisplayRestoresTheGlobalKeyboard() = withInput(virtualDisplayId = 7) { input ->
+    fun typingOnAVirtualDisplayDoesNotTouchGlobalKeyboard() = withInput(virtualDisplayId = 7) { input ->
         type(input, strictVirtual = true).assertSuccess()
-        assertEquals(listOf("A message"), app.entered)
+        editorAction(input, strictVirtual = true).assertSuccess()
+        assertEquals(listOf("A message"), app.virtualEntered)
+        assertEquals(1, app.virtualEditorActions)
+        assertTrue(app.entered.isEmpty())
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
         assertNull(app.recovery)
@@ -184,8 +191,8 @@ class InputMethodTransactionTest {
 
         type(input, strictVirtual = true).assertSuccess()
         editorAction(input, strictVirtual = true).assertSuccess()
-        assertEquals(listOf("A message"), app.entered)
-        assertEquals(1, app.editorActions)
+        assertEquals(listOf("A message"), app.virtualEntered)
+        assertEquals(1, app.virtualEditorActions)
         assertEquals(selected, app.current)
 
         input.recoverInputMethod("com.example").assertSuccess()
@@ -202,8 +209,8 @@ class InputMethodTransactionTest {
             type(input, strictVirtual = true).assertSuccess()
             editorAction(input, strictVirtual = true).assertSuccess()
         }
-        assertEquals(listOf("A message", "A message"), app.entered)
-        assertEquals(2, app.editorActions)
+        assertEquals(listOf("A message", "A message"), app.virtualEntered)
+        assertEquals(2, app.virtualEditorActions)
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
     }
@@ -338,15 +345,28 @@ class InputMethodTransactionTest {
         }
         val tasks = HiddenTasks(app, shell, dispatchers).also { it.initialize().assertSuccess() }
         val displays = mockk<HiddenDisplaySession> {
+            every { state } returns MutableStateFlow(
+                HiddenDisplaySessionState(owner = "owner", generation = 1L, displayId = virtualDisplayId),
+            )
             every { takeovers } returns MutableSharedFlow<HiddenTakeoverEvent>()
             coEvery { resolveDisplayForInput(any(), any(), any(), any()) } returns
                 Result.Success(HiddenOwnerDisplay(displayId, virtualDisplayId != null, HiddenDisplayGeometry(displayId, 0, 640, 480)))
             coEvery { verifyDisplayOwnership(any(), any(), any()) } returns Result.Success(Unit)
         }
+        val displayGateway = mockk<HiddenVirtualDisplayGateway>(relaxed = true)
         val inputMethod = HiddenInputMethodGateway(shell)
         val provider = HiddenInputProviderGateway(dispatchers)
-        val focus = HiddenInputFocus(app, dispatchers)
-        block(HiddenTextInputHandler(tasks, displays, inputMethod, provider, focus))
+        val virtualInput = mockk<HiddenVirtualTextInputGateway> {
+            coEvery { trySetText(displayId, any(), any()) } answers {
+                app.virtualEntered.add(thirdArg())
+                Result.Success(VirtualTextActionOutcome.Performed)
+            }
+            coEvery { tryEditorAction(displayId, any()) } answers {
+                app.virtualEditorActions++
+                Result.Success(VirtualTextActionOutcome.Performed)
+            }
+        }
+        block(HiddenTextInputHandler(tasks, displays, displayGateway, inputMethod, provider, virtualInput))
     }
 
     class NativeApplication : Application() {
@@ -365,6 +385,8 @@ class InputMethodTransactionTest {
         var restoreException: RuntimeException? = null
         val entered = mutableListOf<String>()
         var editorActions = 0
+        val virtualEntered = mutableListOf<String>()
+        var virtualEditorActions = 0
         val commandFailures = mutableMapOf<List<String>, DeviceError>()
         val tasks: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")

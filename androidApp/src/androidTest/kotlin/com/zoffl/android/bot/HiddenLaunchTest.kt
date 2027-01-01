@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.android.bot.gateway.device.AdbPairingClient
@@ -68,10 +69,10 @@ class HiddenLaunchTest {
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" } != null }
             harness.tapHidden(owner, displayId) { it.contentDescription?.toString() == "ADB editor" }
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" }?.isFocused == true }
-            harness.success(owner, "type", JSONObject().put("value", "selected app"))
+            harness.withoutAutomation(displayId) { harness.success(owner, "type", JSONObject().put("value", "selected app")) }
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString() == "selected app" }
-            harness.success(owner, "editor-action")
-            harness.await { harness.displayNode(displayId) { it.text?.toString() == "Editor action 3" } != null }
+            harness.withoutAutomation(displayId) { harness.success(owner, "editor-action") }
+            harness.await { harness.displayNode(displayId) { it.text?.toString() == "Editor action ${EditorInfo.IME_ACTION_UNSPECIFIED}" } != null }
 
             val returned = harness.success(owner, "intent", firstApp)
             assertEquals(first.getInt("taskId"), returned.getInt("taskId"))
@@ -79,7 +80,7 @@ class HiddenLaunchTest {
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
             harness.tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.isFocused == true }
-            harness.success(owner, "type", JSONObject().put("value", "returned app"))
+            harness.withoutAutomation(displayId) { harness.success(owner, "type", JSONObject().put("value", "returned app")) }
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.text?.toString() == "returned app" }
 
             assertEquals(second.getInt("taskId"), harness.success(owner, "intent", secondApp).getInt("taskId"))
@@ -153,7 +154,7 @@ class HiddenLaunchTest {
             harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.isFocused == true }
             harness.success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
             for (value in List(4) { listOf("first value", "replacement", "\u4f60\u597d\nSecond line", "", "kept across takeover") }.flatten()) {
-                harness.success(owner, "type", JSONObject().put("value", value))
+                harness.withoutAutomation(displayId) { harness.success(owner, "type", JSONObject().put("value", value)) }
                 try {
                     harness.await { harness.displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }
                         ?.let { it.text?.toString().orEmpty() == value } == true }

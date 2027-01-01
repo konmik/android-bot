@@ -34,9 +34,9 @@ The detached helper in `:privilegedProcess` runs its own Koin setup (`privileged
 - Do not create a transparent activity or overlay for hidden text entry or editor actions.
 - Do not pause or resume the controlled activity during hidden input.
 
-Android 15 and later give the hidden display its own bundled keyboard and preserve the main keyboard selection. Android 14 temporarily selects the bundled keyboard before focusing the hidden task and restores the previous selection afterward.
+The virtual display is created with own-focus and steal-top-focus disabled flags, no bound input method component, and hidden display IME policy so background work does not disturb the main screen's keyboard or focus.
 
-When the editor needs to reconnect, the shell helper renews input focus on the existing window through separate SurfaceControl transactions. It validates the window's display, package, UID, and input token before restoring focus. Text and editor actions validate the active editor session and owner lease before changing input.
+Hidden text entry and editor actions use `UiAutomation` on the virtual display to find the focused editable node, set text via `ACTION_SET_TEXT`, and submit via `ACTION_IME_ENTER`. When a custom-drawn view rejects those actions, the shell helper falls back to a `VirtualKeyboard` associated with the virtual display to send hardware key events directly without touching the system input method service. Text and editor actions validate display ownership before and after input and cancel immediately on user takeover.
 
 ### Bring the app to the main screen
 

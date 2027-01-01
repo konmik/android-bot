@@ -34,6 +34,7 @@ import android.content.ComponentName
 import android.hardware.display.DisplayManager
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.inputmethod.EditorInfo
 import kotlin.math.roundToInt
 import com.zoffl.android.bot.stateful.device.generation
 
@@ -50,7 +51,23 @@ class AdbDeviceControlTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
-    private val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+    private var automation: UiAutomation = acquireAutomation()
+
+    private fun acquireAutomation(): UiAutomation =
+        instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).apply {
+            serviceInfo = serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        }
+
+    private fun <T> withoutAutomation(hidden: Boolean, display: Int, block: () -> T): T {
+        if (!hidden) return block()
+        UiAutomation::class.java.getMethod("destroy").invoke(automation)
+        return try {
+            block()
+        } finally {
+            automation = acquireAutomation()
+            await { automation.windowsOnAllDisplays[display].orEmpty().isNotEmpty() }
+        }
+    }
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
@@ -146,14 +163,14 @@ class AdbDeviceControlTest {
                 val lifecycle = node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString()
                 assertNotNull(lifecycle)
                 if (hidden) assertEquals("replacement", node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
-                val unfocused = request(owner, "type", JSONObject().put("value", "must not type"))
+                val unfocused = withoutAutomation(hidden, display) { request(owner, "type", JSONObject().put("value", "must not type")) }
                 assertFalse(unfocused.toString(), unfocused.getBoolean("ok"))
                 assertEquals(unfocused.toString(), "not_found", unfocused.getJSONObject("error").getString("code"))
                 assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
                 tap(owner, display, "ADB editor", description = true)
                 success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 100))
                 for (value in listOf("old value", "\u4f60\u597d\nSecond line", "", "replacement")) {
-                    val typed = request(owner, "type", JSONObject().put("value", value))
+                    val typed = withoutAutomation(hidden, display) { request(owner, "type", JSONObject().put("value", value)) }
                     assertTrue("hidden=$hidden valueLength=${value.length} $typed", typed.getBoolean("ok"))
                     try {
                         await { node(display) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString().orEmpty() == value }
@@ -163,8 +180,9 @@ class AdbDeviceControlTest {
                     if (hidden) assertEquals("replacement", node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
                     assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
                 }
-                success(owner, "editor-action")
-                await { node(display) { it.text?.toString() == "Editor action 3" } != null }
+                val expectedAction = if (hidden) EditorInfo.IME_ACTION_UNSPECIFIED else EditorInfo.IME_ACTION_SEARCH
+                withoutAutomation(hidden, display) { success(owner, "editor-action") }
+                await { node(display) { it.text?.toString() == "Editor action $expectedAction" } != null }
                 assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
                 await({ "hidden=$hidden expectedIme=$previousIme observedIme=" + mainIme() }) {
                     mainIme() == previousIme
@@ -172,14 +190,14 @@ class AdbDeviceControlTest {
                 tap(owner, display, "Open popup")
                 await { node(display) { it.contentDescription?.toString() == "Popup editor" } != null }
                 tap(owner, display, "Popup editor", description = true)
-                success(owner, "type", JSONObject().put("value", "Popup \u4f60\u597d\nSecond line"))
+                withoutAutomation(hidden, display) { success(owner, "type", JSONObject().put("value", "Popup \u4f60\u597d\nSecond line")) }
                 try {
                     await { node(display) { it.contentDescription?.toString() == "Popup editor" }?.text?.toString() == "Popup \u4f60\u597d\nSecond line" }
                 } catch (error: AssertionError) {
                     throw AssertionError("hidden=$hidden popup=" + node(display) { it.contentDescription?.toString() == "Popup editor" }?.text, error)
                 }
-                success(owner, "editor-action")
-                await { node(display) { it.text?.toString() == "Popup action 3" } != null }
+                withoutAutomation(hidden, display) { success(owner, "editor-action") }
+                await { node(display) { it.text?.toString() == "Popup action $expectedAction" } != null }
                 await { mainIme() == previousIme }
                 await { node(display) { it.contentDescription?.toString() == "Popup editor" } == null }
                 await { node(display) { it.contentDescription?.toString() == "ADB editor" } != null }

@@ -1,5 +1,6 @@
 package com.zoffl.android.bot
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -20,8 +21,25 @@ import org.junit.Assert.assertTrue
 class HiddenLaunchHarness(private val helperCoverage: HiddenHelperCoverageRule) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val app = instrumentation.targetContext.applicationContext
-    val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+    var automation: UiAutomation = acquireAutomation()
     val evidence by lazy { File(app.getExternalFilesDir(null), "hidden-launch-proof").apply { mkdirs() } }
+
+    private fun acquireAutomation(): UiAutomation =
+        instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).apply {
+            serviceInfo = serviceInfo.apply {
+                flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            }
+        }
+
+    fun <T> withoutAutomation(displayId: Int, block: () -> T): T {
+        UiAutomation::class.java.getMethod("destroy").invoke(automation)
+        return try {
+            block()
+        } finally {
+            automation = acquireAutomation()
+            await { automation.windowsOnAllDisplays[displayId].orEmpty().isNotEmpty() }
+        }
+    }
 
     fun await(predicate: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 15_000

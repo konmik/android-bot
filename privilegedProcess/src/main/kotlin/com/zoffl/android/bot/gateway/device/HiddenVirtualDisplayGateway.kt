@@ -3,35 +3,25 @@ package com.zoffl.android.bot.gateway.device
 import android.annotation.SuppressLint
 import android.companion.CompanionDeviceManager
 import android.companion.virtual.VirtualDeviceManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.pm.ResolveInfo
 import android.graphics.PixelFormat
 import android.hardware.HardwareBuffer
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
-import android.media.Image
 import android.media.ImageReader
 import android.net.MacAddress
-import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.os.Process
-import android.util.DisplayMetrics
 import android.view.Display
 import com.zoffl.android.bot.util.AppDispatchers
 import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.util.captureResult
+import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.runQuietly
+import java.io.Closeable
 import java.util.concurrent.Executor
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
@@ -50,13 +40,8 @@ data class HiddenTakeoverEvent(val owner: String, val generation: Long)
 data class HiddenOwnerDisplay(val displayId: Int, val isVirtual: Boolean, val geometry: HiddenDisplayGeometry)
 data class HiddenPreviewFrame(val width: Int, val height: Int)
 
-private const val DEFAULT_VIRTUAL_WIDTH = 720
-private const val DEFAULT_VIRTUAL_HEIGHT = 1280
-private const val VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 shl 10
 private const val ASSOCIATION_PROFILE = "android.app.role.COMPANION_DEVICE_APP_STREAMING"
 private const val ASSOCIATION_ADDRESS = "02:00:00:00:4d:42"
-private const val VIRTUAL_DISPLAY_NAME = "com.zoffl.android.bot.HiddenDisplay"
-private const val IME_CLASS_NAME = "com.zoffl.android.bot.AdbInputMethod"
 
 class HiddenVirtualDisplayGateway(
     private val context: Context,
@@ -64,14 +49,18 @@ class HiddenVirtualDisplayGateway(
     private val previewProvider: HiddenPreviewProviderGateway,
     private val dispatchers: AppDispatchers,
 ) {
-    private data class VirtualDisplaySpec(val width: Int, val height: Int, val densityDpi: Int)
-
     private val handleLock = Mutex()
-    private val mutableFrameSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val previewLock = Mutex()
+    private val mutableFrameSignals = MutableSharedFlow<Unit>(
+        replay = 0,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     val frameSignals: Flow<Unit> = mutableFrameSignals.asSharedFlow()
 
     private var virtualDevice: Any? = null
     private var activeDisplay: ActiveVirtualDisplay? = null
+    private var virtualKeyboard: Closeable? = null
     private var closed: Boolean = false
 
     suspend fun ensureDisplay(): Result<Int, DeviceError> = withContext(dispatchers.io) {
@@ -90,44 +79,100 @@ class HiddenVirtualDisplayGateway(
     }
 
     suspend fun readGeometry(displayId: Int): Result<HiddenDisplayGeometry, DeviceError> = withContext(dispatchers.io) {
-        readHiddenDisplayGeometry(context, displayId)
+        runDisplayOperation("display_unavailable", "display_unavailable") {
+            readHiddenDisplayGeometry(context, displayId)
+        }
     }
 
     suspend fun captureHiddenFrame(displayId: Int): Result<HiddenCaptureResult, DeviceError> = withContext(dispatchers.io) {
         val current = handleLock.withLock { activeDisplayForIdLocked(displayId) }
             ?: return@withContext Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
-        current.captureLatestFrame(context, displayId)
+        val captured = runDisplayOperation("screenshot_failed", "screenshot_failed") {
+            current.captureLatestFrame(context, displayId)
+        }.getOrElse { return@withContext Result.Failure(it) }
+        verifyDisplayStillCurrent(current, captured)
+    }
+
+    private suspend fun verifyDisplayStillCurrent(
+        current: ActiveVirtualDisplay,
+        captured: HiddenCaptureResult,
+    ): Result<HiddenCaptureResult, DeviceError> {
+        val valid = handleLock.withLock { !closed && activeDisplay === current }
+        return if (valid) Result.Success(captured)
+        else Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
     }
 
     private fun activeDisplayForIdLocked(displayId: Int): ActiveVirtualDisplay? =
-        if (closed) null else activeDisplayWithId(activeDisplay, displayId)
-
-    private fun activeDisplayWithId(active: ActiveVirtualDisplay?, displayId: Int): ActiveVirtualDisplay? =
-        active?.let { matchDisplayId(it, displayId) }
-
-    private fun matchDisplayId(active: ActiveVirtualDisplay, displayId: Int): ActiveVirtualDisplay? =
-        if (active.displayId == displayId) active else null
+        activeDisplay?.takeIf { !closed && it.displayId == displayId }
 
     suspend fun capturePhysicalDisplay(displayId: Int): Result<HiddenCaptureResult, DeviceError> = withContext(dispatchers.io) {
-        capturePhysicalDisplayScreenshot(context, displayId)
+        runDisplayOperation("screenshot_failed", "screenshot_failed") {
+            capturePhysicalDisplayScreenshot(context, displayId)
+        }
     }
 
     suspend fun openPreview(appPackage: String): Result<Unit, DeviceError> = withContext(dispatchers.io) {
-        if (handleLock.withLock { closed }) return@withContext closedPreviewGatewayError()
-        previewProvider.open(appPackage).handleFailure { return@withContext Result.Failure(it) }
-        verifyPreviewOpenAfterAcquire()
+        previewLock.withLock { openPreviewLocked(appPackage) }
     }
 
-    suspend fun sendPreviewFrame(): Result<HiddenPreviewFrame?, DeviceError> =
-        withContext(dispatchers.io) {
-            val current = handleLock.withLock { if (closed) null else activeDisplay }
-                ?: return@withContext Result.Success(null)
-            current.sendLatestFrameToProvider(previewProvider)
+    private suspend fun openPreviewLocked(appPackage: String): Result<Unit, DeviceError> =
+        if (isGatewayClosed()) closedPreviewGatewayError() else openAndVerifyPreview(appPackage)
+
+    private suspend fun openAndVerifyPreview(appPackage: String): Result<Unit, DeviceError> {
+        var opened = false
+        return try {
+            val result = previewProvider.open(appPackage)
+            opened = result is Result.Success
+            finishPreviewOpen(result)
+        } finally {
+            releasePreviewIfInvalid(opened)
         }
-
-    suspend fun closePreview() {
-        previewProvider.close()
     }
+
+    private suspend fun finishPreviewOpen(result: Result<Unit, DeviceError>): Result<Unit, DeviceError> =
+        result.flatMap { verifyPreviewStillOpen() }
+
+    private suspend fun verifyPreviewStillOpen(): Result<Unit, DeviceError> =
+        if (!isGatewayClosed()) Result.Success(Unit) else closedPreviewGatewayError()
+
+    private suspend fun releasePreviewIfInvalid(opened: Boolean) {
+        if (!opened) return
+        if (!shouldReleasePreviewOnExit()) return
+        withContext(NonCancellable) { previewProvider.close() }
+    }
+
+    private suspend fun shouldReleasePreviewOnExit(): Boolean =
+        (!currentCoroutineContext().isActive) or isGatewayClosed()
+
+    suspend fun sendPreviewFrame(): Result<HiddenPreviewFrame?, DeviceError> = withContext(dispatchers.io) {
+        val current = handleLock.withLock { if (closed) null else activeDisplay }
+            ?: return@withContext Result.Success(null)
+        renderPreviewForCurrentDisplay(current)
+    }
+
+    private suspend fun renderPreviewForCurrentDisplay(current: ActiveVirtualDisplay): Result<HiddenPreviewFrame?, DeviceError> {
+        val rendered = runDisplayOperation("adb_failed", "Failed to send preview frame.") {
+            current.sendLatestFrameToProvider(previewProvider)
+        }.getOrElse { return Result.Failure(it) }
+        return verifyPreviewDisplayCurrent(current, rendered)
+    }
+
+    private suspend fun verifyPreviewDisplayCurrent(
+        current: ActiveVirtualDisplay,
+        rendered: HiddenPreviewFrame?,
+    ): Result<HiddenPreviewFrame?, DeviceError> {
+        val valid = handleLock.withLock { (!closed) and (activeDisplay === current) }
+        return Result.Success(if (valid) rendered else null)
+    }
+
+    suspend fun closePreview() = withContext(NonCancellable + dispatchers.io) {
+        previewLock.withLock { previewProvider.close() }
+    }
+
+    suspend fun sendVirtualKeyEvents(displayId: Int, events: List<VirtualKeyStep>): Result<Unit, DeviceError> =
+        withContext(dispatchers.io) {
+            handleLock.withLock { sendVirtualKeyEventsLocked(displayId, events) }
+        }
 
     suspend fun destroyDisplay() {
         withContext(NonCancellable + dispatchers.io) {
@@ -143,7 +188,7 @@ class HiddenVirtualDisplayGateway(
                 releaseActiveDisplayLocked()
                 closeVirtualDeviceLocked()
             }
-            previewProvider.close()
+            previewLock.withLock { previewProvider.close() }
             mutableFrameSignals.tryEmit(Unit)
         }
     }
@@ -162,6 +207,8 @@ class HiddenVirtualDisplayGateway(
         throw cancelled
     } catch (error: Exception) {
         currentCoroutineContext().ensureActive()
+        Result.Failure(hiddenCreationError(error))
+    } catch (error: LinkageError) {
         Result.Failure(hiddenCreationError(error))
     }
 
@@ -183,7 +230,7 @@ class HiddenVirtualDisplayGateway(
         val defaultDisplay = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
             ?: return Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
         val devicePair = acquireVirtualDeviceLocked().getOrElse { return Result.Failure(it) }
-        return createActiveDisplayForSpecLocked(devicePair.first, devicePair.second, virtualDisplaySpec(defaultDisplay))
+        return createActiveDisplayForSpecLocked(devicePair.first, devicePair.second, resolveVirtualDisplaySpec(defaultDisplay))
     }
 
     private suspend fun acquireVirtualDeviceLocked(): Result<Pair<Any, Boolean>, DeviceError> {
@@ -205,6 +252,8 @@ class HiddenVirtualDisplayGateway(
         throw cancelled
     } catch (error: Exception) {
         currentCoroutineContext().ensureActive()
+        Result.Failure(hiddenCreationError(error))
+    } catch (error: LinkageError) {
         Result.Failure(hiddenCreationError(error))
     }
 
@@ -235,44 +284,11 @@ class HiddenVirtualDisplayGateway(
         val builderClass = Class.forName($$"android.companion.virtual.VirtualDeviceParams$Builder")
         val builder = builderClass.getConstructor().newInstance()
         builderClass.getMethod("setLockState", Int::class.javaPrimitiveType).invoke(builder, 1)
-        if (Build.VERSION.SDK_INT >= 35) {
-            builderClass.getMethod("setInputMethodComponent", ComponentName::class.java)
-                .invoke(builder, resolveInputMethodComponent())
-        }
         return builderClass.getMethod("build").invoke(builder)
     }
 
-    private fun resolveInputMethodComponent(): ComponentName {
-        val matched = findAdbImeService(queryInputMethodServices())
-        return if (matched != null) ComponentName(matched.serviceInfo.packageName, matched.serviceInfo.name)
-        else ComponentName(context.packageName, IME_CLASS_NAME)
-    }
-
-    private fun queryInputMethodServices(): List<ResolveInfo> =
-        captureResult({}) { context.packageManager.queryIntentServices(Intent("android.view.InputMethod"), 0) }
-            .getOrElse { emptyList() }
-
-    private fun findAdbImeService(services: List<ResolveInfo>): ResolveInfo? {
-        val byName = HashMap<String, ResolveInfo>()
-        for (service in services) byName.putIfAbsent(service.serviceInfo.name, service)
-        return byName[IME_CLASS_NAME]
-    }
-
-    private fun hiddenCreationError(error: Exception): DeviceError =
+    private fun hiddenCreationError(error: Throwable): DeviceError =
         DeviceError("hidden_launch_failed", unwrapInvocationTarget(error).message ?: "Hidden display creation failed.")
-
-    private fun virtualDisplaySpec(defaultDisplay: Display): VirtualDisplaySpec {
-        val metrics = DisplayMetrics().also(defaultDisplay::getRealMetrics)
-        val sourceWidth = if (metrics.widthPixels > 0) metrics.widthPixels else DEFAULT_VIRTUAL_WIDTH
-        val sourceHeight = if (metrics.heightPixels > 0) metrics.heightPixels else DEFAULT_VIRTUAL_HEIGHT
-        val sourceDensity = if (metrics.densityDpi > 0) metrics.densityDpi else DisplayMetrics.DENSITY_DEFAULT
-        val scale = hiddenScreenshotScale(sourceWidth, sourceHeight)
-        return VirtualDisplaySpec(
-            width = (sourceWidth * scale).roundToInt(),
-            height = (sourceHeight * scale).roundToInt(),
-            densityDpi = (sourceDensity * scale).roundToInt().coerceAtLeast(1),
-        )
-    }
 
     @SuppressLint("WrongConstant")
     private suspend fun createActiveDisplayForSpecLocked(device: Any, reused: Boolean, spec: VirtualDisplaySpec): Result<ActiveVirtualDisplay, DeviceError> {
@@ -281,24 +297,28 @@ class HiddenVirtualDisplayGateway(
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_CPU_READ_OFTEN,
         )
         var display: VirtualDisplay? = null
+        var candidate: ActiveVirtualDisplay? = null
         var created: ActiveVirtualDisplay? = null
         return try {
-            val config = buildDisplayConfig(spec, reader)
+            val config = buildVirtualDisplayConfig(spec, reader)
             display = openVirtualDisplayWithRetryLocked(device, reused, config).getOrElse { return Result.Failure(it) }
-            created = ActiveVirtualDisplay(display, reader) { mutableFrameSignals.tryEmit(Unit) }
-            created.startObserving(Handler(Looper.getMainLooper()))
+            hideVirtualDisplayIme(display.display.displayId).handleFailure { return Result.Failure(it) }
+            candidate = ActiveVirtualDisplay(display, reader, mutableFrameSignals)
+            candidate.startObserving()
+            created = candidate
             Result.Success(created)
         } finally {
-            if (created == null) releaseDisplayResources(display, reader)
+            if (created == null) cleanupUncreatedDisplay(candidate, display, reader)
         }
     }
 
-    @SuppressLint("WrongConstant")
-    private fun buildDisplayConfig(spec: VirtualDisplaySpec, reader: ImageReader): VirtualDisplayConfig =
-        VirtualDisplayConfig.Builder(VIRTUAL_DISPLAY_NAME, spec.width, spec.height, spec.densityDpi)
-            .setSurface(reader.surface)
-            .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or VIRTUAL_DISPLAY_FLAG_TRUSTED)
-            .build()
+    private fun cleanupUncreatedDisplay(
+        candidate: ActiveVirtualDisplay?,
+        display: VirtualDisplay?,
+        reader: ImageReader,
+    ) {
+        if (candidate != null) candidate.close() else releaseDisplayResources(display, reader)
+    }
 
     private suspend fun openVirtualDisplayWithRetryLocked(device: Any, reused: Boolean, config: VirtualDisplayConfig): Result<VirtualDisplay, DeviceError> =
         when (val attempt = createVirtualDisplayOnDevice(device, config)) {
@@ -310,19 +330,21 @@ class HiddenVirtualDisplayGateway(
         closeVirtualDeviceLocked()
         if (!reused) return Result.Failure(initialError)
         val fresh = createVirtualDeviceLocked().getOrElse { return Result.Failure(it) }
-        storeActiveVirtualDeviceLocked(fresh)
+        storeActiveVirtualDeviceLocked(fresh).handleFailure { return Result.Failure(it) }
         return createVirtualDisplayOnDevice(fresh, config).also { if (it is Result.Failure) closeVirtualDeviceLocked() }
     }
 
-    private suspend fun storeActiveVirtualDeviceLocked(device: Any) {
-        if (!currentCoroutineContext().isActive) {
+    private suspend fun storeActiveVirtualDeviceLocked(device: Any): Result<Unit, DeviceError> {
+        if (closed || !currentCoroutineContext().isActive) {
             closeDeviceQuietly(device)
             currentCoroutineContext().ensureActive()
+            return gatewayClosedError()
         }
         virtualDevice = device
+        return Result.Success(Unit)
     }
 
-    private fun createVirtualDisplayOnDevice(device: Any, config: VirtualDisplayConfig): Result<VirtualDisplay, DeviceError> = try {
+    private suspend fun createVirtualDisplayOnDevice(device: Any, config: VirtualDisplayConfig): Result<VirtualDisplay, DeviceError> = try {
         val raw = device.javaClass.getMethod(
             "createVirtualDisplay", VirtualDisplayConfig::class.java, Executor::class.java, VirtualDisplay.Callback::class.java,
         ).invoke(device, config, null, null)
@@ -331,6 +353,9 @@ class HiddenVirtualDisplayGateway(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        Result.Failure(hiddenCreationError(error))
+    } catch (error: LinkageError) {
         Result.Failure(hiddenCreationError(error))
     }
 
@@ -352,13 +377,90 @@ class HiddenVirtualDisplayGateway(
         return manager.myAssociations.firstOrNull { address == it.deviceMacAddress && it.deviceProfile == ASSOCIATION_PROFILE }?.id ?: -1
     }
 
+    private suspend fun sendVirtualKeyEventsLocked(displayId: Int, events: List<VirtualKeyStep>): Result<Unit, DeviceError> {
+        activeDisplayForIdLocked(displayId)
+            ?: return Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
+        val keyboard = acquireVirtualKeyboardLocked(displayId).getOrElse { return Result.Failure(it) }
+        return dispatchVirtualKeyEvents(keyboard, events)
+    }
+
+    private suspend fun acquireVirtualKeyboardLocked(displayId: Int): Result<Closeable, DeviceError> {
+        virtualKeyboard?.let { return Result.Success(it) }
+        val device = virtualDevice
+            ?: return Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
+        val created = createVirtualKeyboardOnDevice(device, displayId).getOrElse { return Result.Failure(it) }
+        return storeVirtualKeyboardLocked(created)
+    }
+
+    private suspend fun storeVirtualKeyboardLocked(created: Closeable): Result<Closeable, DeviceError> {
+        if (closed || !currentCoroutineContext().isActive) {
+            runQuietly(created::close)
+            currentCoroutineContext().ensureActive()
+            return Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
+        }
+        virtualKeyboard = created
+        return Result.Success(created)
+    }
+
+    private suspend fun dispatchVirtualKeyEvents(keyboard: Closeable, events: List<VirtualKeyStep>): Result<Unit, DeviceError> {
+        var completed = false
+        return try {
+            sendVirtualKeySteps(keyboard, events)
+            completed = true
+            Result.Success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            Result.Failure(virtualKeyError(error))
+        } catch (error: LinkageError) {
+            Result.Failure(virtualKeyError(error))
+        } finally {
+            if (!completed) closeVirtualKeyboardLocked()
+        }
+    }
+
+    private suspend fun <T> runDisplayOperation(
+        code: String,
+        fallbackMessage: String,
+        block: suspend () -> Result<T, DeviceError>,
+    ): Result<T, DeviceError> = try {
+        runDisplayOperationCatchingExceptions(code, fallbackMessage, block)
+    } catch (error: LinkageError) {
+        Result.Failure(displayOperationError(code, fallbackMessage, error))
+    }
+
+    private suspend fun <T> runDisplayOperationCatchingExceptions(
+        code: String,
+        fallbackMessage: String,
+        block: suspend () -> Result<T, DeviceError>,
+    ): Result<T, DeviceError> = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        Result.Failure(displayOperationError(code, fallbackMessage, error))
+    }
+
+    private fun displayOperationError(code: String, fallbackMessage: String, error: Throwable): DeviceError =
+        DeviceError(code, unwrapInvocationTarget(error).message ?: fallbackMessage)
+
     private fun releaseActiveDisplayLocked() {
+        closeVirtualKeyboardLocked()
         val old = activeDisplay
         activeDisplay = null
         old?.close()
     }
 
+    private fun closeVirtualKeyboardLocked() {
+        val keyboard = virtualKeyboard ?: return
+        virtualKeyboard = null
+        runQuietly(keyboard::close)
+    }
+
     private fun closeVirtualDeviceLocked() {
+        closeVirtualKeyboardLocked()
         val device = virtualDevice ?: return
         virtualDevice = null
         closeDeviceQuietly(device)
@@ -373,120 +475,11 @@ class HiddenVirtualDisplayGateway(
         runQuietly(reader::close)
     }
 
-    private suspend fun verifyPreviewOpenAfterAcquire(): Result<Unit, DeviceError> {
-        if (!handleLock.withLock { closed }) return Result.Success(Unit)
-        previewProvider.close()
-        return closedPreviewGatewayError()
-    }
+    private suspend fun isGatewayClosed(): Boolean = handleLock.withLock { closed }
 
     private fun closedPreviewGatewayError(): Result<Unit, DeviceError> =
         Result.Failure(DeviceError("adb_failed", "Hidden display gateway is closed."))
 
     private fun <T> gatewayClosedError(): Result<T, DeviceError> =
         Result.Failure(DeviceError("hidden_launch_failed", "Hidden display gateway is closed."))
-
-    private class ActiveVirtualDisplay(
-        private val display: VirtualDisplay,
-        private val reader: ImageReader,
-        private val onFrameSignal: () -> Unit,
-    ) {
-        val displayId: Int = display.display.displayId
-        private val frameLock = ReentrantLock()
-        private val captureLock = ReentrantLock()
-        private val renderLock = Mutex()
-        private var released = false
-        private var hasFrame = false
-        private var frameAt = 0L
-        private var captureAfter = 0L
-        private var frame: Image? = null
-        private var capturing: Image? = null
-        private var rendering: Image? = null
-
-        fun startObserving(handler: Handler) {
-            reader.setOnImageAvailableListener({ source -> if (acceptLatestFrame(source)) onFrameSignal() }, handler)
-        }
-
-        fun discardFramesBeforeNow() = frameLock.withLock { captureAfter = System.nanoTime() }
-
-        fun hasFreshFrame(): Boolean = frameLock.withLock { hasFrame && frameAt >= captureAfter }
-
-        fun captureLatestFrame(context: Context, displayId: Int): Result<HiddenCaptureResult, DeviceError> = captureLock.withLock {
-            val before = readHiddenDisplayGeometry(context, displayId).getOrElse { return@withLock Result.Failure(it) }
-            val image = acquireFrameForCapture()
-                ?: return@withLock Result.Failure(DeviceError("screenshot_failed", "screenshot_failed"))
-            try {
-                encodeImageCapture(context, displayId, before, image)
-            } finally {
-                releaseCapturedFrame(image)
-            }
-        }
-
-        suspend fun sendLatestFrameToProvider(provider: HiddenPreviewProviderGateway): Result<HiddenPreviewFrame?, DeviceError> =
-            renderLock.withLock {
-                val image = acquireFrameForRender() ?: return@withLock Result.Success(null)
-                try { sendImageToProvider(image, provider) } finally { releaseRenderedFrame(image) }
-            }
-
-        private fun encodeImageCapture(context: Context, displayId: Int, before: HiddenDisplayGeometry, image: Image): Result<HiddenCaptureResult, DeviceError> {
-            val hwResult = image.hardwareBuffer?.use { encodeHardwareBufferCapture(context, displayId, before, it) }
-            if (hwResult != null) return hwResult
-            val plane = image.planes[0]
-            return encodeSoftwarePixelsCapture(context, displayId, before, image.width, image.height, plane.rowStride, plane.pixelStride, plane.buffer)
-        }
-
-        private suspend fun sendImageToProvider(image: Image, provider: HiddenPreviewProviderGateway): Result<HiddenPreviewFrame?, DeviceError> {
-            val buffer = image.hardwareBuffer ?: return Result.Success(null)
-            return buffer.use { hwBuffer ->
-                when (val sent = provider.sendBuffer(hwBuffer)) {
-                    is Result.Success -> Result.Success(if (sent.value) HiddenPreviewFrame(image.width, image.height) else null)
-                    is Result.Failure -> sent
-                }
-            }
-        }
-
-        fun close() = captureLock.withLock {
-            val alreadyReleased = frameLock.withLock {
-                if (released) true
-                else { replaceFrameLocked(null); released = true; hasFrame = false; false }
-            }
-            if (alreadyReleased) return@withLock
-            runQuietly { reader.setOnImageAvailableListener(null, null) }
-            runQuietly(display::release)
-            runQuietly(reader::close)
-        }
-
-        private fun acceptLatestFrame(source: ImageReader): Boolean = frameLock.withLock {
-            if (released) return false
-            val image = source.acquireLatestImage() ?: return false
-            if (image.timestamp < captureAfter) { image.close(); return false }
-            replaceFrameLocked(image)
-            hasFrame = true
-            frameAt = image.timestamp
-            true
-        }
-
-        private fun acquireFrameForCapture(): Image? = frameLock.withLock { frame?.also { capturing = it } }
-
-        private fun releaseCapturedFrame(image: Image) = frameLock.withLock {
-            capturing = null
-            closeIfUnusedLocked(image)
-        }
-
-        private fun acquireFrameForRender(): Image? = frameLock.withLock { frame?.also { rendering = it } }
-
-        private fun releaseRenderedFrame(image: Image) = frameLock.withLock {
-            rendering = null
-            closeIfUnusedLocked(image)
-        }
-
-        private fun closeIfUnusedLocked(image: Image) {
-            if ((frame !== image) and (capturing !== image) and (rendering !== image)) image.close()
-        }
-
-        private fun replaceFrameLocked(image: Image?) {
-            val old = frame
-            frame = image
-            if (old != null && old !== capturing && old !== rendering) old.close()
-        }
-    }
 }

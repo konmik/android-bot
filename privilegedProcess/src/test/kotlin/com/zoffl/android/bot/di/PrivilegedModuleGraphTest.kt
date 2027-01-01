@@ -7,13 +7,13 @@ import com.zoffl.android.bot.gateway.device.HiddenAppProcessLock
 import com.zoffl.android.bot.gateway.device.HiddenAppSocketTransport
 import com.zoffl.android.bot.gateway.device.HiddenDeviceInputGateway
 import com.zoffl.android.bot.gateway.device.HiddenGestureCanceller
-import com.zoffl.android.bot.gateway.device.HiddenInputFocus
 import com.zoffl.android.bot.gateway.device.HiddenInputMethodGateway
 import com.zoffl.android.bot.gateway.device.HiddenInputProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenPreviewProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.HiddenVirtualDisplayGateway
+import com.zoffl.android.bot.gateway.device.HiddenVirtualTextInputGateway
 import com.zoffl.android.bot.gateway.device.InstalledApps
 import com.zoffl.android.bot.gateway.device.ScreenUnlock
 import com.zoffl.android.bot.handler.device.HiddenAppCommandHandler
@@ -53,12 +53,12 @@ class PrivilegedModuleGraphTest {
             assertSame(koin.get<HiddenAppSocketTransport>(), koin.get<HiddenAppSocketTransport>())
             assertSame(koin.get<HiddenShell>(), koin.get<HiddenShell>())
             assertSame(koin.get<HiddenTasks>(), koin.get<HiddenTasks>())
-            assertSame(koin.get<HiddenInputFocus>(), koin.get<HiddenInputFocus>())
             assertSame(koin.get<HiddenGestureCanceller>(), koin.get<HiddenGestureCanceller>())
             assertSame(koin.get<HiddenDeviceInputGateway>(), koin.get<HiddenDeviceInputGateway>())
             assertSame(koin.get<HiddenInputMethodGateway>(), koin.get<HiddenInputMethodGateway>())
             assertSame(koin.get<HiddenPreviewProviderGateway>(), koin.get<HiddenPreviewProviderGateway>())
             assertSame(koin.get<HiddenVirtualDisplayGateway>(), koin.get<HiddenVirtualDisplayGateway>())
+            assertSame(koin.get<HiddenVirtualTextInputGateway>(), koin.get<HiddenVirtualTextInputGateway>())
             assertSame(koin.get<HiddenInputProviderGateway>(), koin.get<HiddenInputProviderGateway>())
             assertSame(koin.get<InstalledApps>(), koin.get<InstalledApps>())
             assertSame(koin.get<HiddenDisplaySession>(), koin.get<HiddenDisplaySession>())

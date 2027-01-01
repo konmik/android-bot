@@ -5,13 +5,13 @@ import com.zoffl.android.bot.gateway.device.HiddenAppProcessLock
 import com.zoffl.android.bot.gateway.device.HiddenAppSocketTransport
 import com.zoffl.android.bot.gateway.device.HiddenDeviceInputGateway
 import com.zoffl.android.bot.gateway.device.HiddenGestureCanceller
-import com.zoffl.android.bot.gateway.device.HiddenInputFocus
 import com.zoffl.android.bot.gateway.device.HiddenInputMethodGateway
 import com.zoffl.android.bot.gateway.device.HiddenInputProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenPreviewProviderGateway
 import com.zoffl.android.bot.gateway.device.HiddenShell
 import com.zoffl.android.bot.gateway.device.HiddenTasks
 import com.zoffl.android.bot.gateway.device.HiddenVirtualDisplayGateway
+import com.zoffl.android.bot.gateway.device.HiddenVirtualTextInputGateway
 import com.zoffl.android.bot.gateway.device.InstalledApps
 import com.zoffl.android.bot.gateway.device.ScreenUnlock
 import com.zoffl.android.bot.handler.device.HiddenAppCommandHandler
@@ -33,12 +33,12 @@ fun privilegedModule() = module {
     singleOf(::HiddenAppSocketTransport)
     singleOf(::HiddenShell)
     singleOf(::HiddenTasks)
-    singleOf(::HiddenInputFocus)
     singleOf(::HiddenGestureCanceller)
     singleOf(::HiddenDeviceInputGateway)
     singleOf(::HiddenInputMethodGateway)
     singleOf(::HiddenPreviewProviderGateway)
     singleOf(::HiddenVirtualDisplayGateway)
+    singleOf(::HiddenVirtualTextInputGateway)
     singleOf(::HiddenInputProviderGateway)
     singleOf(::InstalledApps)
     singleOf(::HiddenDisplaySession)
