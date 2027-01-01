@@ -396,6 +396,27 @@ def verify_chat(instance, output):
     return_to_chat(instance)
     instance.wait_for(lambda tree: token in texts(tree))
     retained(instance, process)
+    tree = instance.snapshot("chat-before-report")
+    report_button = next(
+        (
+            node
+            for node in tree.iter("node")
+            if node.get("content-desc") == "Report AI content"
+        ),
+        None,
+    )
+    if report_button is None:
+        raise RuntimeError("Report AI content button is missing after assistant reply")
+    instance.tap(report_button)
+    dialog = instance.wait_for(
+        lambda current: "Report AI content" in texts(current)
+        and "Cancel" in texts(current)
+    )
+    instance.snapshot("chat-report-dialog")
+    instance.tap(
+        next(node for node in dialog.iter("node") if node.get("text") == "Cancel")
+    )
+    instance.wait_for(lambda current: "Report AI content" not in texts(current))
     session_proof(instance, output, token)
 
 
@@ -584,7 +605,10 @@ def verify_tools(instance, output):
     ][-1]
     instance.tap(collapse_node)
     instance.wait_for(
-        lambda current: "Arguments" not in texts(current) and "Output" not in texts(current),
+        lambda current: "Arguments" not in texts(current)
+        and "Output" not in texts(current)
+        and "printf HIDDEN_FIRST" not in texts(current)
+        and "printf HIDDEN_SECOND" not in texts(current),
         timeout=15,
     )
     instance.shell("input", "keyevent", "KEYCODE_HOME")
@@ -792,8 +816,21 @@ def open_link(instance, output, label):
             line for line in activities.splitlines() if "topResumedActivity=" in line
         ]
         if resumed and all(PACKAGE not in line for line in resumed):
+            default_browser = instance.shell(
+                "cmd",
+                "package",
+                "resolve-activity",
+                "--brief",
+                "-a",
+                "android.intent.action.VIEW",
+                "-c",
+                "android.intent.category.BROWSABLE",
+                "-d",
+                "https://",
+            )
             (output / (label + "-activity.txt")).write_text(
-                activities, encoding="utf-8"
+                "DEFAULT_BROWSER:\n" + default_browser + "\n\n" + activities,
+                encoding="utf-8",
             )
             instance.snapshot(label + "-opened")
             instance.shell("input", "keyevent", "KEYCODE_BACK")
@@ -909,6 +946,158 @@ def verify_device(instance, output):
     return_to_chat(instance)
 
 
+def find_switch_for_row(tree, row_title):
+    row_node = next(
+        (node for node in tree.iter("node") if node.get("text") == row_title),
+        None,
+    )
+    if row_node is None:
+        return None
+    _l, rtop, _r, rbottom = map(int, re.findall(r"\d+", row_node.get("bounds")))
+    row_mid = (rtop + rbottom) // 2
+    switches = [
+        node
+        for node in tree.iter("node")
+        if node.get("checkable") == "true"
+        or node.get("class") == "android.widget.Switch"
+    ]
+    best = None
+    best_dist = 10**9
+    for sw in switches:
+        _sl, stop, _sr, sbottom = map(int, re.findall(r"\d+", sw.get("bounds")))
+        dist = abs(((stop + sbottom) // 2) - row_mid)
+        if dist < best_dist:
+            best = sw
+            best_dist = dist
+    return best
+
+
+def scroll_down(instance, tree):
+    size = instance.shell("wm", "size")
+    match = re.search(r"(\d+)x(\d+)", size)
+    width, height = (int(match.group(1)), int(match.group(2))) if match else (1080, 2400)
+    instance.shell(
+        "input",
+        "swipe",
+        str(width // 2),
+        str(height * 3 // 4),
+        str(width // 2),
+        str(height // 4),
+        "350",
+    )
+
+
+def open_settings_from_main(instance):
+    tree = instance.wait_for(
+        lambda current: any(
+            node.get("content-desc") == "Settings" for node in current.iter("node")
+        )
+    )
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Settings")
+    )
+    return instance.wait_for(
+        lambda current: "Providers and models" in texts(current)
+        and "Device control" in texts(current)
+    )
+
+
+def scroll_to_telemetry(instance):
+    for attempt in range(5):
+        tree = instance.snapshot("settings-scroll-" + str(attempt))
+        visible = texts(tree)
+        if "Analytics and crash reports" in visible and "Open-source licenses" in visible:
+            return tree
+        scroll_down(instance, tree)
+    raise RuntimeError("System telemetry settings did not appear after scrolling")
+
+
+def verify_settings(instance, output):
+    tree = instance.ready()
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Back")
+    )
+    tree = open_settings_from_main(instance)
+    instance.snapshot("settings-top")
+    tree = scroll_to_telemetry(instance)
+    instance.snapshot("settings-system")
+    visible = texts(tree)
+    for label in (
+        "App information",
+        "Analytics and crash reports",
+        "Data policy",
+        "Open-source licenses",
+    ):
+        if label not in visible:
+            raise RuntimeError("Missing System settings row: " + label)
+    switch = find_switch_for_row(tree, "Analytics and crash reports")
+    if switch is None:
+        raise RuntimeError("Analytics and crash reports switch not found")
+    initial_checked = switch.get("checked")
+    toggled_checked = "false" if initial_checked == "true" else "true"
+    changed = False
+    try:
+        instance.tap(switch)
+        instance.wait_for(
+            lambda current: (
+                (sw := find_switch_for_row(current, "Analytics and crash reports"))
+                is not None
+                and sw.get("checked") == toggled_checked
+            )
+        )
+        changed = True
+        instance.snapshot("settings-telemetry-toggled")
+        back = instance.snapshot("settings-before-reopen")
+        instance.tap(
+            next(node for node in back.iter("node") if node.get("content-desc") == "Back")
+        )
+        open_settings_from_main(instance)
+        reopened = scroll_to_telemetry(instance)
+        reopened_switch = find_switch_for_row(reopened, "Analytics and crash reports")
+        if reopened_switch is None or reopened_switch.get("checked") != toggled_checked:
+            raise RuntimeError("Analytics and crash reports toggle did not persist")
+        instance.snapshot("settings-telemetry-persisted")
+        instance.tap(
+            next(
+                node
+                for node in reopened.iter("node")
+                if node.get("text") == "App information"
+            )
+        )
+        app_info = instance.wait_for(
+            lambda current: "App information" in texts(current)
+            and "Version" in texts(current)
+        )
+        instance.snapshot("settings-app-info")
+        instance.tap(
+            next(
+                node for node in app_info.iter("node") if node.get("content-desc") == "Back"
+            )
+        )
+        instance.wait_for(lambda current: "Settings" in texts(current))
+    finally:
+        if changed:
+            restored = scroll_to_telemetry(instance)
+            restore_switch = find_switch_for_row(restored, "Analytics and crash reports")
+            if restore_switch is not None and restore_switch.get("checked") != initial_checked:
+                instance.tap(restore_switch)
+                instance.wait_for(
+                    lambda current: (
+                        (sw := find_switch_for_row(current, "Analytics and crash reports"))
+                        is not None
+                        and sw.get("checked") == initial_checked
+                    )
+                )
+        current = instance.snapshot("settings-before-exit")
+        back_node = next(
+            (node for node in current.iter("node") if node.get("content-desc") == "Back"),
+            None,
+        )
+        if back_node is not None and "Open chat" not in texts(current):
+            instance.tap(back_node)
+        return_to_chat(instance)
+
+
 def drive(instance, feature):
     output = instance.directory / (feature + "-" + uuid.uuid4().hex[:8])
     output.mkdir()
@@ -924,6 +1113,7 @@ def drive(instance, feature):
             "markdown": verify_markdown,
             "search": verify_search,
             "device": verify_device,
+            "settings": verify_settings,
         }[feature](instance, output)
         instance.snapshot(feature + "-after")
         after = instance.doctor()
@@ -1004,7 +1194,15 @@ def main():
     parser.add_argument("--serial")
     parser.add_argument(
         "--feature",
-        choices=["chat", "tools", "notification", "markdown", "search", "device"],
+        choices=[
+            "chat",
+            "tools",
+            "notification",
+            "markdown",
+            "search",
+            "device",
+            "settings",
+        ],
         default="chat",
     )
     parser.add_argument("--text")

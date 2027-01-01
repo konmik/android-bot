@@ -1,6 +1,6 @@
 ---
 name: verify-app
-description: Verify app chat, tool grouping, Markdown, web search, notifications, and Android debugging through the running Android app with retained evidence.
+description: Verify app chat, tool grouping, Markdown, web search, notifications, Android debugging, and settings through the running Android app with retained evidence.
 ---
 
 # Verify the app
@@ -46,9 +46,10 @@ python $verify drive --run $run --feature markdown
 python $verify drive --run $run --feature search
 python $verify drive --run $run --feature device
 python $verify drive --run $run --feature notification
+python $verify drive --run $run --feature settings
 ```
 
-Chat sends and recalls a unique token, backgrounds and reopens, and checks persisted conversation data. Tools requires two successful Bash calls rendered as a collapsed `Run commands` group with count `2` and `Done`, expands the group and step details (`Arguments`, `Output`), and collapses it again. Markdown requests formatting with the link in its own final paragraph, checks non-prompt table cells, and opens its uniquely labeled Website link through Android. Search requires a `Run command` or `Run commands` tool row, a successful `search.mjs` tool result, and opening Source. Device opens Settings, Device control (`Keep virtual screen always on`), and Android debugging without tapping Start pairing. Notification tests foreground visibility (hidden while visible, foreground when backgrounded), draft retention across notification tap, rotation, double-Back (Chat to Main to background), activity recreation, and revoked-permission foreground survival on Main (`Grant permissions`), restoring its temporary settings.
+Chat sends and recalls a unique token, backgrounds and reopens, verifies the `Report AI content` dialog opens and cancels cleanly, and checks persisted conversation data. Tools requires two successful Bash calls rendered as a collapsed `Run commands` group with count `2` and `Done`, expands the group and step details (`Arguments`, `Output`), and collapses it again. Markdown requests formatting with the link in its own final paragraph, checks non-prompt table cells, and opens its uniquely labeled Website link through the default Android browser. Search requires a `Run command` or `Run commands` tool row, a successful `search.mjs` tool result, and opening Source. Device opens Settings, Device control (`Keep virtual screen always on`), and Android debugging without tapping Start pairing. Notification tests foreground visibility (hidden while visible, foreground when backgrounded), draft retention across notification tap, rotation, double-Back (Chat to Main to background), activity recreation, and revoked-permission foreground survival on Main (`Grant permissions`), restoring its temporary settings. Settings checks `Providers and models` under Connections, scrolls to System (`App information`, `Analytics and crash reports`, `Data policy`, `Open-source licenses`), toggles and restores `Analytics and crash reports` across Settings reopen, and inspects `App information`.
 
 Selectors come from fresh accessibility text, content descriptions, widget classes, and bounds. Send is an icon content description. Readiness means an enabled composer with Send present, no Stop/Steer control, no Opening/Importing pill, and no app status indicator. The helper scrolls toward the latest reply when a completed answer is below the viewport and retries `uiautomator dump` across window transitions.
 

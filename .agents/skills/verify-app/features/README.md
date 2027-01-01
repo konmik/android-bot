@@ -8,5 +8,6 @@ Launch with the parent skill, retain `$verify` and `$run`, and pass doctor befor
 - [Markdown and links](markdown.md): rendered formatting and Android link handling.
 - [Web search](search.md): prove a `search.mjs` helper call and open a source URL.
 - [Device control](device.md): reach Settings -> Device control -> Android debugging, inspect status and virtual screen toggle, and return.
+- [Settings and telemetry](settings.md): verify Settings home layout (`Providers and models`, `System`), `Analytics and crash reports` toggle persistence, and `App information`.
 
 For every entry point, retain the action and resulting state, plus the named side effects. Record unmet preconditions as failures. A check of one entry point does not cover others. Generated artifacts live under the printed run directory and survive cleanup. Only the journey actually executed is verified; the index is a coverage map, not a pass record.

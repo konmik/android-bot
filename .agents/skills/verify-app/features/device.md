@@ -4,10 +4,11 @@ The app opens Device control and Android debugging setup from Settings. A paired
 
 ## Sub-features
 
-- Show the current debugging connection in Settings -> Device control and under Control access -> Android debugging.
+- Show the current debugging connection in Settings -> Connections -> Device control and under Control access -> Android debugging.
 - Toggle `Keep virtual screen always on` on the Device control screen.
-- Open Android debugging setup, inspect connection status and the five pairing steps, and return via top-bar `Back`.
+- Open Android debugging setup, inspect connection status, the five pairing steps (step 3 shows a checkmark when authorization timeout is disabled), any `Open notification settings` permission blocker or `Pairing` loading indicator, and return via top-bar `Back`.
 - Start pairing through the `Pair Android debugging` notification and a six-digit Android pairing code, or open Developer options when authorization timeout is enabled.
+- Run default virtual-screen app control with `DISPLAY_IME_POLICY_HIDE` and focus isolation so virtual-display work and text entry (`UiAutomation` + `VirtualKeyboard` fallback) do not interrupt the user's main-screen keyboard, while `--main-screen` text entry uses `AdbInputMethod`.
 - Toggle `Virtual screen preview` from the Chat top bar and stop active control from the session notification `Stop` action.
 - Incomplete device control readiness returns to Main and displays `Set up device control`.
 
@@ -23,7 +24,7 @@ Run `python $verify drive --run $run --feature device`. It navigates Chat `Back`
 
 Retain `device-<id>/actions.jsonl`, result, process proof, Settings/Device control/setup XML and PNGs, and `activity.txt`.
 
-For a phone screenshot journey, require an already paired, connected device and an active registered conversation. Ask the model to run `scripts/control.mjs screenshot` via `bash`. Retain its screenshot tool result. Pairing, virtual-screen (default) vs main-screen (`--main-screen`) control, coordinate actions, `Virtual screen preview`, and the active-control `Stop` action need separate explicit journeys; merely viewing setup does not prove them.
+For a phone screenshot or virtual-display keyboard isolation journey, require an already paired, connected device and an active registered conversation. Ask the model to run `scripts/control.mjs screenshot` or virtual-display `type` via `bash`. Retain its tool result. Pairing, virtual-screen (default) vs main-screen (`--main-screen`) control, coordinate actions, main-screen IME preservation during virtual-display input, `Virtual screen preview`, and the active-control `Stop` action need separate explicit journeys; merely viewing setup does not prove them.
 
 ## Gotchas
 
